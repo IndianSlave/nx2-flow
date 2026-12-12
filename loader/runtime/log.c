@@ -185,6 +185,7 @@ static void crash_file(const char *why, const char *detail, const char *log_path
 // program on (its processor's and its graphics processor's speeds). A game that is slow in one mode and not in the other, or
 // slow after its loading is over (a game has the processor sped up and the graphics processor slowed while it loads, and asks
 // for the usual again after), shows here. Asked from this thread, the port's own: every two seconds.
+int nx2_handheld = -1;  // (1 handheld, 0 docked, -1 not known: nvnwatch.c's overlay asks)
 static void mode_said(void) {
     static int ready = -1, said;
     static u32 mode_then = ~0u, now_then = ~0u;
@@ -193,6 +194,7 @@ static void mode_said(void) {
     ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
     u32 now = 0, normal = 0, boost = 0;
     if (R_FAILED(apmGetPerformanceMode(&mode))) return;
+    nx2_handheld = mode == ApmPerformanceMode_Normal;
     if (R_FAILED(appletGetCurrentPerformanceConfiguration(&now))) now = 0;
     if ((u32)mode == mode_then && now == now_then) return;
     mode_then = (u32)mode, now_then = now, said++;

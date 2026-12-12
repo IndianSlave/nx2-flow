@@ -17,6 +17,9 @@ static u64 heap_max, heap_now;
 #ifdef NX2_LOADER
 extern int nx2_compat;
 extern u64 nx2_compat_block;
+#ifdef NX2_LOADER
+u64 nx2_hid_shmem;  // (the game's controllers' shared memory, as its SDK mapped it: nvnwatch.c reads it)
+#endif
 static inline u64 compat_block(void) { return nx2_compat ? nx2_compat_block : 0; }
 #else
 static inline u64 compat_block(void) { return 0; }
@@ -1375,8 +1378,22 @@ int nx2_svc(u64 *r, u32 n) {
         r[0] = rc, r[1] = h;
         return 1;
     }
+#ifdef NX2_LOADER
+    case 0x14: {  // UnmapSharedMemory(handle, address, size): the controllers' memory no longer read once the game gives it up
+        if (r[1] == nx2_hid_shmem) nx2_hid_shmem = 0;
+        r[0] = svcUnmapSharedMemory((Handle)r[0], (void *)r[1], r[2]);
+        return 1;
+    }
+#endif
     case 0x13: {  // MapSharedMemory(handle, address, size, access)
         const u32 rc = svcMapSharedMemory((Handle)r[0], (void *)r[1], r[2], (u32)r[3]);
+#ifdef NX2_LOADER
+        // (hid's is 0x40000 bytes: the overlay of nvnwatch.c reads the game's controllers there, read only)
+        if (!rc && r[2] == 0x40000 && !nx2_hid_shmem) {
+            nx2_hid_shmem = r[1];
+            nx2_log("[svc] the controllers' shared memory is at %x (the overlay reads its buttons there)\n", r[1]);
+        }
+#endif
         static u32 said;
         if (rc || __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 16)
             nx2_log("[svc] MapSharedMemory of %x bytes at %x, access %u: %x%s\n", r[2], r[1], r[3], (u64)rc, rc ? " (REFUSED)" : "");

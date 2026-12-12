@@ -1856,15 +1856,20 @@ int nx2_game_open(const char *path) {
                 roms[0].replaced ? ", some in place of earlier ones" : "");
     }
     {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
-        extern int nx2_fps_view;
+        // (and the overlay as a whole, game.cfg overlay=off: its menu, Plus and Minus held two seconds, turns the counter on or off)
+        extern int nx2_fps_view, nx2_overlay;
+        extern u8 *nx2_fps_storage;
         char said[8];
+        setting("overlay", said, sizeof said);
+        nx2_overlay = strcmp(said, "off") != 0;
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
-        if (nx2_fps_view) {  // (its pool of memory, 256 KB of whole pages, taken here: nvnwatch.c makes the counter on a game's thread)
-            extern u8 *nx2_fps_storage;
-            nx2_fps_storage = nx2_big_alloc(256 << 10, 1);
-            nx2_log("[fps] game.cfg says fps=on: the pictures a second are shown%s\n", nx2_fps_storage ? "" : " (NO MEMORY for it: not shown)");
-        }
+        if (nx2_overlay) {  // (its pool of memory, whole pages, taken here: nvnwatch.c makes the overlay on a game's thread)
+            nx2_fps_storage = nx2_big_alloc(NX2_OVERLAY_POOL, 1);
+            if (!nx2_fps_storage) nx2_overlay = 0;
+            nx2_log("[overlay] %s%s\n", nx2_overlay ? "on (Plus and Minus held two seconds: its menu)" : "NO MEMORY for it: off",
+                    nx2_overlay && nx2_fps_view ? "; game.cfg says fps=on: the pictures a second are shown" : "");
+        } else nx2_log("[overlay] off (game.cfg: overlay=off)\n");
     }
     setting("modset", modset, sizeof modset);
     {
