@@ -5,6 +5,7 @@
 // calls them, and with <folder>/nogpu there the lists of commands are never handed over and no picture is shown.
 #ifdef __SWITCH2__
 #include <stdio.h>
+
 #include <string.h>
 
 #include <switch.h>
@@ -19,6 +20,10 @@ typedef void *(*GetProc)(void *, const char *);
 
 static GetProc real_get;
 static int nogpu;
+void nx2_log(const char *fmt, ...);
+static void fps_present(u64 queue, u64 window, u64 index);
+static void fps_window_made(u64 window, u64 builder);
+extern int nx2_fps_view;
 enum { WATCHED = 24 };
 static struct {
     char name[56];
@@ -91,7 +96,9 @@ static u64 called(u32 k, u64 a, u64 b, u64 c, u64 d) {
         }
     }
     if (nx2_nvnlock) depth++;
+    if (nx2_fps_view && watched[k].shows) fps_present(a, b, c);  // (the counter, before the picture: fps=on)
     const u64 r = watched[k].real(a, b, c, d);
+    if (nx2_fps_view && (r & 0xFF) && !strcmp(watched[k].name, "nvnWindowInitialize")) fps_window_made(a, b);
     if (nx2_nvnlock && !--depth) __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
     mark(k, n, 1, a, b, r);
     if (n <= 6) nx2_log("[nvn] %s, call %u: back (%x)\n", watched[k].name, (u64)n, r);
@@ -107,8 +114,18 @@ ENTRY(12) ENTRY(13) ENTRY(14) ENTRY(15) ENTRY(16) ENTRY(17) ENTRY(18) ENTRY(19) 
 static const Fn4 entries[WATCHED] = {entry0,  entry1,  entry2,  entry3,  entry4,  entry5,  entry6,  entry7,  entry8,  entry9,  entry10, entry11,
                                      entry12, entry13, entry14, entry15, entry16, entry17, entry18, entry19, entry20, entry21, entry22, entry23};
 
+static u64 set_textures(u64 b, u64 n, u64 t, u64 d);
+static u64 set_device(u64 b, u64 dev, u64 c, u64 d);
+typedef u64 (*FnN)(u64, u64, u64, u64, u64, u64);
+static FnN real_set_textures, real_set_device;
+static void *fps_device;
 static void *get_watched(void *device, const char *name) {
     void *p = real_get(device, name);
+    if (device) fps_device = device;
+    if (p && nx2_fps_view && !strcmp(name, "nvnWindowBuilderSetTextures")) return real_set_textures = (FnN)p, (void *)set_textures;
+    if (p && nx2_fps_view && (!strcmp(name, "nvnWindowBuilderSetDevice") || !strcmp(name, "nvnQueueBuilderSetDevice"))) {
+        if (!real_set_device || real_set_device == (FnN)p) return real_set_device = (FnN)p, (void *)set_device;
+    }
     // the queue's and the window's functions that take a few whole numbers or pointers, and nothing by value in a vector register
     const int queue = !strncmp(name, "nvnQueue", 8), window = !strncmp(name, "nvnWindow", 9);
     // (and what is made of the game's own memory and data: a pool of memory, a texture, a buffer, a program of shaders)
@@ -146,6 +163,183 @@ static void *loader_watched(const char *name) {
         return (void *)get_watched;
     }
     return p;
+}
+
+
+// ---------------------------------------------------------------- the pictures a second, on the screen (game.cfg: fps=on)
+// Drawn with the game's own driver, as the game shows a picture: a small image of the figure, in a pool of memory of this port's,
+// is copied into the window's texture about to be shown, by a list of commands handed to the game's queue before the picture is.
+// One list for each of the window's textures, made once; the image is written again when the figure changes. Only the copy of a
+// buffer to a texture: nothing of the game's state (its shaders, its targets) is touched.
+int nx2_fps_view;
+
+static struct {
+    u64 builder, window;
+    u32 count;
+    u64 tex[8];
+} fps_wins[4];
+static u32 fps_wins_count;
+static u64 set_textures(u64 b, u64 n, u64 t, u64 d) {
+    if (n && n <= 8 && t) {
+        u32 k = 0;
+        while (k < fps_wins_count && fps_wins[k].builder != b) k++;
+        if (k == fps_wins_count && k < 4) fps_wins_count++;
+        if (k < 4) {
+            fps_wins[k].builder = b, fps_wins[k].window = 0, fps_wins[k].count = (u32)n;
+            for (u32 j = 0; j < n; j++) fps_wins[k].tex[j] = ((const u64 *)t)[j];
+        }
+    }
+    return real_set_textures(b, n, t, d, 0, 0);
+}
+static u64 set_device(u64 b, u64 dev, u64 c, u64 d) {
+    if (dev) fps_device = (void *)dev;
+    return real_set_device(b, dev, c, d, 0, 0);
+}
+static void fps_window_made(u64 window, u64 builder) {
+    for (u32 k = 0; k < fps_wins_count; k++)
+        if (fps_wins[k].builder == builder) fps_wins[k].window = window;
+}
+
+enum { FPS_W = 152, FPS_H = 36, FPS_SCALE = 4, FPS_POOL = 256 << 10, FPS_CMD = 128 << 10, FPS_CTRL = 16 << 10 };
+static const u8 glyphs[13][7] = {  // 0-9, F, P, S: five columns, top row first
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+    {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}, {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}, {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+    {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}, {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}, {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
+    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}};
+static struct {
+    int state;  // 0 not yet, 1 ready, -1 given up
+    u8 pool[512] __attribute__((aligned(16)));
+    u8 builder[512] __attribute__((aligned(16)));
+    u8 cmd[512] __attribute__((aligned(16)));
+    u8 *storage;
+    u64 gpu;  // the pool's address for the graphics processor
+    u8 control[FPS_CTRL] __attribute__((aligned(16)));
+    u64 handle[4][8];
+    FnN copy, begin, end, submit, height;
+    u32 shown_figure;
+    u64 since, frames;
+} fps;
+
+static void fps_draw(u32 figure) {
+    u32 *px = (u32 *)(fps.storage + FPS_CMD);
+    const u32 back = 0xC0000000u, ink = 0xFF40FFFFu;  // (black, mostly opaque; a yellow figure. RGBA8 as bytes)
+    for (u32 k = 0; k < FPS_W * FPS_H; k++) px[k] = back;
+    int chars[6], n = 0;
+    if (figure > 999) figure = 999;
+    if (figure >= 100) chars[n++] = (int)(figure / 100);
+    if (figure >= 10) chars[n++] = (int)(figure / 10 % 10);
+    chars[n++] = (int)(figure % 10);
+    chars[n++] = -1, chars[n++] = 10, chars[n++] = 11;
+    if (n < 6) chars[n++] = 12;
+    else chars[5] = 12;
+    for (int c = 0; c < n; c++) {
+        if (chars[c] < 0) continue;
+        const u32 x0 = 4 + (u32)c * 6 * FPS_SCALE, y0 = 4;
+        for (u32 y = 0; y < 7; y++)
+            for (u32 x = 0; x < 5; x++)
+                if (glyphs[chars[c]][y] >> (4 - x) & 1)
+                    for (u32 dy = 0; dy < FPS_SCALE; dy++)
+                        for (u32 dx = 0; dx < FPS_SCALE; dx++) {
+                            const u32 X = x0 + x * FPS_SCALE + dx, Y = y0 + y * FPS_SCALE + dy;
+                            if (X < FPS_W && Y < FPS_H) px[(FPS_H - 1 - Y) * FPS_W + X] = ink;
+                        }
+    }
+    fps.shown_figure = figure;
+}
+
+void nx2_log_flush(void);
+#define STEP(what) (nx2_log("[fps] %s\n", what), nx2_log_flush())  // (said and written before each step: to find one that ends the game)
+static void fps_setup(void) {
+    void *dev = fps_device;
+    nx2_log("[fps] made at the first picture: the device %p\n", (u64)dev), nx2_log_flush();
+    if (!dev || !real_get) return;
+#define PROC(n) ((FnN)real_get(dev, n))
+    const FnN pb_defaults = PROC("nvnMemoryPoolBuilderSetDefaults"), pb_device = PROC("nvnMemoryPoolBuilderSetDevice"),
+              pb_storage = PROC("nvnMemoryPoolBuilderSetStorage"), pb_flags = PROC("nvnMemoryPoolBuilderSetFlags"),
+              pool_init = PROC("nvnMemoryPoolInitialize"), pool_addr = PROC("nvnMemoryPoolGetBufferAddress"),
+              cb_init = PROC("nvnCommandBufferInitialize"), cb_cmd = PROC("nvnCommandBufferAddCommandMemory"),
+              cb_ctrl = PROC("nvnCommandBufferAddControlMemory");
+    fps.copy = PROC("nvnCommandBufferCopyBufferToTexture"), fps.begin = PROC("nvnCommandBufferBeginRecording");
+    fps.height = PROC("nvnTextureGetHeight");
+    fps.end = PROC("nvnCommandBufferEndRecording"), fps.submit = PROC("nvnQueueSubmitCommands");
+#undef PROC
+    fps.state = -1;
+    if (!pb_defaults || !pb_device || !pb_storage || !pb_flags || !pool_init || !pool_addr || !cb_init || !cb_cmd || !cb_ctrl || !fps.copy ||
+        !fps.begin || !fps.end || !fps.submit) {
+        nx2_log("[fps] the game's driver lacks a function the counter needs: no counter\n");
+        return;
+    }
+    // (taken when the game was opened, on the loader's thread: nothing of the C library on a game's thread, whose thread-local
+    // data is its SDK's; aligned_alloc here ended the game at its first picture, 2026-12-12)
+    extern u8 *nx2_fps_storage;
+    fps.storage = nx2_fps_storage;
+    if (!fps.storage) {
+        nx2_log("[fps] no memory for the counter's pool\n");
+        return;
+    }
+    memset(fps.storage, 0, FPS_POOL);
+    STEP("the pool's builder");
+    pb_defaults((u64)fps.builder, 0, 0, 0, 0, 0);
+    pb_device((u64)fps.builder, (u64)dev, 0, 0, 0, 0);
+    pb_storage((u64)fps.builder, (u64)fps.storage, FPS_POOL, 0, 0, 0);
+    pb_flags((u64)fps.builder, 0x2 | 0x20, 0, 0, 0, 0);  // (the processor's writes uncached, the graphics processor's reads cached)
+    STEP("the pool");
+    if (!(pool_init((u64)fps.pool, (u64)fps.builder, 0, 0, 0, 0) & 0xFF)) {
+        nx2_log("[fps] the counter's pool of memory couldn't be made\n");
+        return;
+    }
+    STEP("the pool's address");
+    fps.gpu = pool_addr((u64)fps.pool, 0, 0, 0, 0, 0);
+    STEP("the list of commands");
+    if (!(cb_init((u64)fps.cmd, (u64)dev, 0, 0, 0, 0) & 0xFF)) {
+        nx2_log("[fps] the counter's list of commands couldn't be made\n");
+        return;
+    }
+    cb_cmd((u64)fps.cmd, (u64)fps.pool, 0, FPS_CMD, 0, 0);
+    cb_ctrl((u64)fps.cmd, (u64)fps.control, FPS_CTRL, 0, 0, 0);
+    STEP("the first image");
+    fps_draw(0);
+    fps.state = 1;
+    nx2_log("[fps] the pictures a second are shown at the screen's top left (game.cfg: fps=on); the pool at %x\n", fps.gpu);
+}
+
+static void fps_present(u64 queue, u64 window, u64 index) {
+    if (!fps.state) fps_setup();
+    if (fps.state != 1 || index >= 8) return;
+    fps.frames++;
+    const u64 now = armGetSystemTick();
+    if (!fps.since) fps.since = now;
+    const u64 ticks = now - fps.since, freq = armGetSystemTickFreq();
+    if (ticks >= freq / 2) {
+        const u32 figure = (u32)((fps.frames * freq + ticks / 2) / ticks);
+        if (figure != fps.shown_figure) fps_draw(figure);
+        fps.frames = 0, fps.since = now;
+    }
+    u32 w = 0;
+    while (w < fps_wins_count && fps_wins[w].window != window) w++;
+    if (w == fps_wins_count || index >= fps_wins[w].count) {
+        static int said;
+        if (!said++) nx2_log("[fps] the window shown (%x) isn't one whose textures were seen: no counter on it\n", window);
+        return;
+    }
+    if (!fps.handle[w][index]) {
+        // (x, y, z, width, height, depth. A window's texture has its first row at the screen's bottom: the image is written
+        // bottom row first, and put 16 rows below the texture's last, which is the screen's top; seen at the bottom, upside
+        // down, without this, 2026-12-12)
+        const s32 high = fps.height ? (s32)fps.height((u64)fps_wins[w].tex[index], 0, 0, 0, 0, 0) : 0;
+        const s32 region[6] = {16, high > FPS_H + 32 ? high - 16 - FPS_H : 16, 0, FPS_W, FPS_H, 1};
+        STEP("recording the copy");
+        fps.begin((u64)fps.cmd, 0, 0, 0, 0, 0);
+        fps.copy((u64)fps.cmd, fps.gpu + FPS_CMD, fps_wins[w].tex[index], 0, (u64)region, 0);
+        fps.handle[w][index] = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
+        nx2_log("[fps] the copy to texture %u of window %u (%x): commands %x\n", index, (u64)w, fps_wins[w].tex[index], fps.handle[w][index]);
+        if (!fps.handle[w][index]) return;
+    }
+    static u32 submits;
+    if (submits++ < 2) STEP("handing the copy over");
+    fps.submit(queue, 1, (u64)&fps.handle[w][index], 0, 0, 0);
+    if (submits < 3) STEP("handed over");
 }
 
 // (gl2.c asks, for a game whose graphics are its own SDK's)

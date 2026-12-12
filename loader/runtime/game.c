@@ -57,6 +57,7 @@ static char module_names[MODULES][12];
 // and the three are in sdmc:/nx2-flow/compat/ (made on the PC from the console's own memory, nx2-fit/adhoc/compat-2026-12-12).
 // They stand in for the SDK's graphics (nv::, nvn, nn::vi), whose service, nvdrv, no one serves on a Switch 2.
 int nx2_compat;
+u8 *nx2_fps_storage;  // (game.cfg's fps=on: the counter's memory, nvnwatch.c)
 // The compat code's own block of memory: nnCompatThin's start sets the heap to 3072 MB and takes all of it as one block, over which
 // nnCompat keeps its allocator (pools of an eighth and a half of it). On the console a Switch title's process has 6869 MB: that
 // block, 512 MB more and the Switch's 3285 MB, which nnCompatThin's nn::os::QueryMemoryInfo tells the game it has. Started over a
@@ -1853,6 +1854,17 @@ int nx2_game_open(const char *path) {
         }
         nx2_log("[game] files: %u of %s (version %u)%s\n", (u64)(roms[0].replaced + roms[0].added), p.kind ? "an update" : "the game", (u64)p.version,
                 roms[0].replaced ? ", some in place of earlier ones" : "");
+    }
+    {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
+        extern int nx2_fps_view;
+        char said[8];
+        setting("fps", said, sizeof said);
+        nx2_fps_view = !strcmp(said, "on");
+        if (nx2_fps_view) {  // (its pool of memory, 256 KB of whole pages, taken here: nvnwatch.c makes the counter on a game's thread)
+            extern u8 *nx2_fps_storage;
+            nx2_fps_storage = nx2_big_alloc(256 << 10, 1);
+            nx2_log("[fps] game.cfg says fps=on: the pictures a second are shown%s\n", nx2_fps_storage ? "" : " (NO MEMORY for it: not shown)");
+        }
     }
     setting("modset", modset, sizeof modset);
     {
