@@ -186,7 +186,10 @@ static void *loader_watched(const char *name) {
 // game.cfg overlay=off leaves all of this out (and the memory it takes).
 int nx2_fps_view, nx2_overlay = 1;
 extern u64 nx2_hid_shmem;  // (svc.c: the game's controllers' shared memory, as its SDK maps it)
-static int fps_unlock, game_interval = 1;
+// The frame rate (the menu, or game.cfg framerate=unlocked/120): 0 the game's own; 1 unlocked (present interval 0, at most 120
+// a second); 2 the same, and the game told of a 120 Hz screen (below: its waits for the display's vsync come twice as often).
+int fps_unlock;
+static int game_interval = 1;
 
 static struct {
     u64 builder, window;
@@ -536,7 +539,8 @@ static void menu_draw(void) {
     // the section's rows
     menu.rows_x = 420, menu.rows_w = W - 420 - 64, menu.row_y0 = 112, menu.row_h = 76;
     const char *labels[MENU_ROWS] = {"Frame-rate counter", "Frame rate", "Back to the game"};
-    const char *values[MENU_ROWS] = {nx2_fps_view ? "On" : "Off", fps_unlock ? "Up to 120 fps" : "Game's own", ""};
+    static const char *const rates[3] = {"Game's own", "Unlocked", "120 (experimental)"};
+    const char *values[MENU_ROWS] = {nx2_fps_view ? "On" : "Off", rates[fps_unlock % 3], ""};
     for (int k = 0; k < MENU_ROWS; k++) {
         const float y = menu.row_y0 + k * menu.row_h;
         const u32 back = k == menu.sel ? C_ROW : C_BACK;
@@ -549,7 +553,7 @@ static void menu_draw(void) {
     // what the chosen row does
     static const char *const about[MENU_ROWS][2] = {
         {"Shows how many pictures a second the game shows,", "at the top left of the screen."},
-        {"Up to 120 fps: pictures are shown as soon as they are ready (at most 120 a", "second). A game that keeps its own pace with the screen stays at its rate."},
+        {"Unlocked: pictures shown when ready (120 at most). 120: the game is told", "the screen runs at 120 Hz. Experimental: a game may run too fast."},
         {"Closes this menu. Hold + and - for two seconds", "to open it again."}};
     const float ay = menu.row_y0 + MENU_ROWS * menu.row_h + 26;
     text(c, menu.rows_x + 8, ay, 24, about[menu.sel][0], C_DIM, C_BACK);
@@ -612,11 +616,11 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
             else if (pressed & (B | PLUS)) closing = 1, changed = 0;
             else if (pressed & (A | LEFT | RIGHT)) {
                 if (menu.sel == 0) nx2_fps_view = !nx2_fps_view;
-                else if (menu.sel == 1) fps_unlock = !fps_unlock;
+                else if (menu.sel == 1) fps_unlock = (fps_unlock + ((pressed & LEFT) ? 2 : 1)) % 3;
                 else if (pressed & A) closing = 1;
             } else changed = 0;
             if (changed) menu_draw();
-            if (changed) nx2_log("[overlay] menu: row %u; counter %s, frame rate %s\n", (u64)menu.sel, nx2_fps_view ? "on" : "off", fps_unlock ? "up to 120" : "the game's own");
+            if (changed) nx2_log("[overlay] menu: row %u; counter %s, frame rate %s\n", (u64)menu.sel, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the game told of a 120 Hz screen)" : fps_unlock ? "unlocked" : "the game's own");
         }
         menu_rows_border(armGetSystemTick());
         // a texture of the window, the menu copied into it, shown
@@ -650,10 +654,10 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         else if (now - fps.held_since >= freq * 2) fps.want_menu = 1, fps.held_since = 0;
     } else fps.held_since = 0;
     // the frame rate: the game's own present interval, or 0 (at most 120 a second, paced here)
-    if (fps.interval && fps.interval_now != fps_unlock) {
+    if (fps.interval && fps.interval_now != (fps_unlock != 0)) {
         fps.interval(window, fps_unlock ? 0 : (u64)game_interval, 0, 0, 0, 0);
         nx2_log("[overlay] the present interval: %u%s\n", (u64)(fps_unlock ? 0 : game_interval), fps_unlock ? " (up to 120 fps)" : " (the game's own)");
-        fps.interval_now = fps_unlock;
+        fps.interval_now = fps_unlock != 0;
     }
     if (fps_unlock && fps.last_present) {
         const u64 least = freq / 120, since = now - fps.last_present;
@@ -695,8 +699,58 @@ static void fps_after_present(u64 queue, u64 window, u64 index, Fn4 present) {
     menu_run(queue, window, index, present);
 }
 
+// ---- 120 (experimental): the game told of a screen that refreshes 120 times a second. A game paces itself on the display's vsync
+// event (a thread of one waits on it, counts, and wakes its loop of frames): of two waits on that event, one waits for the real
+// vsync, the next comes back half a period after it. A game that counts its time in vsyncs runs too fast with this.
+static void *vsync_events[4];
+static u32 (*real_get_vsync)(void *, void *);
+static void (*real_wait_event)(void *);
+static u64 vsync_last[4], vsync_period[4];
+static u8 vsync_half[4];
+static u32 get_vsync_watched(void *event, void *display) {
+    const u32 r = real_get_vsync(event, display);
+    if (!r)
+        for (int k = 0; k < 4; k++)
+            if (!vsync_events[k] || vsync_events[k] == event) {
+                vsync_events[k] = event;
+                nx2_log("[overlay] the game's vsync event: %p (frame rate 120 makes it come twice as often)\n", event);
+                break;
+            }
+    return r;
+}
+static void wait_event_watched(void *event) {
+    int k = 0;
+    if (fps_unlock == 2 && event)
+        while (k < 4 && vsync_events[k] != event) k++;
+    if (fps_unlock != 2 || !event || k == 4) {
+        real_wait_event(event);
+        return;
+    }
+    const u64 freq = armGetSystemTickFreq();
+    if (vsync_half[k]) {  // (the made-up vsync, half a period after the real one)
+        vsync_half[k] = 0;
+        const u64 at = vsync_last[k] + vsync_period[k] / 2, now = armGetSystemTick();
+        if (now < at) svcSleepThread((s64)armTicksToNs(at - now));
+        return;
+    }
+    real_wait_event(event);
+    const u64 now = armGetSystemTick(), since = now - vsync_last[k];
+    vsync_period[k] = vsync_last[k] && since > freq / 240 && since < freq / 30 ? since : freq / 60;
+    vsync_last[k] = now, vsync_half[k] = 1;
+    static int said;
+    if (!said++) nx2_log("[overlay] frame rate 120: the vsync waits come twice as often\n");
+}
+
 // (gl2.c asks, for a game whose graphics are its own SDK's)
 void *nx2_nvn_watch(const char *name) {
+    if (nx2_overlay && !strcmp(name, "_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE")) {
+        real_get_vsync = (u32 (*)(void *, void *))nx2_symbol(name);
+        return real_get_vsync ? (void *)get_vsync_watched : NULL;
+    }
+    if (nx2_overlay && !strcmp(name, "_ZN2nn2os15WaitSystemEventEPNS0_15SystemEventTypeE")) {
+        real_wait_event = (void (*)(void *))nx2_symbol(name);
+        return real_wait_event ? (void *)wait_event_watched : NULL;
+    }
     if (strcmp(name, "nvnBootstrapLoader")) return NULL;
     nogpu = 0;
     FILE *f = fopen(NX2_F("nogpu"), "rb");

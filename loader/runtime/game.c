@@ -1864,6 +1864,13 @@ int nx2_game_open(const char *path) {
         nx2_overlay = strcmp(said, "off") != 0;
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
+        {  // (game.cfg framerate=unlocked or 120: the menu's frame rate, from the start)
+            extern int fps_unlock;
+            char rate[16];
+            setting("framerate", rate, sizeof rate);
+            fps_unlock = !strcmp(rate, "120") ? 2 : !strcmp(rate, "unlocked") ? 1 : 0;
+            if (fps_unlock) nx2_log("[overlay] game.cfg says framerate=%s\n", rate);
+        }
         if (nx2_overlay) {  // (its pool of memory, whole pages, taken here: nvnwatch.c makes the overlay on a game's thread)
             nx2_fps_storage = nx2_big_alloc(NX2_OVERLAY_POOL, 1);
             if (!nx2_fps_storage) nx2_overlay = 0;

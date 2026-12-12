@@ -785,7 +785,11 @@ static void watch(void *arg) {
     enum { LOOKS = 36, RUNNING_ONLY = 0 };
 #endif
     for (int n = 0; n < LOOKS; n++) {
-        svcSleepThread(RUNNING_ONLY ? (n < 11 ? 1000000000ull : 100000000ull) : n < 6 ? 1000000000ull : n < 12 ? 5000000000ull : 20000000000ull);  // (the first few looks a second apart: a start that stops at once)
+        // (a game that shows pictures isn't stuck at its start: with no <folder>/debug, a look every two seconds and its main
+        // thread no longer stopped to be looked at. Ten stops a second and the card's file flushed as often went with stretches
+        // of pictures 33 ms apart, 2026-12-12)
+        const int running = RUNNING_ONLY && !nx2_debug && n >= 11 && __atomic_load_n(&nx2_shown, __ATOMIC_RELAXED);
+        svcSleepThread(running ? 2000000000ull : RUNNING_ONLY ? (n < 11 ? 1000000000ull : 100000000ull) : n < 6 ? 1000000000ull : n < 12 ? 5000000000ull : 20000000000ull);  // (the first few looks a second apart: a start that stops at once)
 #ifdef __SWITCH2__
         fflush(stderr), fsync(fileno(stderr));  // (the host's own messages, to the card: gl2.c)
         // (For a game the system closes with no word: <folder>/pause holds a look's number and, after it, which of the game's
@@ -817,6 +821,7 @@ static void watch(void *arg) {
             }
         }
 #endif
+        if (running) continue;
         ThreadContext c;
         if (R_FAILED(svcSetThreadActivity(watched, ThreadActivity_Paused))) continue;
         const Result rc = svcGetThreadContext3(&c, watched);
