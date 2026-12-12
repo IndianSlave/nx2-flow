@@ -61,10 +61,15 @@ int nx2_compat;
 // nnCompat keeps its allocator (pools of an eighth and a half of it). On the console a Switch title's process has 6869 MB: that
 // block, 512 MB more and the Switch's 3285 MB, which nnCompatThin's nn::os::QueryMemoryInfo tells the game it has. Started over a
 // Switch title this process has some 5780 MB for the kernel's heap, and the block and the game's 3285 MB don't both fit: given the
-// rest, the game sized its allocators for less than its own code takes and ended (2026-12-12). game.cfg's compat_memory (MB, 1536
-// unless set) is written in place of the 3072; the bytes of the block, as given, are here for svc.c and main.c.
+// rest, the game sized its allocators for less than its own code takes and ended (2026-12-12). So the block is as large as the
+// memory allows, up to its own 3072 MB (all of it over a Switch 2 title), the game keeping the Switch's 3285 MB (or game.cfg's
+// "memory") and 512 MB left free; game.cfg's compat_memory (MB) says it instead. Its size is written in place of the 3072 as
+// compat1 is unpacked, before the game's heap is known to the MB: it is reckoned from the heap given back to the kernel so far and
+// the loader's room, less 512 MB for what is still to be loaded. The bytes of the block are here for svc.c and main.c.
 u64 nx2_compat_block;
-static u32 compat_block_mb;
+static u32 compat_block_mb, compat_game_mb;
+#define COMPAT_FREE_MB 512  // (left free beside the block and the game's heap: with 64 MB left, the kernel ended the program as
+                            // the game loaded, with no fault and no report; with 960 MB it ran; 2026-12-12)
 // Each module's api_info (the NSO header's: where in the module, how long): the strings that name its SDK, which the compat code reads.
 u64 nx2_api_info[MODULES][2];
 static char modset[64];  // (game.cfg: the folder under modsets/ to lay over the game; empty: mods/)
@@ -515,13 +520,29 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
         nx2_ips_apply_dir(patches_dir, build_id, img, image_size, segs, 3, ips_log_cb, (void *)&ctx);
     }
     if (nx2_compat && !strcmp(name, "compat1")) {
+        const char *how = "game.cfg's compat_memory";
+        if (!compat_block_mb) {  // (as large as the memory allows, above)
+            extern u64 nx2_heap_given_now(void);
+            u64 all = 0, largest = 0;
+            big_left(&all, &largest);
+            const u64 later = 512ull << 20, given = nx2_heap_given_now();
+            const u64 est = given + (all > later ? all - later : 0), keep = (u64)(64 + COMPAT_FREE_MB + compat_game_mb) << 20;
+            u64 mb = est > keep ? (est - keep) >> 20 : 0;
+            if (mb > 3072) mb = 3072;
+            if (mb < 1024) mb = 1024;
+            compat_block_mb = (u32)mb & ~1u;
+            how = given ? "as the memory allows" : "the loader's heap unknown";
+            nx2_log("[compat] the memory reckoned for the game's heap: %u MB (%u given back, %u of the loader's room); %u MB kept for the "
+                    "game, %u free: the compat code's block %u MB\n", est >> 20, given >> 20, all >> 20, (u64)compat_game_mb,
+                    (u64)COMPAT_FREE_MB, (u64)compat_block_mb);
+        }
         // (the three "mov wN, #0xc0000000" of its start, within a few words of each other: the size set as the heap, the block
         // taken and the size kept; written with the block's own size only when the three are found together, as on 20.0.0)
         u64 at[4], found = 0;
         for (u64 o = mem[0]; o + 4 <= mem[0] + size[0] && found < 4; o += 4)
             if ((r32(img + o) & 0xFFFFFFE0u) == 0x52B80000u) at[found++] = o;
         nx2_compat_block = 3072ull << 20;
-        if (found == 3 && at[2] - at[0] <= 0x60 && compat_block_mb >= 256 && compat_block_mb < 3072) {
+        if (found == 3 && at[2] - at[0] <= 0x60 && compat_block_mb >= 256 && compat_block_mb != 3072) {
             for (u64 j = 0; j < 3; j++) {
                 const u32 w = 0x52A00000u | ((compat_block_mb << 4 & 0xFFFFu) << 5) | (r32(img + at[j]) & 31);
                 memcpy(img + at[j], &w, 4);
@@ -529,8 +550,7 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
             nx2_compat_block = (u64)compat_block_mb << 20;
         }
         nx2_log("[compat] the compat code's own block of memory: %u MB (%s)\n", nx2_compat_block >> 20,
-                nx2_compat_block == 3072ull << 20 ? (found == 3 ? "its own, as asked" : "its own: its start isn't as known, left as it is")
-                                                   : "game.cfg's compat_memory, or 1536");
+                nx2_compat_block == 3072ull << 20 ? (found == 3 ? "its own" : "its own: its start isn't as known, left as it is") : how);
     }
     const u64 mod0 = r32(img + 4);
     if (mod0 + 0x1C > image_size || memcmp(img + mod0, "MOD0", 4)) {
@@ -1721,8 +1741,12 @@ int nx2_game_open(const char *path) {
     if (nx2_compat) {
         char mb[16];
         setting("compat_memory", mb, sizeof mb);
-        compat_block_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 1536;
-        if (compat_block_mb > 3072) compat_block_mb = 3072;
+        compat_block_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 0;  // (0: as the memory allows, when compat1 is unpacked)
+        if (compat_block_mb > 4094) compat_block_mb = 4094;  // (the most a 32-bit "mov wN" of 64 KB steps says, and the block's size is kept in 32 bits)
+        if (compat_block_mb && compat_block_mb < 256) compat_block_mb = 256;
+        setting("memory", mb, sizeof mb);
+        compat_game_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 0;
+        if (compat_game_mb < 1024 || compat_game_mb > 16384) compat_game_mb = 3285;  // (the Switch's, as nnCompatThin tells it)
     }
     for (u32 k = 0; k < sizeof order / sizeof *order; k++) {
         const s64 file = nup_find(with_code.exefs, order[k]);

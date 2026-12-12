@@ -69,6 +69,7 @@ static u64 early_size, early_all;
 // (a Switch 2 game's: the part of the heap given back to the kernel, below)
 static u64 heap_was, heap_given, heap_at, heap_host;
 static u32 heap_given_rc;
+u64 nx2_heap_given_now(void) { return heap_given; }  // (game.c, as the compat code is unpacked: what is given back so far)
 #ifdef NX2_LOADER
 static int vam_auto;  // the host has no system resource and the game was made for one: the pool of vam.c, unasked
 static u64 loader_room;  // (the game loader's room for a game's modules and unpacked files, below)
@@ -371,10 +372,11 @@ int main(int argc, char **argv) {
             }
 #ifdef NX2_LOADER
             {  // (with the compat code, its own block is taken from the same heap before the game's main: what the game is told of
-               // by itself is what is left beside it)
+               // by itself is what is left beside it, and 512 MB free, game.c)
                 extern int nx2_compat;
                 extern u64 nx2_compat_block;
-                const u64 room = heap_given > slack + nx2_compat_block ? (heap_given - slack - nx2_compat_block) & ~0x1FFFFFull : 0;
+                const u64 aside = slack + nx2_compat_block + (512ull << 20);
+                const u64 room = heap_given > aside ? (heap_given - aside) & ~0x1FFFFFull : 0;
                 if (nx2_compat && !nx2_told_from && most > room) {
                     nx2_log("[compat] the game is told of %u MB, not %u: the compat code's block of %u MB comes from the same heap\n",
                             room >> 20, most >> 20, nx2_compat_block >> 20);
@@ -619,6 +621,17 @@ int main(int argc, char **argv) {
 #ifdef __SWITCH2__
     {  // the game's sound (audio2.c), and the picture's size (gl2.c): both decided before the game's imports are bound
 #ifndef NX2_GAME_MB  // (a Switch 2 game's SDK opens aud:u itself: the port takes no session of it)
+        const int stand_in = 1;
+#else
+        // (A Switch game with the compat code over a Switch 2 title: its SDK asks for audout:u and audren:u, which such a title
+        // may not open (0x1015, and the SDK ended the program; 2026-12-12). They are stood in for as in a Switch game's port. Over a
+        // Switch title they are its own, and left so.)
+        extern int nx2_compat;
+        u64 whole = 0;
+        svcGetInfo(&whole, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+        const int stand_in = nx2_compat && whole >= (8000ull << 20);
+#endif
+        if (stand_in) {
         static Service audio;
         const Result rc = auduOpenAudioOutManager(&audio);
         if (R_SUCCEEDED(rc) && !audio.object_id) nx2_audio_master = audio.session;
@@ -629,7 +642,7 @@ int main(int argc, char **argv) {
         if (R_SUCCEEDED(rc2) && !renderer.object_id) nx2_audren_master = renderer.session;
         nx2_log("[audio] the Switch 2's audio renderer manager (aud:u): %x, session %x%s\n", (u64)rc2, (u64)renderer.session,
                 nx2_audren_master ? ": a game's audio renderer goes to it" : ": not usable");
-#endif
+        }
         nx2_gl_config();
     }
 #endif
