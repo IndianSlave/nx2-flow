@@ -397,7 +397,7 @@ static void ips_log_cb(const char *rel_path, Nx2IpsStatus status, const Nx2IpsRe
     }
 }
 
-static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *home);
+static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir);
 // One module, from its file in the NUP: its image in memory (the bss not there), and the row of each table a port has for it.
 static int module_load(unsigned k, const char *name, u64 file, const char *patches_dir) {
     const NupFile f = nup_file(file);
@@ -419,10 +419,10 @@ static int module_load(unsigned k, const char *name, u64 file, const char *patch
         nx2_big_free(nso);
         return -1;
     }
-    return module_load_nso(k, name, nso, f.size, home);
+    return module_load_nso(k, name, nso, f.size, patches_dir);
 }
 // One module from a file of the card: an NSO kept as one Zstandard frame (the compat modules).
-static int module_load_card(unsigned k, const char *name, const char *path, const char *home) {
+static int module_load_card(unsigned k, const char *name, const char *path, const char *patches_dir) {
     FILE *in = fopen(path, "rb");
     if (!in) {
         nx2_log("[game] %s: %s isn't there\n", name, path);
@@ -443,10 +443,10 @@ static int module_load_card(unsigned k, const char *name, const char *path, cons
         nx2_big_free(nso);
         return -1;
     }
-    return module_load_nso(k, name, nso, size, home);
+    return module_load_nso(k, name, nso, size, patches_dir);
 }
 // (the bytes of one: the NSO, read whole; freed here)
-static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *home) {
+static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir) {
     const struct {
         u64 size;
     } f = {nso_size};
@@ -1703,7 +1703,7 @@ int nx2_game_open(const char *path) {
         for (u32 j = 0; j < 3; j++) {
             char path[96];
             snprintf(path, sizeof path, "sdmc:/nx2-flow/compat/%s.nso.zst", compat[j]);
-            if (nx2_module_count >= MODULES || module_load_card(nx2_module_count, compat[j], path, home)) return -1;
+            if (nx2_module_count >= MODULES || module_load_card(nx2_module_count, compat[j], path, NULL)) return -1;
             nx2_module_count++;
         }
         nx2_log("[game] the Switch 2's code for Switch games is loaded after main (<folder>/compat)\n");
