@@ -369,6 +369,19 @@ int main(int argc, char **argv) {
                     fclose(t);
                 }
             }
+#ifdef NX2_LOADER
+            {  // (with the compat code, its own block is taken from the same heap before the game's main: what the game is told of
+               // by itself is what is left beside it)
+                extern int nx2_compat;
+                extern u64 nx2_compat_block;
+                const u64 room = heap_given > slack + nx2_compat_block ? (heap_given - slack - nx2_compat_block) & ~0x1FFFFFull : 0;
+                if (nx2_compat && !nx2_told_from && most > room) {
+                    nx2_log("[compat] the game is told of %u MB, not %u: the compat code's block of %u MB comes from the same heap\n",
+                            room >> 20, most >> 20, nx2_compat_block >> 20);
+                    most = room;
+                }
+            }
+#endif
             nx2_told_mb = (u32)(most >> 20);
 #ifdef NX2_LOADER
             {  // (<folder>/told-last: what this start told the game, and why; the menu shows it)

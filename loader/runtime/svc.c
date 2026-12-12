@@ -14,6 +14,13 @@ static Nx2BcatState bcat_state;
 
 static u8 *heap_base;
 static u64 heap_max, heap_now;
+#ifdef NX2_LOADER
+extern int nx2_compat;
+extern u64 nx2_compat_block;
+static inline u64 compat_block(void) { return nx2_compat ? nx2_compat_block : 0; }
+#else
+static inline u64 compat_block(void) { return 0; }
+#endif
 static u32 heap_size_called;
 void nx2_heap_set(void *base, u64 size) {
     heap_base = base, heap_max = size;
@@ -1166,7 +1173,7 @@ int nx2_svc(u64 *r, u32 n) {
         // Keep the configured total plus 128 MiB for the program. Report used memory so
         // total minus used follows the kernel's live free memory within that budget.
         if ((type == 6 || type == 7 || type == 21 || type == 22) && heap_max && !nx2_vam) {
-            const u64 reported_total = (128ull << 20) + heap_max;
+            const u64 reported_total = (128ull << 20) + heap_max + compat_block();
             // Before the game's first SetHeapSize call, preserve the startup answer used
             // to size its initial heap. Later queries follow the kernel's live free memory.
             if (!__atomic_load_n(&heap_size_called, __ATOMIC_ACQUIRE)) {
@@ -1180,7 +1187,15 @@ int nx2_svc(u64 *r, u32 n) {
                 if (R_SUCCEEDED(svcGetInfo(&total, type == 7 ? 6 : 21, (Handle)r[2], 0)) &&
                     R_SUCCEEDED(svcGetInfo(&used, type, (Handle)r[2], 0))) {
                     const u64 free = total > used ? total - used : 0;
-                    r[1] = reported_total - (free < heap_max ? free : heap_max);
+                    u64 room = heap_max;
+#ifdef NX2_LOADER
+                    // (With the Switch 2's code for Switch games, its start sets a heap of its own before the game's main, and the
+                    // game then grows it by what it is told is free: told the kernel's free memory, all of the heap it was told
+                    // of, it asked for more than that and was refused, and the SDK ended the program (2026-12-12). What is free is
+                    // what is left of that heap and the compat code's block.)
+                    if (nx2_compat) room = heap_max + compat_block() > heap_now ? heap_max + compat_block() - heap_now : 0;
+#endif
+                    r[1] = reported_total - (free < room ? free : room);
                 }
             }
             return 1;
@@ -1404,9 +1419,10 @@ int nx2_svc(u64 *r, u32 n) {
             // (More than the game was told of: refused with the kernel's own word for it, "limit reached". The SDK turns that
             // and "out of memory" into a result its caller may get, and ends the program on any other: a game that grows its heap
             // until it is refused was ended by the 0xD201 this used to give, which is "out of handles"; reports, 2026-11-25.)
-            const u32 rc = size > heap_max ? 0x10801 : svcSetHeapSize(&at, live_host + size);
+            const u64 most = heap_max + compat_block();  // (with the compat code, its own block as well: game.c)
+            const u32 rc = size > most ? 0x10801 : svcSetHeapSize(&at, live_host + size);
             nx2_log("[svc] SetHeapSize %x (%u MB): the kernel's heap made the host's %u MB and that: %x%s\n", size, size >> 20, live_host >> 20, (u64)rc,
-                    size > heap_max ? " (more than the game was told of)" : rc ? " (REFUSED)" : "");
+                    size > most ? " (more than the game was told of)" : rc ? " (REFUSED)" : "");
             if (!rc) heap_now = size;
             __atomic_store_n(&heap_size_called, 1, __ATOMIC_RELEASE);
             r[0] = rc;
@@ -1463,6 +1479,26 @@ int nx2_svc(u64 *r, u32 n) {
                     nx2_log("[svc] QueryMemory: hid host segment %x..%x (type %u -> normal)\n", mi.addr, mi.addr + mi.size, (u64)type);
                 mi.type = (mi.type & ~0xFFu) | MemType_Normal;
             }
+#ifdef NX2_LOADER
+            // (With the Switch 2's code for Switch games: for an older game nnCompat finds the module that called it by the code
+            // memory the caller is in, whose start must be that module's base, as rtld's record has it. A module kept whole has a
+            // page of the port's before its code (the NRO header and the system calls' thunks), mapped as code with it: the
+            // kernel's answer begins a page early, and nnCompat found no module and ended the program, 2026-12-12. The answer is
+            // said to begin at the module's base.)
+            if (nx2_compat)
+                for (unsigned k = 0; k < nx2_module_count; k++) {
+                    const u64 base = (u64)nx2_modules[k].text;
+                    if (mi.addr < base && mi.addr + mi.size > base && r[2] >= base) {
+                        static u32 said;
+                        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8)
+                            nx2_log("[compat] QueryMemory of %x: the code memory said to begin at %s's base %x, not %x\n", r[2],
+                                    nx2_modules[k].name, base, mi.addr);
+                        mi.size -= base - mi.addr;
+                        mi.addr = base;
+                        break;
+                    }
+                }
+#endif
             if (r[0]) *(MemoryInfo *)r[0] = mi;
         }
         r[0] = rc;

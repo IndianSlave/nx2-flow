@@ -512,7 +512,17 @@ static void relocate(unsigned k) {
         inits[k].count = tag[DT_INIT_ARRAYSZ] / 8;
     }
     // rtld's record, in the module's bss, on the list
-    if (*(const u32 *)nx2_host(m, 0) == 1 && m->module_object >= m->data_off && m->module_object + sizeof(ModuleObject20) <= m->end) {
+#ifdef NX2_LOADER
+    extern int nx2_compat;
+    // (With the Switch 2's code for Switch games, every record is in the layout of the game's own SDK, as the game's rtld writes
+    // them all on the console: nnCompat reads its own record to know the layout and then reads every other one so. An older game
+    // with the compat modules' records in the newer layout: nnCompat read the game's records as newer ones and ended in a data
+    // abort, 2026-12-12.)
+    const int newer = *(const u32 *)nx2_host(m, 0) == 1 && (!nx2_compat || *(const u32 *)nx2_host(&nx2_modules[0], 0) == 1);
+#else
+    const int newer = *(const u32 *)nx2_host(m, 0) == 1;
+#endif
+    if (newer && m->module_object >= m->data_off && m->module_object + sizeof(ModuleObject20) <= m->end) {
         // (a Switch 2 game's module: the record as its SDK has it)
         ModuleObject20 *o = (ModuleObject20 *)nx2_host(m, m->module_object);
         memset(o, 0, sizeof *o);
@@ -592,10 +602,20 @@ static void relocate(unsigned k) {
         o->dynstr_size = m->dynstr_size;
         o->dynsym = (Sym *)nx2_host(m, m->dynsym);
         o->got = tag[DT_PLTGOT] ? (void **)nx2_host(m, tag[DT_PLTGOT]) : NULL;
-        o->prev = module_list.prev;
-        o->next = (ModuleObject *)&module_list;
-        module_list.prev->next = o;
-        module_list.prev = o;
+#ifdef NX2_LOADER
+        if (nx2_compat) {  // (the list as the console's rtld keeps it, the word at +8 the module after: as for the newer records above)
+            o->next = module_list.next;
+            o->prev = (ModuleObject *)&module_list;
+            module_list.next->prev = o;
+            module_list.next = o;
+        } else
+#endif
+        {
+            o->prev = module_list.prev;
+            o->next = (ModuleObject *)&module_list;
+            module_list.prev->next = o;
+            module_list.prev = o;
+        }
     }
     nx2_log("[load] %s: code at %p, data at %p; RELA %x, JMPREL %x, RELR %x bytes; %u initializers\n", m->name, (u64)m->text, (u64)m->data,
             tag[DT_RELASZ], tag[DT_PLTRELSZ], tag[DT_RELRSZ], (u64)(k < 16 ? inits[k].count : 0));
