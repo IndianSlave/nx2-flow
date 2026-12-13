@@ -399,7 +399,8 @@ static void gpu_read(u32 s) {
     fps.gpending[s] = 0;
 }
 static void gpu_frame_begins(u64 queue) {
-    if (fps.state != 1 || !fps.gpu_on || queue != fps.gpu_queue || fps.gstarted) return;
+    extern int nx2_show;
+    if (fps.state != 1 || !fps.gpu_on || queue != fps.gpu_queue || fps.gstarted || !(nx2_show & 4)) return;  // (only while the panel shows it)
     const u32 s = fps.gslot;
     if (fps.gpending[s]) gpu_read(s);
     fps.submit(queue, 1, (u64)&fps.mark[s][0], 0, 0, 0);
@@ -671,7 +672,14 @@ static void meters_sample(u64 elapsed, int publish) {
         int dup = !h;
         for (int j = 0; j < k && !dup; j++) dup = nx2_threads[j] == h;
         u64 total = 0;
-        if (dup || R_FAILED(svcGetInfo(&total, InfoType_ThreadTickCount, h, UINT64_MAX))) {
+        const Result trc = dup ? 0 : svcGetInfo(&total, InfoType_ThreadTickCount, h, UINT64_MAX);
+        static int said;
+        if (!dup && said < 3) {
+            u64 c0 = 0;
+            const Result crc = svcGetInfo(&c0, InfoType_ThreadTickCount, h, 0);
+            said++, nx2_log("[overlay] a thread's time (handle %x): all cores %x (%x), core 0 %x (%x); the cores %x\n", (u64)h, total, (u64)trc, c0, (u64)crc, mask);
+        }
+        if (dup || R_FAILED(trc)) {
             if (!dup) seen_h[k] = 0;
             continue;
         }
@@ -747,7 +755,8 @@ static void hud_draw(void) {
     if (items & SHOW_MODE) H += 30;
     if (sc > HUD_MAX_H / H) sc = HUD_MAX_H / H;  // (all of it fits in its image)
     if (sc > HUD_MAX_W / W) sc = HUD_MAX_W / W;
-    Canvas c = {.px = (u32 *)(fps.storage + OV_HUD_AT + b * HUD_BYTES), .w = (s32)(W * sc + 0.5f), .h = (s32)(H * sc + 0.5f), .s = sc};
+    static u32 scratch[HUD_MAX_W * HUD_MAX_H];  // (drawn here, in cached memory, and copied whole: the pool isn't cached)
+    Canvas c = {.px = scratch, .w = (s32)(W * sc + 0.5f), .h = (s32)(H * sc + 0.5f), .s = sc};
     if (c.w > HUD_MAX_W) c.w = HUD_MAX_W;
     if (c.h > HUD_MAX_H) c.h = HUD_MAX_H;
     if (vis_w > 0 && c.w > vis_w - 32) c.w = vis_w - 32;
@@ -808,13 +817,14 @@ static void hud_draw(void) {
         text(&c, 12, y, 24, t, C_TEXT, C_HUD);
         y += 30;
     }
+    memcpy(fps.storage + OV_HUD_AT + b * HUD_BYTES, scratch, (size_t)c.w * c.h * 4);
     hud.w[b] = c.w, hud.h[b] = c.h;
     __atomic_store_n(&hud.shown, b, __ATOMIC_RELEASE);
 }
 
-// (log.c's thread, every 50 ms: twice a second, the meters measured and the panel drawn. While the menu is open the game waits:
+// (a thread of its own, every 100 ms: twice a second, the meters measured and the panel drawn. While the menu is open the game waits:
 // nothing is measured then, and the first look after it only starts anew.)
-void nx2_overlay_tick(void) {
+static void nx2_overlay_tick(void) {
     if (!nx2_overlay) return;
     static u64 last;
     static int anew = 1;
@@ -830,6 +840,28 @@ void nx2_overlay_tick(void) {
     meters.updating = 0;
     anew = 0, last = now;
     if (!menu_open) hud_draw();
+}
+
+// (made by log.c's thread once the overlay is on: below every thread of the game's (the log's own thread had the priority of the
+// game's main thread, and the panel drawn there cost it frames, 2026-12-12), on core 3, which the game's threads leave to others)
+static void meters_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        svcSleepThread(100000000);
+        nx2_overlay_tick();
+    }
+}
+void nx2_overlay_thread(void) {
+    static int made;
+    if (made || !nx2_overlay || fps.state != 1) return;
+    made = 1;
+    static Thread t;
+    u64 mask = 0;
+    svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+    const int core = mask >> 3 & 1 ? 3 : -2;
+    const Result rc = threadCreate(&t, meters_main, NULL, NULL, 0x10000, 0x3B, core);
+    if (R_SUCCEEDED(rc)) threadStart(&t);
+    nx2_log("[overlay] the meters' thread: %x (core %d, priority 59)\n", (u64)rc, (s64)core);
 }
 
 enum { MENU_ROWS = 11, MENU_SHOWN = 8 };
@@ -889,7 +921,7 @@ static void menu_meters(Canvas *c) {
     y += 40;
     text(c, x, y, 28, "GPU", C_TEXT, C_BACK);
     if (meters.gpu >= 0) cat(cat_u(t, (u64)meters.gpu), "%");
-    else cat(t, "not known");
+    else cat(t, nx2_show & SHOW_GPU ? "not known" : "off (Show: GPU)");
     text(c, x + 72, y, 28, t, meters.gpu >= 0 ? level((u32)meters.gpu) : C_DIM, C_BACK);
     y += 36;
     fill(c, x, y, w, 12, C_ROW);
@@ -969,7 +1001,7 @@ static void menu_draw(void) {
         {"Always on: the system's load boost (the processor faster) all the", "time, not only as the game loads. More battery and heat."},
         {"The pictures a second, in the panel at the top left", "of the screen."},
         {"How busy the processor's cores are, their clock and", "the console's speeds, in the panel."},
-        {"How busy the graphics processor is with the game's frames,", "and its memory in use, in the panel."},
+        {"How busy the graphics processor is with the game's frames, and its", "memory in use, in the panel. Measured only while this is on."},
         {"The memory the program uses, of what it has,", "in the panel."},
         {"The size of the picture the screen shows,", "in the panel."},
         {"Docked or handheld, as the game is told,", "in the panel."},

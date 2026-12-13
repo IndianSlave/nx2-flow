@@ -220,8 +220,8 @@ static void writer_main(void *arg) {
         const u64 tick = armGetSystemTick();
         const int due = !q && (!looked || armTicksToNs(tick - looked) >= 2000000000ull);
         if (due) looked = tick, mode_said();
-        void nx2_overlay_tick(void);  // (nvnwatch.c: the overlay's meters and its panel, twice a second)
-        if (!q) nx2_overlay_tick();
+        void nx2_overlay_thread(void);  // (nvnwatch.c: the overlay's meters and its panel, on a thread of their own)
+        if (!q) nx2_overlay_thread();
 #endif
 #ifdef NX2_LOADER
         nx2_told_short_flush();
