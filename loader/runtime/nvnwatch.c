@@ -1134,7 +1134,7 @@ void nx2_overlay_thread(void) {
 
 enum { MENU_ROWS = 11, MENU_SHOWN = 8 };
 // (two pages: the game's settings, and the panel's)
-enum { ROWS_MAIN = 7, ROWS_PANEL = 11, ROW_PANEL_ON = 4, ROW_PANEL_PAGE = 5 };
+enum { ROWS_MAIN = 8, ROWS_PANEL = 11, ROW_CORES = 4, ROW_PANEL_ON = 5, ROW_PANEL_PAGE = 6 };
 static const int opacities[4] = {100, 75, 50, 25};
 static void mode_chosen(void);
 static struct {
@@ -1244,7 +1244,7 @@ static void menu_draw(void) {
     if (menu.sel >= menu.top + MENU_SHOWN) menu.top = menu.sel - MENU_SHOWN + 1;
     if (menu.top > rows - MENU_SHOWN) menu.top = rows > MENU_SHOWN ? rows - MENU_SHOWN : 0;
     static const char *const main_labels[ROWS_MAIN] = {"Frame rate", "Console mode", "Variable refresh (VRR)", "CPU boost",
-                                                       "Performance panel", "Panel settings", "Back to the game"};
+                                                       "More CPU cores", "Performance panel", "Panel settings", "Back to the game"};
     static const char *const panel_labels[ROWS_PANEL] = {"Panel mode", "Show: frame rate", "Show: CPU",    "Show: GPU",  "Show: RAM", "Show: resolution",
                                                          "Show: console mode", "Show: graphs", "Background", "Opacity", "Back"};
     static const char *const panel_modes[5] = {"Frame rate", "Compact", "Full", "Graphs", "Custom"};
@@ -1262,6 +1262,8 @@ static void menu_draw(void) {
     if (!menu.page) {
         values[0] = rates[fps_unlock % 3], values[1] = modes[nx2_mode_forced % 3], values[2] = vrrs[nx2_vrr % 3];
         values[3] = !real_boost ? "Not available" : nx2_boost ? "Always on" : "Game's own";
+        if (nx2_wide_ok) sw[ROW_CORES] = nx2_wide != 0;
+        else values[ROW_CORES] = "Not available";
         sw[ROW_PANEL_ON] = panel_items() != 0;
         values[ROW_PANEL_PAGE] = ">";
     } else {
@@ -1294,6 +1296,7 @@ static void menu_draw(void) {
         {"What the game is told: handheld uses its handheld picture size,", "docked its docked size (sharper on the handheld screen)."},
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Always on: the system's load boost (the processor faster) all the", "time, not only as the game loads. More battery and heat."},
+        {"The game's threads also on cores 3 to 5, its main thread alone on", "core 0. For Switch games. game.cfg cores=wide: on from the start."},
         {"The panel at the top left of the screen, on or off. What it shows", "is kept: Panel settings."},
         {"What the panel shows, its look and how much of the game", "shows through it."},
         {"Closes this menu. Hold + and - for two seconds", "to open it again."}};
@@ -1377,6 +1380,10 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 else if (menu.sel == 1) nx2_mode_forced = (nx2_mode_forced + (back ? 2 : 1)) % 3, mode_chosen();
                 else if (menu.sel == 2) nx2_vrr = (nx2_vrr + (back ? 2 : 1)) % 3;
                 else if (menu.sel == 3) nx2_boost = real_boost ? !nx2_boost : 0;
+                else if (menu.sel == ROW_CORES) {
+                    if (nx2_wide_ok) nx2_wide_switch(!nx2_wide);
+                    else changed = 0;
+                }
                 else if (menu.sel == ROW_PANEL_ON) {  // (off: hidden, what it shows kept; on: as it was, or the frame rate when nothing was chosen)
                     if (panel_items()) nx2_panel = 0;
                     else {
@@ -1405,10 +1412,10 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 // (the copy of the image before, done first: drawn over while the graphics processor still copied it, it flickered)
                 if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;
                 menu_draw();
-                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s\n",
+                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s\n",
                         (u64)menu.page, (u64)menu.sel, nx2_boost ? "always" : "the game's", nx2_panel ? "on" : "off", (u64)nx2_show, (u64)nx2_hud_mode, (u64)nx2_hud_back,
                         (u64)nx2_hud_alpha, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the screen asked for 120 Hz)" : fps_unlock ? "unlocked" : "the game's own",
-                        nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged");
+                        nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged", nx2_wide ? "wide" : "the game's");
             }
         }
         if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;

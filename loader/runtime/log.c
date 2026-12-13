@@ -18,7 +18,7 @@ static u64 ring_out;
 int nx2_debug;
 int nx2_onecore;
 int nx2_ipclog;
-int nx2_wide;
+int nx2_wide, nx2_wide_ok;
 u64 nx2_wide_main;
 int nx2_pin;
 int nx2_hold_from, nx2_hold_to;

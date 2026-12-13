@@ -1885,13 +1885,17 @@ int nx2_game_open(const char *path) {
         nx2_log("[game] files: %u of %s (version %u)%s\n", (u64)(roms[0].replaced + roms[0].added), p.kind ? "an update" : "the game", (u64)p.version,
                 roms[0].replaced ? ", some in place of earlier ones" : "");
     }
-    {  // (game.cfg cores=wide: a Switch game made for three cores given the Switch 2's six; svc.c)
+    {  // (game.cfg cores=wide: a Switch game made for three cores given the Switch 2's six; svc.c. The overlay switches it too.)
         char said[8];
+        u64 allowed = 0;
+        svcGetInfo(&allowed, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+        svcGetThreadId(&nx2_wide_main, CUR_THREAD_HANDLE);
+        nx2_wide_ok = nx2_compat && (allowed & 0x3f) == 0x3f;
         setting("cores", said, sizeof said);
         if (!strcmp(said, "wide")) {
-            nx2_wide = 1;
-            svcGetThreadId(&nx2_wide_main, CUR_THREAD_HANDLE);
-            nx2_log("[game] game.cfg cores=wide: the game's threads go to cores 1 to 5 too, its main thread (id %u) keeps core 0\n", nx2_wide_main);
+            nx2_wide = nx2_wide_ok;
+            if (nx2_wide) nx2_log("[game] game.cfg cores=wide: the game's threads go to cores 1 to 5 too, its main thread (id %u) keeps core 0\n", nx2_wide_main);
+            else nx2_log("[game] game.cfg cores=wide: not for this game (%s; the process has cores %x)\n", nx2_compat ? "the cores aren't there" : "not a Switch game", allowed);
         }
     }
     {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
