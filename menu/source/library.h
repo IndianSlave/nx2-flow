@@ -67,6 +67,7 @@ struct Game {
     std::uint64_t save_size{};    // A user's save, and its journal, as the game asks (its control data); 0 when not known.
     std::uint64_t journal_size{};
     std::string update;           // Nsp: its update's NSP beside it (a path of the card), when there is one.
+    int addons{};                 // Nsp: NSPs of its add-on content beside it (the game loader reads them).
     bool card_dump{};             // Nsp: a game card's dump (XCI), not an NSP.
     // Folder: the same game's NUP, NSP or game card's dump, also on the card (listed with it, not by itself): to be deleted
     // when the user says so, or (a NUP) run by the game loader where LayeredFS can't be used.

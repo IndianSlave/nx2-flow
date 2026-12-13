@@ -14,6 +14,10 @@
 // With an update, the game's package keeps its program and facts and has no files of its own: the update's package has the program
 // and the whole of the files as the update leaves them (its RomFS is all of the game's, its patch reading the game's own NCA).
 //
+// Add-on content (DLC): NSPs beside the game's whose data NCAs are of the game's add-on titles (the game's id + 0x1000, its low
+// 12 bits the add-on's index, never 0). Each is a package of kind 2 with only a RomFS, as a NUP file's add-on content is; one NSP
+// may hold several. A patch of an add-on (its own update) isn't read: the add-on is given as first released.
+//
 // nx2_nsp_read runs on the game's threads: no C library there but memcpy/memset; reads are one at a time (a lock of its own).
 // Everything else runs as the loader opens the game, before the game runs.
 #include <stdio.h>
@@ -48,7 +52,8 @@ typedef struct {
     u64 size;
     u32 lock;
 } NspFile;
-static NspFile files[2];  // (0 the game's, 1 its update's)
+#define AOC_MAX 32
+static NspFile files[2 + AOC_MAX];  // (0 the game's, 1 its update's, then the add-on content's NSPs)
 static int nfiles_open;
 
 static void *stay(u64 size) {  // (memory kept for as long as the game runs)
@@ -577,13 +582,13 @@ static int file_new(const void *name, u32 len, u64 size, u64 at) {
     return child_add(NONE ^ t.nfiles++);
 }
 
-static Sec *streams[8];
+static Sec *streams[8 + AOC_MAX];
 static u32 nstreams = 1;
 static u8 *facts;  // (stream 0: each package's facts, one after another)
 static u64 facts_len;
 
 static u64 stream_of(Sec *s) {
-    if (nstreams >= 8) return 0;
+    if (nstreams >= sizeof streams / sizeof *streams) return 0;
     Sec *kept = stay(sizeof *kept);
     if (!kept) return 0;
     *kept = *s;
@@ -596,15 +601,17 @@ typedef struct {
     u32 entry;  // (the RomFS's folder: its place in its folder table)
 } Pending;
 
-// A package's folders: <root>/exefs with the program's files, <root>/romfs with the RomFS's (none: romfs NONE)
+// A package's folders: <root>/exefs with the program's files (none for add-on content: o NULL, exefs NONE), <root>/romfs with the
+// RomFS's (none: romfs NONE)
 static int package_tree(const char *root_name, Opened *o, Sec *romfs, u32 *root, u32 *exefs, u32 *romfs_dir) {
     *root = dir_new(root_name, (u32)strlen(root_name));
-    *exefs = dir_new("exefs", 5);
+    *exefs = o ? dir_new("exefs", 5) : NONE;
     *romfs_dir = romfs ? dir_new("romfs", 5) : NONE;
-    if (*root == NONE || *exefs == NONE || (romfs && *romfs_dir == NONE)) return -1;
+    if (*root == NONE || (o && *exefs == NONE) || (romfs && *romfs_dir == NONE)) return -1;
     t.dirs[*root].first = t.nchildren;
-    if (child_add(*exefs) || (romfs && child_add(*romfs_dir))) return -1;
+    if ((o && child_add(*exefs)) || (romfs && child_add(*romfs_dir))) return -1;
     t.dirs[*root].count = t.nchildren - t.dirs[*root].first;
+    if (!o) goto files;
     // the program
     const u64 ex = stream_of(&o->exefs);
     if (!ex) return -1;
@@ -614,6 +621,7 @@ static int package_tree(const char *root_name, Opened *o, Sec *romfs, u32 *root,
     for (int k = 0; k < c; k++)
         if (file_new(in[k].name, (u32)strlen(in[k].name), in[k].size, ex + in[k].at)) return -1;
     t.dirs[*exefs].count = t.nchildren - t.dirs[*exefs].first;
+files:
     if (!romfs) return 0;
     // the files: the RomFS's folders, each one's children together, in the order they are met
     const u64 rs = stream_of(romfs);
@@ -801,6 +809,98 @@ static int find_update(const char *game, u64 title, char *out, size_t room, Open
     return found ? 0 : -1;
 }
 
+// ---------------------------------------------------------------- add-on content: data NCAs of the game's add-on titles, in NSPs beside it
+typedef struct {
+    Nca nca;
+    Sec romfs;
+    u64 title;
+    u32 version;
+    char name[264];  // (its NSP's file name, for the log and its facts)
+} Aoc;
+static Aoc aocs[AOC_MAX];
+static u32 naocs;
+
+static void find_addons(const char *game_path, u64 title) {
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", game_path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = 0;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    const u64 base = (title & ~0xFFFull) + 0x1000;
+    struct dirent *e;
+    while ((e = readdir(d)) && naocs < AOC_MAX && nfiles_open < 2 + AOC_MAX) {
+        if (!named_nsp(e->d_name) || !strcmp(e->d_name, base_name(game_path))) continue;
+        const char *dot = strrchr(e->d_name, '.');
+        if (dot && strcmp(dot, ".001") && dot[1] >= '0' && dot[1] <= '9') continue;  // (of parts: only the first)
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        NspFile *f = &files[nfiles_open];
+        memset(f, 0, sizeof *f);
+        if (file_open(f, path)) continue;
+        static PfsEntry list[64];
+        const int n = pfs0_list(rd_file, f, list, 64);
+        static u8 tickets[16][32];
+        int ntickets = 0;
+        for (int k = 0; k < n && ntickets < 16; k++) {  // (as nsp_open reads them)
+            const size_t len = strlen(list[k].name);
+            if (len < 4 || strcmp(list[k].name + len - 4, ".tik") || list[k].size < 0x2C0) continue;
+            u8 tk[0x2C0];
+            u32 sig;
+            if (file_read(f, list[k].at, tk, sizeof tk)) continue;
+            memcpy(&sig, tk, 4);
+            if (sig != 0x10004 || tk[0x281] != 0) continue;
+            memcpy(tickets[ntickets], tk + 0x2A0, 16), memcpy(tickets[ntickets] + 16, tk + 0x180, 16), ntickets++;
+        }
+        u32 taken = 0, version = 0;
+        for (int k = 0; k < n; k++) {  // (its version: its meta's, when the NSP has one add-on)
+            const size_t len = strlen(list[k].name);
+            if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
+            Nca m;
+            if (nca_open(&m, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets) || m.type != 1 || (m.title & ~0xFFFull) != base) continue;
+            Sec ms;
+            PfsEntry in[4];
+            if (sec_open(&ms, &m, 0) || !m.has_key) continue;
+            const int c = pfs0_list(rd_sec_data, &ms, in, 4);
+            for (int j = 0; j < c; j++) {
+                const size_t l = strlen(in[j].name);
+                u8 head[12];
+                if (l > 5 && !strcmp(in[j].name + l - 5, ".cnmt") && !sec_data(&ms, in[j].at, head, 12)) memcpy(&version, head + 8, 4);
+            }
+        }
+        for (int k = 0; k < n && naocs < AOC_MAX; k++) {
+            const size_t len = strlen(list[k].name);
+            if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
+            Aoc *a = &aocs[naocs];
+            memset(a, 0, sizeof *a);
+            // (data, 4, or public data, 5: an add-on's own content, of one of the game's add-on titles)
+            if (nca_open(&a->nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets) || (a->nca.type != 4 && a->nca.type != 5) ||
+                (a->nca.title & ~0xFFFull) != base || !(a->nca.title & 0xFFF))
+                continue;
+            if (!a->nca.has_key) {
+                nx2_log("[nsp] add-on %x in %s: its key couldn't be had (its ticket isn't in the NSP, or prod.keys lacks keygen %u)\n", a->nca.title,
+                        e->d_name, (u64)a->nca.key_index + 1);
+                continue;
+            }
+            int i = 0;
+            for (; i < 4; i++)
+                if (!sec_open(&a->romfs, &a->nca, i) && a->romfs.fs == 0) break;
+            if (i == 4 || a->romfs.sparse || a->romfs.patch) {
+                nx2_log("[nsp] add-on %x in %s: %s\n", a->nca.title, e->d_name, i == 4 ? "no RomFS in it" : "its RomFS is a patch or sparse: not read here");
+                continue;
+            }
+            a->romfs.nca = &a->nca;  // (where it stays)
+            a->title = a->nca.title, a->version = version;
+            snprintf(a->name, sizeof a->name, "%s", e->d_name);
+            naocs++, taken++;
+        }
+        if (taken) nfiles_open++;
+        else file_close(f);
+    }
+    closedir(d);
+}
+
 // ---------------------------------------------------------------- the whole: made as the game is opened
 static Opened game, update;
 static int with_update;
@@ -840,6 +940,17 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
             nx2_log("[nsp] its update: %s, version %u\n", upath, (u64)update.version);
         }
     }
+    find_addons(path, title);
+    for (u32 k = 0; k < naocs; k++) {
+        if (sec_load(&aocs[k].romfs)) {
+            nx2_log("[nsp] add-on %x: its RomFS tables couldn't be read, left out\n", aocs[k].title);
+            memmove(&aocs[k], &aocs[k + 1], sizeof *aocs * (naocs - k - 1));
+            naocs--, k--;
+            for (u32 j = 0; j < naocs; j++) aocs[j].romfs.nca = &aocs[j].nca;  // (moved: its section points at its own NCA again)
+            continue;
+        }
+        nx2_log("[nsp] add-on content %u (%x, version %u): %s\n", (u64)(aocs[k].title & 0xFFF), aocs[k].title, (u64)aocs[k].version, aocs[k].name);
+    }
     // the sections' tables
     if (game.has_romfs && sec_load(&game.romfs)) {
         nx2_log("[nsp] the game's RomFS tables couldn't be read\n");
@@ -858,10 +969,10 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
     }
     zin = stay(zin_size + 16), zout = stay(zout_size + 16);
     if (!zin || !zout) return -1;
-    // the table: the game's package (its files only when there is no update), then the update's
-    u32 roots[2][3];
-    u64 meta_at[2];
-    u32 meta_size[2];
+    // the table: the game's package (its files only when there is no update), then the update's, then each add-on's
+    u32 roots[2 + AOC_MAX][3];
+    u64 meta_at[2 + AOC_MAX];
+    u32 meta_size[2 + AOC_MAX];
     if (package_tree("base", &game, with_update || !game.has_romfs ? NULL : &game.romfs, &roots[0][0], &roots[0][1], &roots[0][2]) ||
         package_facts(&game, base_name(path), &meta_at[0], &meta_size[0])) {
         nx2_log("[nsp] the game's files couldn't be listed\n");
@@ -874,7 +985,19 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
             return -1;
         }
     }
-    const u32 np = with_update ? 2 : 1, nd = t.ndirs, nf = t.nfiles, nc = t.nchildren;
+    const u32 first_aoc = with_update ? 2 : 1;
+    for (u32 k = 0; k < naocs; k++) {
+        char root_name[16];
+        snprintf(root_name, sizeof root_name, "aoc%u", (unsigned)k);
+        meta_at[first_aoc + k] = facts_len;
+        if (package_tree(root_name, NULL, &aocs[k].romfs, &roots[first_aoc + k][0], &roots[first_aoc + k][1], &roots[first_aoc + k][2]) ||
+            fact_put(8, aocs[k].name, (u32)strlen(aocs[k].name))) {
+            nx2_log("[nsp] add-on %x: its files couldn't be listed\n", aocs[k].title);
+            return -1;
+        }
+        meta_size[first_aoc + k] = (u32)(facts_len - meta_at[first_aoc + k]);
+    }
+    const u32 np = first_aoc + naocs, nd = t.ndirs, nf = t.nfiles, nc = t.nchildren;
     const u64 fixed = 0x30 + 0x40ull * np + 0x18ull * nd + 0x50ull * nf + 4ull * nc, pool_at = (fixed + 7) & ~7ull;
     const u64 toc_size = (pool_at + t.pool_len + 15) & ~15ull;
     u8 *toc = stay(toc_size);
@@ -886,9 +1009,11 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
     for (u32 k = 0; k < np; k++) {
         u8 *p = toc + 0x30 + 0x40 * k;
         const Opened *o = k ? &update : &game;
-        memcpy(p, &title, 8);
-        memcpy(p + 8, &roots[k][0], 4), memcpy(p + 12, &roots[k][1], 4), memcpy(p + 16, &roots[k][2], 4), memcpy(p + 20, &o->version, 4);
-        p[24] = (u8)k;
+        const int aoc = k >= first_aoc;
+        memcpy(p, aoc ? &aocs[k - first_aoc].title : &title, 8);
+        memcpy(p + 8, &roots[k][0], 4), memcpy(p + 12, &roots[k][1], 4), memcpy(p + 16, &roots[k][2], 4);
+        memcpy(p + 20, aoc ? &aocs[k - first_aoc].version : &o->version, 4);
+        p[24] = (u8)(aoc ? 2 : k);
         memcpy(p + 0x20, &meta_at[k], 8), memcpy(p + 0x28, &meta_size[k], 4);
     }
     u8 *d = toc + 0x30 + 0x40ull * np;

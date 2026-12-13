@@ -768,6 +768,21 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
             nsps.push_back(ReadNspGame(other.path, other.parts));
         }
     }
+    // (and an NSP of add-on content, its id the game's + 0x1000 with an index, goes with its game's too: the game loader reads it
+    // from beside the game's)
+    for (Game& nsp : nsps) {
+        const std::uint64_t of = (nsp.title_id & ~0xFFFull) - 0x1000;
+        if ((nsp.title_id & 0xFFF) == 0 || (nsp.title_id & 0xFFF) == 0x800) {
+            continue;
+        }
+        for (Game& base : nsps) {
+            if (base.title_id && (base.title_id & 0xFFF) == 0 && base.title_id == of) {
+                base.addons++;
+                nsp.title_id = 0;  // (taken: not listed by itself)
+                break;
+            }
+        }
+    }
     for (Game& nsp : nsps) {
         if ((nsp.title_id & 0xFFF) != 0x800) {
             continue;
@@ -791,6 +806,9 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
     for (Game& nsp : nsps) {
         if (!nsp.update.empty()) {
             nsp.note = "NSP + Update";
+        }
+        if (nsp.addons) {
+            nsp.note = (nsp.update.empty() ? std::string{"NSP"} : nsp.note) + " + " + std::to_string(nsp.addons) + " DLC";
         }
         if ((nsp.title_id & 0xFFF) == 0x800) {
             nsp.error = "update NSP (base game NSP missing)";
