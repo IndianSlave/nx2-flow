@@ -223,6 +223,8 @@ static struct {
     u64 window;
     s32 r[4];
 } crops[4];
+int nx2_mode_forced;  // 0 the console's own, 1 handheld, 2 docked
+static s32 layer_crop[4];  // (the game's own layer crop, x y w h: 0 0 0 0 none seen)
 static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f) {
     u32 k = 0;
     while (k < 4 && crops[k].window && crops[k].window != window) k++;
@@ -268,11 +270,14 @@ static struct {
     u64 since, frames, held_since, last_present;
     int interval_now, want_menu;
     int asked_120;     // (the display service told 120 Hz is welcome: -1 never told)
+    int vrr_sent;      // (the variable refresh told to the display service: 0 nothing told, as nx2_vrr)
     u64 recheck_at;    // (when the screen's refresh rate is asked again, after a wish: 0 none)
 } fps = {.interval_now = -1, .asked_120 = -1};
+int nx2_vrr;  // variable refresh: 0 as the game's compat code left it, 1 on, 2 off
 #ifdef __SWITCH2__
 extern u32 nx2_vi2_session;
-u32 nx2_vi2_ask_120(int on, u32 *hz, int *vrr);
+extern u64 nx2_vi2_compat_allowed;
+u32 nx2_vi2_set(u64 allowed, u64 mask, u32 *hz, int *vrr);
 u32 nx2_vi2_refresh(int *vrr);
 #endif
 static u32 screen_hz;  // (the screen's refresh rate as the display service last said it: 0 not known)
@@ -387,8 +392,13 @@ static void ov_visible(u64 window, u64 tex, s32 v[4]) {
     v[0] = whole ? 0 : r[0], v[1] = whole ? 0 : r[1], v[2] = whole ? tw : r[2], v[3] = whole ? th : r[3];
     // (a Switch game under compat, in handheld, with no crop of its own seen: it draws the Switch's handheld 1280x720 at the bottom
     // left of a 1920x1080 texture, and that is what the screen shows; nvnWindowGetCrop told the whole texture, 2026-12-12)
+    // (the game's own nn::vi::SetLayerCrop first, when it set one inside the texture: it follows the mode the game was told)
     extern int nx2_compat, nx2_handheld;
-    if (k == 4 && nx2_compat && nx2_handheld == 1 && v[0] == 0 && v[1] == 0 && v[2] == 1920 && v[3] == 1080) v[2] = 1280, v[3] = 720;
+    const s32 *lc = layer_crop;
+    const int layer = k == 4 && lc[2] > 0 && lc[3] > 0 && lc[0] >= 0 && lc[1] >= 0 && lc[0] + lc[2] <= tw && lc[1] + lc[3] <= th;
+    if (layer) memcpy(v, lc, sizeof layer_crop);
+    const int handheld = nx2_mode_forced ? nx2_mode_forced == 1 : nx2_handheld == 1;
+    if (!layer && k == 4 && nx2_compat && handheld && v[0] == 0 && v[1] == 0 && v[2] == 1920 && v[3] == 1080) v[2] = 1280, v[3] = 720;
     static s32 said[4], says;
     if (memcmp(said, v, sizeof said) && says < 40) {
         says++, memcpy(said, v, sizeof said);
@@ -519,7 +529,8 @@ static void button(Canvas *c, float right, float y, const char *letter, const ch
     text(c, cx - text_w(letter, 22) / 2, y + 4, 22, letter, C_BACK, C_TEXT);
 }
 
-enum { MENU_ROWS = 3 };
+enum { MENU_ROWS = 5 };
+static void mode_chosen(void);
 static struct {
     Canvas c;
     int sel;
@@ -545,23 +556,27 @@ static void menu_draw(void) {
     fill(c, 52, 122, 4, 40, C_ACCENT);
     text(c, 72, 124, 28, "Display", C_ACCENT, C_BACK);
     // the section's rows
-    menu.rows_x = 420, menu.rows_w = W - 420 - 64, menu.row_y0 = 112, menu.row_h = 76;
-    const char *labels[MENU_ROWS] = {"Frame-rate counter", "Frame rate", "Back to the game"};
+    menu.rows_x = 420, menu.rows_w = W - 420 - 64, menu.row_y0 = 112, menu.row_h = 68;
+    const char *labels[MENU_ROWS] = {"Frame-rate counter", "Frame rate", "Console mode", "Variable refresh (VRR)", "Back to the game"};
     static const char *const rates[3] = {"Game's own", "Unlocked", "120 (experimental)"};
-    const char *values[MENU_ROWS] = {nx2_fps_view ? "On" : "Off", rates[fps_unlock % 3], ""};
+    static const char *const modes[3] = {"The console's", "Handheld", "Docked"};
+    static const char *const vrrs[3] = {"Unchanged", "On", "Off"};
+    const char *values[MENU_ROWS] = {nx2_fps_view ? "On" : "Off", rates[fps_unlock % 3], modes[nx2_mode_forced % 3], vrrs[nx2_vrr % 3], ""};
     for (int k = 0; k < MENU_ROWS; k++) {
         const float y = menu.row_y0 + k * menu.row_h;
         const u32 back = k == menu.sel ? C_ROW : C_BACK;
         fill(c, menu.rows_x, y, menu.rows_w, menu.row_h, back);
         if (k == 0) fill(c, menu.rows_x, y, menu.rows_w, 1, C_LINE);
         fill(c, menu.rows_x, y + menu.row_h - 1, menu.rows_w, 1, C_LINE);
-        text(c, menu.rows_x + 24, y + 20, 28, labels[k], C_TEXT, back);
-        if (*values[k]) text(c, menu.rows_x + menu.rows_w - 24 - text_w(values[k], 28), y + 20, 28, values[k], C_ACCENT, back);
+        text(c, menu.rows_x + 24, y + 16, 28, labels[k], C_TEXT, back);
+        if (*values[k]) text(c, menu.rows_x + menu.rows_w - 24 - text_w(values[k], 28), y + 16, 28, values[k], C_ACCENT, back);
     }
     // what the chosen row does
     static const char *const about[MENU_ROWS][2] = {
         {"Shows how many pictures a second the game shows,", "at the top left of the screen."},
-        {"Unlocked: pictures shown when ready (120 at most). 120: the game is told", "the screen runs at 120 Hz. Experimental: a game may run too fast."},
+        {"Unlocked: pictures shown when ready (120 at most). 120: the screen", "is asked for 120 Hz. Experimental: a game may run too fast."},
+        {"What the game is told: handheld uses its handheld picture size,", "docked its docked size (sharper on the handheld screen)."},
+        {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Closes this menu. Hold + and - for two seconds", "to open it again."}};
     const float ay = menu.row_y0 + MENU_ROWS * menu.row_h + 26;
     text(c, menu.rows_x + 8, ay, 24, about[menu.sel][0], C_DIM, C_BACK);
@@ -625,10 +640,15 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
             else if (pressed & (A | LEFT | RIGHT)) {
                 if (menu.sel == 0) nx2_fps_view = !nx2_fps_view;
                 else if (menu.sel == 1) fps_unlock = (fps_unlock + ((pressed & LEFT) ? 2 : 1)) % 3;
+                else if (menu.sel == 2) nx2_mode_forced = (nx2_mode_forced + ((pressed & LEFT) ? 2 : 1)) % 3, mode_chosen();
+                else if (menu.sel == 3) nx2_vrr = (nx2_vrr + ((pressed & LEFT) ? 2 : 1)) % 3;
                 else if (pressed & A) closing = 1;
             } else changed = 0;
             if (changed) menu_draw();
-            if (changed) nx2_log("[overlay] menu: row %u; counter %s, frame rate %s\n", (u64)menu.sel, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the game told of a 120 Hz screen)" : fps_unlock ? "unlocked" : "the game's own");
+            if (changed)
+                nx2_log("[overlay] menu: row %u; counter %s, frame rate %s, console mode %s, variable refresh %s\n", (u64)menu.sel,
+                        nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the screen asked for 120 Hz)" : fps_unlock ? "unlocked" : "the game's own",
+                        nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged");
         }
         menu_rows_border(armGetSystemTick());
         // a texture of the window, the menu copied into it, shown
@@ -673,11 +693,23 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     if (nx2_vi2_session && fps.asked_120 != (fps_unlock == 2) && (fps_unlock == 2 || fps.asked_120 == 1)) {
         u32 hz;
         int vrr;
-        const u32 rc = nx2_vi2_ask_120(fps_unlock == 2, &hz, &vrr);
+        const u32 rc = nx2_vi2_set(fps_unlock == 2 ? 2 : nx2_vi2_compat_allowed, 2, &hz, &vrr);
         fps.asked_120 = fps_unlock == 2;
         screen_hz = hz;
         nx2_log("[overlay] the display service %s 120 Hz: result %x; the screen now: %u Hz%s\n", fps.asked_120 ? "asked for" : "told no more of",
                 (u64)rc, (u64)hz, vrr ? ", variable refresh" : "");
+        fps.recheck_at = now + freq;
+    }
+    // Variable refresh (the handheld screen has it; a TV at 60 Hz doesn't): allowed or not as a Switch 2 game says it, rate bit 63.
+    if (nx2_vi2_session && fps.vrr_sent != nx2_vrr) {
+        const u64 VRR = 1ull << 63;
+        u32 hz;
+        int vrr;
+        const u32 rc = nx2_vi2_set(nx2_vrr == 1 ? VRR : nx2_vrr == 2 ? 0 : nx2_vi2_compat_allowed, VRR, &hz, &vrr);
+        fps.vrr_sent = nx2_vrr;
+        screen_hz = hz;
+        nx2_log("[overlay] variable refresh %s: result %x; the screen now: %u Hz%s\n",
+                nx2_vrr == 1 ? "allowed" : nx2_vrr == 2 ? "not allowed" : "as the compat code left it", (u64)rc, (u64)hz, vrr ? ", variable refresh" : "");
         fps.recheck_at = now + freq;
     }
     if (fps.recheck_at && now >= fps.recheck_at) {
@@ -773,8 +805,89 @@ static void wait_event_watched(void *event) {
     if (real_120 && !said_real++) nx2_log("[overlay] frame rate 120: the screen's own vsyncs come 120 times a second; none made up\n");
 }
 
+// ---- The console's mode, as the game is told: its own (the console's), handheld or docked. The game asks nn::oe::GetOperationMode
+// and GetPerformanceMode, and learns of a change from the system's notification messages (30: the operation mode changed, 31: the
+// performance mode), which a thread of it reads with TryPopNotificationMessage once WaitAny says the messages' event is signalled.
+// A change made in the menu is two such messages made up here, and that thread woken: its WaitAny on that multiwait comes back every
+// 100 ms to look. The game then picks its size again (its docked size on the handheld screen too) and sets its layer's crop.
+static int (*real_op_mode)(void), (*real_perf_mode)(void);
+static u8 (*real_try_pop)(u32 *);
+static void *(*real_notif_event)(void);
+static void (*real_holder_init)(void *, void *), (*real_link)(void *, void *);
+static void *(*real_wait_any)(void *), *(*real_timed_wait_any)(void *, s64);
+static void (*real_layer_crop)(void *, int, int, int, int);
+static void *notif_event, *notif_holder, *notif_mw;
+static u32 notif_pending;  // (bit 0: message 30 to give, bit 1: 31)
+static int op_mode_watched(void) { return nx2_mode_forced ? nx2_mode_forced == 2 : real_op_mode(); }
+static int perf_mode_watched(void) { return nx2_mode_forced ? nx2_mode_forced == 2 : real_perf_mode(); }
+static u8 try_pop_watched(u32 *message) {
+    const u32 p = __atomic_load_n(&notif_pending, __ATOMIC_ACQUIRE);
+    for (u32 bit = 0; bit < 2; bit++)
+        if (p & (1u << bit)) {
+            __atomic_fetch_and(&notif_pending, ~(1u << bit), __ATOMIC_ACQ_REL);
+            *message = 30 + bit;
+            return 1;
+        }
+    return real_try_pop(message);
+}
+static void *notif_event_watched(void) {
+    void *e = real_notif_event();
+    notif_event = e;
+    return e;
+}
+static void holder_init_watched(void *holder, void *event) {
+    real_holder_init(holder, event);
+    if (event && event == notif_event) notif_holder = holder;
+}
+static void link_watched(void *mw, void *holder) {
+    real_link(mw, holder);
+    if (holder && holder == notif_holder) {
+        notif_mw = mw;
+        nx2_log("[overlay] the game's thread for the system's messages waits on %p: a console mode chosen in the menu reaches it\n", mw);
+    }
+}
+static void *wait_any_watched(void *mw) {
+    if (!mw || mw != notif_mw || !real_timed_wait_any) return real_wait_any(mw);
+    for (;;) {
+        if (__atomic_load_n(&notif_pending, __ATOMIC_ACQUIRE)) return notif_holder;
+        void *got = real_timed_wait_any(mw, 100000000ll);
+        if (got) return got;
+    }
+}
+static void layer_crop_watched(void *layer, int x, int y, int w, int h) {
+    real_layer_crop(layer, x, y, w, h);
+    layer_crop[0] = x, layer_crop[1] = y, layer_crop[2] = w, layer_crop[3] = h;
+    nx2_log("[overlay] the game crops its layer: %d,%d %dx%d\n", (s64)x, (s64)y, (s64)w, (s64)h);
+}
+// (the menu's row changed: the game told, if it can be)
+static void mode_chosen(void) {
+    if (!real_op_mode || !notif_mw) {
+        nx2_log("[overlay] console mode: the game's thread for the system's messages wasn't seen; the game learns of it when it next asks\n");
+        return;
+    }
+    __atomic_fetch_or(&notif_pending, 3u, __ATOMIC_ACQ_REL);
+}
+
 // (gl2.c asks, for a game whose graphics are its own SDK's)
 void *nx2_nvn_watch(const char *name) {
+#define WATCH(sym, real, mine)                         \
+    if (nx2_overlay && !strcmp(name, sym)) {           \
+        *(void **)&real = nx2_symbol(name);            \
+        return real ? (void *)mine : NULL;             \
+    }
+    WATCH("_ZN2nn2oe16GetOperationModeEv", real_op_mode, op_mode_watched)
+    WATCH("_ZN2nn2oe18GetPerformanceModeEv", real_perf_mode, perf_mode_watched)
+    WATCH("_ZN2nn2oe25TryPopNotificationMessageEPj", real_try_pop, try_pop_watched)
+    WATCH("_ZN2nn2oe27GetNotificationMessageEventEv", real_notif_event, notif_event_watched)
+    WATCH("_ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_15SystemEventTypeE", real_holder_init, holder_init_watched)
+    WATCH("_ZN2nn2os19LinkMultiWaitHolderEPNS0_13MultiWaitTypeEPNS0_19MultiWaitHolderTypeE", real_link, link_watched)
+    WATCH("_ZN2nn2vi12SetLayerCropEPNS0_5LayerEiiii", real_layer_crop, layer_crop_watched)
+    if (nx2_overlay && !strcmp(name, "_ZN2nn2os7WaitAnyEPNS0_13MultiWaitTypeE")) {
+        *(void **)&real_wait_any = nx2_symbol(name);
+        *(void **)&real_timed_wait_any = nx2_symbol("_ZN2nn2os12TimedWaitAnyEPNS0_13MultiWaitTypeENS_8TimeSpanE");
+        return real_wait_any ? (void *)wait_any_watched : NULL;
+    }
+#undef WATCH
     if (nx2_overlay && !strcmp(name, "_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE")) {
         real_get_vsync = (u32 (*)(void *, void *))nx2_symbol(name);
         return real_get_vsync ? (void *)get_vsync_watched : NULL;

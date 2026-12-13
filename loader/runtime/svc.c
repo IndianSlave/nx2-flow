@@ -217,14 +217,16 @@ static void wr64(u8 *p, u64 v) { wr32(p, (u32)v), wr32(p + 4, (u32)(v >> 32)); }
 // and the screen's timings too): the screen is asked after, with QueryDisplayRefreshRate (type 370).
 u32 nx2_vi2_session;
 u64 nx2_vi2_display;
+u64 nx2_vi2_compat_allowed;  // (what nnCompat allowed itself, given back when a choice of the menu's is undone)
 // (on the game's thread that presents, between two of its requests: the message is built in that thread's own IPC buffer)
-// Returns the request's result; *hz gets 60 or 120 (0: not known), *vrr whether variable refresh is on.
-u32 nx2_vi2_ask_120(int on, u32 *hz, int *vrr) {
+// The rates whose bits are in mask: allowed or not as their bits in allowed (bit 0 60 Hz, bit 1 120 Hz, bit 63 variable refresh).
+// Returns the request's result; *hz gets 60 or 120 after it (0: not known), *vrr whether variable refresh is on.
+u32 nx2_vi2_set(u64 allowed, u64 mask, u32 *hz, int *vrr) {
     *hz = 0, *vrr = 0;
     if (!nx2_vi2_session) return 0xFFFFFFFF;
     u8 *m = tls();
     for (u32 k = 0; k < 0x40; k++) m[k] = 0;
-    wr32(m, 317), wr32(m + 4, 6), wr64(m + 8, nx2_vi2_display), wr64(m + 16, on ? 2 : 0), wr64(m + 24, 2);
+    wr32(m, 317), wr32(m + 4, 6), wr64(m + 8, nx2_vi2_display), wr64(m + 16, allowed & mask), wr64(m + 24, mask);
     u32 rc = svcSendSyncRequest(nx2_vi2_session);
     const u32 said = rc ? rc : short_result(m);
     for (u32 k = 0; k < 0x40; k++) m[k] = 0;
@@ -859,9 +861,15 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     // (the display service's SetRefreshRateCapability (TIPC type 317, six words: the display's name, the rates allowed, the rates
     // asked about), which nnCompat sends once for the display it opened. Its session and the display's name are kept for the
     // overlay's "120 (experimental)", which asks the same of it as a Switch 2 game does: rate bit 1 (120 Hz) allowed.)
-    const int vi2_rates = nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6 && starts(who, "appletOE.");
+    // (Known by its requests, not by the session's name, which isn't always the same (the 120 Hz build of 2026-12-12 looked for
+    // "appletOE." and never saw it): the display opened first (OpenDisplay, type 117, three words: its name and a notification's
+    // number), then 317 on the same session with the same name.)
+    static u32 vi2_opened_on;
+    static u64 vi2_opened_name;
+    if (nx2_compat && type == 117 && (rd32(m + 4) & 0x3FF) == 3 && starts(module, "compat")) vi2_opened_on = h, vi2_opened_name = rd64(m + 8);
+    const int vi2_rates = nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6 && h == vi2_opened_on && rd64(m + 8) == vi2_opened_name;
     if (vi2_rates) {
-        nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8);
+        nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8), nx2_vi2_compat_allowed = rd64(m + 16);
         nx2_log("[vi2] nnCompat sets the display's refresh rates (session %x, display %x): allowed %x of %x\n", (u64)h, nx2_vi2_display,
                 rd64(m + 16), rd64(m + 24));
     }

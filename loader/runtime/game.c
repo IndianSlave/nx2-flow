@@ -1870,6 +1870,14 @@ int nx2_game_open(const char *path) {
             setting("framerate", rate, sizeof rate);
             fps_unlock = !strcmp(rate, "120") ? 2 : !strcmp(rate, "unlocked") ? 1 : 0;
             if (fps_unlock) nx2_log("[overlay] game.cfg says framerate=%s\n", rate);
+            // (mode=handheld or docked: what the game is told of the console's mode; vrr=on or off: the screen's variable refresh)
+            extern int nx2_mode_forced, nx2_vrr;
+            setting("mode", rate, sizeof rate);
+            nx2_mode_forced = !strcmp(rate, "docked") ? 2 : !strcmp(rate, "handheld") ? 1 : 0;
+            if (nx2_mode_forced) nx2_log("[overlay] game.cfg says mode=%s\n", rate);
+            setting("vrr", rate, sizeof rate);
+            nx2_vrr = !strcmp(rate, "on") ? 1 : !strcmp(rate, "off") ? 2 : 0;
+            if (nx2_vrr) nx2_log("[overlay] game.cfg says vrr=%s\n", rate);
         }
         if (nx2_overlay) {  // (its pool of memory, whole pages, taken here: nvnwatch.c makes the overlay on a game's thread)
             nx2_fps_storage = nx2_big_alloc(NX2_OVERLAY_POOL, 1);
