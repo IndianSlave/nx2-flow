@@ -539,8 +539,13 @@ static const char *standin_allowed(const char *allowed, const char *game, char *
 // What a stand-in module is, told from its file: STANDIN_KNOWN, one this can put in (a plain NSO with the services' mark);
 // STANDIN_NATIVE, it loads in a native game too (its code's first word is the older modules' branch: a newer game's rtld takes
 // any other for the newer form, and a module with it closed such a game as it loaded, until nx2-flow 0.6.3 and nx2-layered
-// 0.3.2); STANDIN_SAVES, it can serve the saves from the card. 0: not one this knows. crc: the file's CRC-32, to tell it by.
-enum { STANDIN_KNOWN = 1, STANDIN_NATIVE = 2, STANDIN_SAVES = 4 };
+// 0.3.2); STANDIN_SAVES, it can serve the saves from the card; STANDIN_AOC, it can give the game its add-on content from the
+// card. 0: not one this knows. crc: the file's CRC-32, to tell it by.
+enum { STANDIN_KNOWN = 1, STANDIN_NATIVE = 2, STANDIN_SAVES = 4, STANDIN_AOC = 8 };
+// (the add-on content's place in the module, after its mark: the folder (0x200 bytes), the game's id, a count, a word, then the
+// indexes, 1024 of 16 bits)
+#define STANDIN_AOC_MOST 1024
+#define STANDIN_AOC_SIZE (16 + 0x200 + 8 + 4 + 4 + 2 * STANDIN_AOC_MOST)
 static int standin_look(const u8 *m, size_t size, u32 *crc) {
     u32 c = 0xFFFFFFFFu;
     for (size_t k = 0; k < size; k++) {
@@ -554,6 +559,8 @@ static int standin_look(const u8 *m, size_t size, u32 *crc) {
         if (!memcmp(m + k, "NX2STANDIN-SAC1", 16)) is |= STANDIN_KNOWN;
     for (size_t k = 0; k + 16 + 0x200 + 8 <= size && !(is & STANDIN_SAVES); k++)
         if (!memcmp(m + k, "NX2STANDIN-SAV1", 16)) is |= STANDIN_SAVES;
+    for (size_t k = 0; k + STANDIN_AOC_SIZE <= size && !(is & STANDIN_AOC); k++)
+        if (!memcmp(m + k, "NX2STANDIN-AOC1", 16)) is |= STANDIN_AOC;
     if (!(is & STANDIN_KNOWN)) return 0;
     u32 flags, text, word;
     memcpy(&flags, m + 0xC, 4), memcpy(&text, m + 0x10, 4);
@@ -574,6 +581,53 @@ static int standin_file(const char *nso) {
     return size == sizeof m ? 0 : standin_look(m, size, &crc);
 }
 
+// The game's add-on content in its folder, as nx2-flow's game loader and the companion's Unpack lay it out:
+// <home>/aoc/<the add-on's 16-digit title id>/romfs.bin, one RomFS image each. Its indexes (the id less the game's add-on base,
+// (title & ~0xFFF) + 0x1000) into out, in order; their count. An add-on of another game, one with no romfs.bin or whose
+// romfs.bin isn't a RomFS, and one in parts (a folder: the module reads one file) are left out, and said.
+static int aoc_listed(const char *home, u64 title, u16 *out, int most) {
+    char dir[400];
+    snprintf(dir, sizeof dir, "%s/aoc", home);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    const u64 base = (title & ~0xFFFull) + 0x1000;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        char *end = NULL;
+        const u64 id = strtoull(e->d_name, &end, 16);
+        if (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16) continue;
+        if ((id & ~0xFFFull) != base || !(id & 0xFFF)) {
+            say("add-on content: aoc/%s isn't one of this game's (theirs are %016llx and on): left out\n", e->d_name, (unsigned long long)base + 1);
+            continue;
+        }
+        char p[600];
+        snprintf(p, sizeof p, "%s/%s/romfs.bin", dir, e->d_name);
+        if (is_dir(p)) {
+            say("add-on content: aoc/%s/romfs.bin is in parts, which the stand-in module doesn't read: left out\n", e->d_name);
+            continue;
+        }
+        FILE *f = fopen(p, "rb");
+        u64 head = 0;
+        const int ok = f && fread(&head, 1, 8, f) == 8 && head == 0x50;
+        if (f) fclose(f);
+        if (!ok) {
+            say("add-on content: aoc/%s has no romfs.bin, or it isn't a RomFS: left out\n", e->d_name);
+            continue;
+        }
+        if (n == most) {
+            say("add-on content: more than %d, the rest left out\n", most);
+            break;
+        }
+        const u16 index = (u16)(id & 0xFFF);
+        int at = n++;
+        for (; at > 0 && out[at - 1] > index; at--) out[at] = out[at - 1];
+        out[at] = index;
+    }
+    closedir(d);
+    return n;
+}
+
 // The stand-in module (the kaiHEN fork's standin/; nso: its file on the card): when the console refuses the game a service
 // the title doesn't allow, it gives the game a session that answers with nothing instead of the refusal that closes it. Put in
 // the highest subsdk slot the game has a stub for (kaiHEN gives it the next free slot), that stub set aside as <slot>.stub.nx2,
@@ -583,8 +637,11 @@ static int standin_file(const char *nso) {
 // too, it serves the game's own saves from there, through kaiHEN, so that the title's saves needn't be swapped with the
 // game's; a module that hasn't the place for it (an earlier one) leaves them to be swapped.
 // title: the game's own id, told to the module with the folder: a save asked by another program's id isn't served from it.
+// home: the game's folder, whose add-on content (aoc_listed) is written into the module too, or NULL: the game is then told of
+// its own add-on content (by aoc:u) and given it (by fsp-srv's OpenDataStorageByDataId) from the card, in place of the title's.
+// A module without the place for it (an earlier one) leaves the title's.
 // Returns 0 when the module wasn't put in, 1 when it was, 2 when it was and it serves the saves from the card.
-static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title) {
+static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title, const char *home) {
     static u8 m[0x10000];
     FILE *f = fopen(nso, "rb");
     if (!f) {
@@ -620,6 +677,31 @@ static int standin_in(const char *at, const char *nso, const char *allowed, cons
         }
         break;
     }
+    // (the add-on content, after its mark: the game's aoc folder as kaiHEN takes it, without "sdmc:", the game's id, the indexes)
+    int addons = 0;
+    for (size_t k = 0; k + STANDIN_AOC_SIZE <= size; k++) {
+        if (memcmp(m + k, "NX2STANDIN-AOC1", 16)) continue;
+        u8 *place = m + k + 16;
+        memset(place, 0, STANDIN_AOC_SIZE - 16);
+        static u16 indexes[STANDIN_AOC_MOST];
+        const int n = home ? aoc_listed(home, title, indexes, STANDIN_AOC_MOST) : 0;
+        char dir[400];
+        snprintf(dir, sizeof dir, "%s/aoc", home ? (!strncmp(home, "sdmc:", 5) ? home + 5 : home) : "");
+        if (n && dir[0] == '/' && strlen(dir) < 0x1C0) {
+            const u32 count = (u32)n;
+            memcpy(place, dir, strlen(dir));
+            memcpy(place + 0x200, &title, 8), memcpy(place + 0x208, &count, 4);
+            memcpy(place + 0x210, indexes, 2 * (size_t)n);
+            addons = n;
+        } else if (n) {
+            say("add-on content: the game's folder's name is too long for the module: the title's is used\n");
+        }
+        break;
+    }
+    if (home && !addons && !(is & STANDIN_AOC)) {
+        u16 dummy[1];
+        if (aoc_listed(home, title, dummy, 1)) say("add-on content: the stand-in module on the card is an earlier one, which can't give it: the title's is used\n");
+    }
     u32 count = 0;
     memset(list + 8, 0, 192 * 8);
     for (const char *c = allowed ? allowed : ""; *c && count < 192;) {
@@ -651,6 +733,7 @@ static int standin_in(const char *at, const char *nso, const char *allowed, cons
         say("the service stand-in put in as subsdk%d, with the title's %u services: a service it doesn't allow is answered with "
             "nothing instead of closing the game\n", k, (unsigned)count);
         if (serves) say("saves: the game's own are served straight from the card (%s) by that module: the title's saves aren't touched\n", saves);
+        if (addons) say("add-on content: %d of the game's own, given from the card (%s/aoc) by that module in place of the title's\n", addons, home);
         return serves ? 2 : 1;
     }
     remove(slot);
