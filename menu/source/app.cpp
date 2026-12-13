@@ -838,6 +838,8 @@ std::vector<Game> App::UsbGames() const {
         if (!f.code && !Exists(f.home + "/exefs/main") && game.error.empty()) {
             game.error = "its code isn't on " + where + " (exefs/ beside romfs.bin) or in " + f.home + "/exefs";
         }
+        // (the game loader reads the drive or the PC itself, with no kaiHEN fork: game.cfg start=loader)
+        game.loader_folder = game.size != 0 && (f.code || Exists(f.home + "/exefs/main"));
         out.push_back(std::move(game));
     }
     std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) { return LowerCase(a.title) < LowerCase(b.title); });
@@ -1350,7 +1352,25 @@ Request App::BuildLaunchRequest(const Game& game) const {
             room = std::to_string(mb);
         }
     }
-    return {Request::Kind::Launch, game.path, room};
+    Request request{Request::Kind::Launch, game.path, room, {}};
+    if (game.OnUsb()) {
+        // (the folder on the drive or the PC, where the loader reads romfs.bin and exefs/; its folder on the card has the rest)
+        const std::string suffix = "/romfs.bin";
+        std::string folder = game.usb_image.substr(4);  // ("usb:" taken off: the drive's own path)
+        if (folder.size() > suffix.size() && folder.compare(folder.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            folder.resize(folder.size() - suffix.size());
+        }
+        request.nup = (game.net_host.empty() ? "usb:" : "net:") + folder;
+        request.args = " \"home=" + OnCard(game.path) + "\"";
+        if (!game.net_host.empty()) {
+            request.args += " \"pc=" + game.net_host + "\"";
+        } else {
+            unsigned urb = 0x1000, urbs = 4;
+            Platform::UsbReadForm(urb, urbs);
+            request.args += " \"usb_urb=" + std::to_string(urb) + "\" \"usb_urbs=" + std::to_string(urbs) + "\"";
+        }
+    }
+    return request;
 }
 
 Request App::UpdateShelf(const Input& in) {
@@ -1960,6 +1980,11 @@ Request App::StartGame(Game& game) {
         return BuildLaunchRequest(game);
     }
     if (game.form == Game::Form::Folder) {  // (an unpacked game, its files read in place; a Switch game's needs the compat code)
+        if (game.OnUsb() && usb_scanning) {
+            Notice(game.net_host.empty() ? "The USB drive is still being read: try again in a moment"
+                                         : "The PC's games are still being read: try again in a moment", true);
+            return {};
+        }
         if ((game.title_id >> 56) == 0x01) {
             for (const char* file : kCompatFiles) {
                 if (!Exists(file)) {

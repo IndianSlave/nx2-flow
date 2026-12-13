@@ -49,6 +49,9 @@ struct Request {
     enum class Kind { None, Exit, Launch, Homebrew } kind{Kind::None};  // (Homebrew: nup is the NRO to start)
     std::string nup;  // Launch: the container, as a path of the card (Game::path: of one in parts, the first part or their folder).
     std::string room; // Launch: game.cfg's "room" (MB), which the loader is told as an argument; empty when unset.
+    // Launch, a game on a USB drive or a PC: nup is "usb:/<folder>" or "net:/<folder>" (not a path of the card), and these
+    // are more arguments for the loader, each in quotes: its folder on the card, the PC, the drive's read form.
+    std::string args;
 };
 
 class App {

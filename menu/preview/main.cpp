@@ -147,6 +147,9 @@ void UsbClose() {}
 UsbSpeed UsbMeasured() {
     return g_pretend_drive ? UsbSpeed{38.0, 21.0, 1024} : UsbSpeed{};
 }
+void UsbReadForm(unsigned& urb_size, unsigned& urbs) {
+    urb_size = 0x1000, urbs = 4;
+}
 bool UsbChanged() {
     return false;
 }

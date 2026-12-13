@@ -873,8 +873,10 @@ int main(int, char**) {
             // have no name of their own: the loader finds the rest by the rules the menu listed
             // it by (loader/runtime/nupparts.h).
             const std::string loader = Flow::OnCard(Flow::kGameNro);
-            std::string args = "\"" + loader + "\" \"" + Flow::OnCard(request.nup) + "\" \"menu=" + Flow::OnCard(Flow::kMenuNro) + "\" \"by=" +
-                               Flow::kName + " " + Flow::kVersion + "\"";
+            // (a game on a USB drive or a PC: "usb:/..." or "net:/...", as it is; its other arguments in request.args)
+            const bool remote = request.nup.rfind("usb:", 0) == 0 || request.nup.rfind("net:", 0) == 0;
+            std::string args = "\"" + loader + "\" \"" + (remote ? request.nup : Flow::OnCard(request.nup)) + "\" \"menu=" +
+                               Flow::OnCard(Flow::kMenuNro) + "\" \"by=" + Flow::kName + " " + Flow::kVersion + "\"" + request.args;
             if (!request.room.empty()) {
                 args += " \"room=" + request.room + "\"";
             }
