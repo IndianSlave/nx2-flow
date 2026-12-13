@@ -34,11 +34,18 @@ def main():
         build.run([build.GCC, '-c', '-O2', '-ffunction-sections', '-fdata-sections', *build.ARCH, *cflags, '-DZSTD_DISABLE_ASM', '-DZSTD_LEGACY_SUPPORT=0', '-DDEBUGLEVEL=0',
                    '-DZSTD_NO_TRACE', f'-I{zstd}', s, '-o', o])
         objs.append(o)
+    # (the USB drive's reader, the menu's own: usb:hs, SCSI, FatFs read-only; GPL-2.0-or-later, from the nx2 fork of kaiHEN)
+    usb = f'{ROOT}/../menu/source/usb'
+    for s in sorted(glob.glob(f'{usb}/*.c') + glob.glob(f'{usb}/fatfs/*.c')):
+        s = s.replace('\\', '/')
+        o = f'{obj}/usb_{os.path.basename(s)}.o'
+        build.run([build.GCC, '-c', '-O2', '-ffunction-sections', '-fdata-sections', *build.ARCH, *cflags, f'-I{usb}', s, '-o', o])
+        objs.append(o)
     for s in sorted(glob.glob(f'{ROOT}/runtime/*.c') + glob.glob(f'{ROOT}/runtime/*.s')):
         s = s.replace('\\', '/')
         o = f'{obj}/{os.path.basename(s)}.o'
         said = build.run([build.GCC, '-c', '-O2', '-g', '-Wall', '-ffunction-sections', '-fdata-sections', *build.ARCH, *cflags, *FOUND, f'-DNX2_VERSION="{VERSION}"', f'-I{ROOT}/runtime',
-                          f'-I{zstd}', s, '-o', o])
+                          f'-I{zstd}', f'-I{usb}', s, '-o', o])
         if said.strip():
             print(said.rstrip())
         objs.append(o)

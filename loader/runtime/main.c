@@ -4,10 +4,12 @@
 
 #include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "nx2.h"
 #include "preselected.h"
+#include "remote.h"
 
 // Capture a valid host AccountUid before handing off to the game so svc.c can synthesize
 // LaunchParameterKind_PreselectedUser if am returns 0x480 (already consumed or donor title
@@ -225,10 +227,19 @@ int main(int argc, char **argv) {
     // anything else, since the log's own folder is the game's. "menu=<program>" is what to start again when the game is closed.
     // "by=<name and version>" is the menu that started it, for the log.
     const char *menu = NULL, *by = NULL;
+    // (a game on a USB drive or a PC, "usb:/<folder>" or "net:/<folder>": "pc=<address:port>", the drive's read form
+    // "usb_urb=<bytes>" and "usb_urbs=<count>" as the menu measured it, and "home=<its folder on the card>": remote.c)
+    const char *pc = NULL, *home = NULL;
+    u32 usb_urb = 0, usb_urbs = 0;
     for (int k = 2; k < argc; k++) {
         if (!strncmp(argv[k], "menu=", 5)) menu = argv[k] + 5;
         if (!strncmp(argv[k], "by=", 3)) by = argv[k] + 3;
+        if (!strncmp(argv[k], "pc=", 3)) pc = argv[k] + 3;
+        if (!strncmp(argv[k], "home=", 5)) home = argv[k] + 5;
+        if (!strncmp(argv[k], "usb_urb=", 8)) usb_urb = (u32)strtoul(argv[k] + 8, NULL, 0);
+        if (!strncmp(argv[k], "usb_urbs=", 9)) usb_urbs = (u32)strtoul(argv[k] + 9, NULL, 0);
     }
+    nx2_remote_setup(pc, usb_urb, usb_urbs, home);
     // (started with no file named, as from the homebrew menu itself: the one sdmc:/nx2-flow/next.txt names, if that is there)
     static char named[512];
     if (argc < 2) {

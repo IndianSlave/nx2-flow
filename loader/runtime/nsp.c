@@ -19,7 +19,9 @@
 // may hold several. A patch of an add-on (its own update) isn't read: the add-on is given as first released.
 //
 // An unpacked game (a folder with exefs/ and romfs.bin, as nx2-flow's Unpack and nx2-layered make for LayeredFS) is read the same
-// way, as one package whose streams are its files on the card as they are (nx2_folder_build).
+// way, as one package whose streams are its files on the card as they are (nx2_folder_build). Such a folder on a USB drive or on
+// a PC ("usb:/<folder>", "net:/<folder>": remote.c) too, its small files (info.txt, control.nacp, exefs/) taken from its folder
+// on the card when they are there (the menu copies them to /nx2-flow/usb/<name> or /nx2-flow/pc/<name>).
 //
 // nx2_nsp_read runs on the game's threads: no C library there but memcpy/memset; reads are one at a time (a lock of its own).
 // Everything else runs as the loader opens the game, before the game runs.
@@ -35,6 +37,7 @@
 #include <switch.h>
 #include "fs_raw.h"
 #include "nupparts.h"
+#include "remote.h"
 void nx2_log(const char *fmt, ...);
 void *nx2_big_alloc(u64 size, int low);
 #endif
@@ -52,6 +55,7 @@ typedef struct {
 #else
     Nx2FsPart parts[NUP_PARTS_MAX];
     u32 nparts;
+    int remote;  // (a file of remote.c's: its number + 1)
 #endif
     u64 size;
     u32 lock;
@@ -72,6 +76,13 @@ static int file_open(NspFile *f, const char *path) {
     f->size = f->pc.size;
     return 0;
 #else
+    f->remote = 0;
+    if (nx2_remote_named(path)) {  // (a USB drive's or a PC's: an image in parts is one file there too)
+        const int k = nx2_remote_open(path, &f->size);
+        if (k < 0) return -1;
+        f->remote = k + 1, f->nparts = 0;
+        return 0;
+    }
     static NupPart found[NUP_PARTS_MAX];
     static char inner[FS_MAX_PATH];
     int count = nup_parts_find(path, found, NUP_PARTS_MAX);
@@ -95,7 +106,7 @@ static void file_close(NspFile *f) {
     pc_close(&f->pc);
 #else
     for (u32 k = 0; k < f->nparts; k++) fsFileClose(&f->parts[k].file);
-    f->nparts = 0;
+    f->nparts = 0, f->remote = 0;  // (remote.c keeps its files open for as long as the game runs)
 #endif
 }
 static u32 file_read(NspFile *f, u64 at, void *to, u64 size) {
@@ -103,6 +114,7 @@ static u32 file_read(NspFile *f, u64 at, void *to, u64 size) {
 #ifdef NX2_NSP_PC
     return pc_read(&f->pc, at, to, size);
 #else
+    if (f->remote) return nx2_remote_read(f->remote - 1, at, to, size);
     return nx2_fs_read_parts(f->parts, f->nparts, &f->lock, at, to, size);
 #endif
 }
@@ -1081,48 +1093,85 @@ static int is_dir(const char *p) {
     struct stat st;
     return !stat(p, &st) && S_ISDIR(st.st_mode);
 }
+// a folder's entries, the card's or a USB drive's or a PC's: each(name, is_dir, context); their count, or -1 when it isn't there
+typedef struct {
+    void (*each)(const char *name, int dir, void *ctx);
+    void *ctx;
+} Lister;
+static void list_one(const char *name, int dir, u64 size, void *ctx) {
+    (void)size;
+    const Lister *l = ctx;
+    if (name[0] != '.') l->each(name, dir, l->ctx);
+}
+static int list_folder(const char *dir, void (*each)(const char *name, int is_dir, void *ctx), void *ctx) {
+    Lister l = {each, ctx};
+    if (nx2_remote_named(dir)) return nx2_remote_list(dir, list_one, &l);
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int n = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        char p[1024];
+        if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p) continue;
+        list_one(e->d_name, is_dir(p), 0, &l), n++;
+    }
+    closedir(d);
+    return n;
+}
 int nx2_folder_named(const char *path) {
+    if (nx2_remote_named(path)) return 1;  // (remote.c's: what is there is seen as it is read, nx2_folder_build)
     char p[1024];
     struct stat st;
     return !card_path(p, sizeof p, path, NULL) && is_dir(p) && !card_path(p, sizeof p, path, "/exefs/main") && !stat(p, &st) &&
            !S_ISDIR(st.st_mode);
 }
-// the files of a folder of the card as an exefs: the program's (no ending), and main.npdm; LayeredFS's .stub and .old left out
-static int exefs_folder(const char *dir) {
-    DIR *d = opendir(dir);
-    if (!d) return -1;
-    int bad = 0;
-    for (struct dirent *e; !bad && (e = readdir(d));) {
-        const char *nm = e->d_name;
-        if (nm[0] == '.' || (strchr(nm, '.') && strcmp(nm, "main.npdm"))) continue;
-        char p[1024];
-        if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p) continue;
-        if (is_dir(p)) continue;
-        if (nfiles_open >= (int)(sizeof files / sizeof *files)) {
-            nx2_log("[folder] more files in %s than the loader keeps open: %s left out\n", dir, nm);
-            continue;
-        }
-        NspFile *f = &files[nfiles_open];
-        if (file_open(f, p)) {
-            nx2_log("[folder] %s can't be opened\n", p);
-            bad = 1;
-            break;
-        }
-        if (!f->size) {
-            file_close(f);
-            continue;
-        }
-        nfiles_open++;
-        Sec s;
-        memset(&s, 0, sizeof s);
-        s.plain = f, s.end = s.data_size = f->size;
-        const u64 at = stream_of(&s);
-        if (!at || file_new(nm, (u32)strlen(nm), f->size, at)) bad = 1;
+// the files of a folder (the card's, or a USB drive's or a PC's) as an exefs: the program's (no ending), and main.npdm; LayeredFS's
+// .stub and .old left out
+typedef struct {
+    const char *dir;
+    int bad;
+} ExefsWalk;
+static void exefs_one(const char *nm, int dir, void *ctx) {
+    ExefsWalk *w = ctx;
+    if (w->bad || dir || (strchr(nm, '.') && strcmp(nm, "main.npdm"))) return;
+    char p[1024];
+    if (snprintf(p, sizeof p, "%s/%s", w->dir, nm) >= (int)sizeof p) return;
+    if (nfiles_open >= (int)(sizeof files / sizeof *files)) {
+        nx2_log("[folder] more files in %s than the loader keeps open: %s left out\n", w->dir, nm);
+        return;
     }
-    closedir(d);
-    return bad ? -1 : 0;
+    NspFile *f = &files[nfiles_open];
+    if (file_open(f, p)) {
+        nx2_log("[folder] %s can't be opened\n", p);
+        w->bad = 1;
+        return;
+    }
+    if (!f->size) {
+        file_close(f);
+        return;
+    }
+    nfiles_open++;
+    Sec s;
+    memset(&s, 0, sizeof s);
+    s.plain = f, s.end = s.data_size = f->size;
+    const u64 at = stream_of(&s);
+    if (!at || file_new(nm, (u32)strlen(nm), f->size, at)) w->bad = 1;
 }
-static u8 *whole_file(const char *p, u32 most, u32 *size) {  // (a small file of the card, read whole: NULL when there is none)
+static int exefs_folder(const char *dir) {
+    ExefsWalk w = {dir, 0};
+    if (list_folder(dir, exefs_one, &w) < 0) return -1;
+    return w.bad ? -1 : 0;
+}
+static u8 *whole_file(const char *p, u32 most, u32 *size) {  // (a small file, read whole: NULL when there is none)
+    if (nx2_remote_named(p)) {
+        u64 n = 0;
+        const int k = nx2_remote_open(p, &n);
+        if (k < 0 || !n) return NULL;
+        if (n > most) n = most;
+        u8 *b = malloc(n + 1);
+        if (!b || nx2_remote_read(k, 0, b, n)) return free(b), NULL;
+        b[n] = 0, *size = (u32)n;
+        return b;
+    }
     FILE *f = fopen(p, "rb");
     if (!f) return NULL;
     u8 *b = malloc(most + 1);
@@ -1134,13 +1183,26 @@ static u8 *whole_file(const char *p, u32 most, u32 *size) {  // (a small file of
 }
 // its add-on content: aoc/<the add-on's title id>/romfs.bin (one file or a folder of its parts), each a package of its own, as an
 // add-on's NSP beside a game's NSP is
+typedef struct {
+    char names[AOC_MAX * 2][24];
+    int n;
+} AocNames;
+static void aoc_name(const char *name, int dir, void *ctx) {
+    AocNames *a = ctx;
+    if (a->n < AOC_MAX * 2 && strlen(name) < sizeof a->names[0]) snprintf(a->names[a->n++], sizeof a->names[0], "%s", name);
+    (void)dir;
+}
 static void folder_addons(const char *root, u64 title) {
     char dir[1024];
     snprintf(dir, sizeof dir, "%s/aoc", root);
-    DIR *d = opendir(dir);
-    if (!d) return;
+    static AocNames listed;
+    listed.n = 0;
+    if (list_folder(dir, aoc_name, &listed) < 0) return;
     const u64 base = (title & ~0xFFFull) + 0x1000;
-    for (struct dirent *e; (e = readdir(d)) && naocs < AOC_MAX;) {
+    for (int i = 0; i < listed.n && naocs < AOC_MAX; i++) {
+        struct {
+            const char *d_name;
+        } entry = {listed.names[i]}, *e = &entry;
         char *end = NULL;
         const u64 id = strtoull(e->d_name, &end, 16);
         if (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16) continue;
@@ -1173,18 +1235,35 @@ static void folder_addons(const char *root, u64 title) {
         a->title = id, a->version = 0;
         snprintf(a->name, sizeof a->name, "%s", e->d_name);
     }
-    closedir(d);
+}
+
+// (a remote folder's small file: from its folder on the card when that has it, else from the drive or the PC)
+static u8 *small_file(const char *root, const char *name, u32 most, u32 *size) {
+    char p[1024];
+    const char *home = nx2_remote_card_home();
+    u8 *b = NULL;
+    if (nx2_remote_named(root) && home[0] && snprintf(p, sizeof p, "%s/%s", home, name) < (int)sizeof p) b = whole_file(p, most, size);
+    if (!b && snprintf(p, sizeof p, "%s/%s", root, name) < (int)sizeof p) b = whole_file(p, most, size);
+    return b;
+}
+static void found_main(const char *name, int dir, void *ctx) {
+    if (!dir && !strcmp(name, "main")) *(int *)ctx = 1;
 }
 
 int nx2_folder_build(const char *path, u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
     char root[900], p[1024];
     if (card_path(root, sizeof root, path, NULL)) return -1;
     for (size_t n = strlen(root); n > 6 && root[n - 1] == '/';) root[--n] = 0;
+    const int remote = nx2_remote_named(root);
+    if (remote && nx2_remote_start(root)) {
+        nx2_log("[folder] %s: the %s can't be read (the lines above say why)\n", root, !strncmp(root, "usb:", 4) ? "USB drive" : "PC");
+        return -1;
+    }
     // the files: romfs.bin
     snprintf(p, sizeof p, "%s/romfs.bin", root);
     if (file_open(&files[0], p) || !files[0].size) {
         snprintf(p, sizeof p, "%s/romfs", root);
-        nx2_log(is_dir(p) ? "[folder] %s has its files loose, in romfs/: the game loader reads them only as one romfs.bin\n"
+        nx2_log(!remote && is_dir(p) ? "[folder] %s has its files loose, in romfs/: the game loader reads them only as one romfs.bin\n"
                           : "[folder] %s has no romfs.bin\n",
                 root);
         return -1;
@@ -1201,18 +1280,22 @@ int nx2_folder_build(const char *path, u8 **toc_out, u64 *toc_size_out, u32 *npa
     // the title: main.npdm's, else nx2-flow's info.txt's (title_id=), else nx2-layered's direct.txt's (its first word); the
     // game's name from info.txt or direct.txt; its control data when the folder has it
     u32 npdm_size = 0, direct_size = 0, info_size = 0, nacp_size = 0;
-    snprintf(p, sizeof p, "%s/info.txt", root);
-    u8 *info = whole_file(p, 16384, &info_size);
-    snprintf(p, sizeof p, "%s/control.nacp", root);
-    u8 *nacp = whole_file(p, 0x4000, &nacp_size);
-    if (!nacp) {
-        snprintf(p, sizeof p, "%s/control/control.nacp", root);
-        nacp = whole_file(p, 0x4000, &nacp_size);
+    u8 *info = small_file(root, "info.txt", 16384, &info_size);
+    u8 *nacp = small_file(root, "control.nacp", 0x4000, &nacp_size);
+    if (!nacp) nacp = small_file(root, "control/control.nacp", 0x4000, &nacp_size);
+    // (the program's folder: the drive's or the PC's exefs/ when it has the program, else the one copied to the card)
+    char exdir[1024];
+    snprintf(exdir, sizeof exdir, "%s/exefs", root);
+    if (remote) {
+        int there = 0;
+        list_folder(exdir, found_main, &there);
+        if (!there && nx2_remote_card_home()[0]) snprintf(exdir, sizeof exdir, "%s/exefs", nx2_remote_card_home());
+        nx2_log("[folder] %s: its program from %s\n", root, exdir);
     }
-    snprintf(p, sizeof p, "%s/exefs/main.npdm", root);
-    u8 *npdm = whole_file(p, 1u << 20, &npdm_size);
-    snprintf(p, sizeof p, "%s/direct.txt", root);
-    u8 *direct = whole_file(p, 4096, &direct_size);
+    char npdm_path[1040];
+    snprintf(npdm_path, sizeof npdm_path, "%s/main.npdm", exdir);
+    u8 *npdm = whole_file(npdm_path, 1u << 20, &npdm_size);
+    u8 *direct = small_file(root, "direct.txt", 4096, &direct_size);
     u64 title = 0;
     const char *from = "main.npdm";
     if (npdm && npdm_size >= 0x80 && !memcmp(npdm, "META", 4)) {
@@ -1248,7 +1331,7 @@ int nx2_folder_build(const char *path, u8 **toc_out, u64 *toc_size_out, u32 *npa
         nx2_log("[folder] %s: no main.npdm in exefs/, no info.txt or direct.txt that says it: the game's title isn't known\n", root);
         return -1;
     }
-    snprintf(p, sizeof p, "%s/exefs", root);
+    snprintf(p, sizeof p, "%s", exdir);
     u32 roots[1 + AOC_MAX][3];
     u64 meta_at[1 + AOC_MAX] = {0};
     u32 meta_size[1 + AOC_MAX];
