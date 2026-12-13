@@ -186,17 +186,19 @@ static void crash_file(const char *why, const char *detail, const char *log_path
 // slow after its loading is over (a game has the processor sped up and the graphics processor slowed while it loads, and asks
 // for the usual again after), shows here. Asked from this thread, the port's own: every two seconds.
 int nx2_handheld = -1;  // (1 handheld, 0 docked, -1 not known: nvnwatch.c's overlay asks)
+u32 nx2_perf_now;  // (the program's performance configuration now: the overlay's meters)
 static void mode_said(void) {
     static int ready = -1, said;
     static u32 mode_then = ~0u, now_then = ~0u;
     if (ready < 0) ready = R_SUCCEEDED(apmInitialize());
-    if (!ready || said > 200) return;
+    if (!ready) return;
     ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
     u32 now = 0, normal = 0, boost = 0;
     if (R_FAILED(apmGetPerformanceMode(&mode))) return;
     nx2_handheld = mode == ApmPerformanceMode_Normal;
     if (R_FAILED(appletGetCurrentPerformanceConfiguration(&now))) now = 0;
-    if ((u32)mode == mode_then && now == now_then) return;
+    nx2_perf_now = now;
+    if (((u32)mode == mode_then && now == now_then) || said > 200) return;
     mode_then = (u32)mode, now_then = now, said++;
     apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &normal);
     apmGetPerformanceConfiguration(ApmPerformanceMode_Boost, &boost);
@@ -218,6 +220,8 @@ static void writer_main(void *arg) {
         const u64 tick = armGetSystemTick();
         const int due = !q && (!looked || armTicksToNs(tick - looked) >= 2000000000ull);
         if (due) looked = tick, mode_said();
+        void nx2_overlay_tick(void);  // (nvnwatch.c: the overlay's meters and its panel, twice a second)
+        if (!q) nx2_overlay_tick();
 #endif
 #ifdef NX2_LOADER
         nx2_told_short_flush();

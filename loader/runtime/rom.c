@@ -127,6 +127,7 @@ void nx2_rom_open(void) {
 }
 
 // size bytes of an image at offset (in range), from the part or parts they are in
+u64 nx2_rom_ticks, nx2_rom_bytes;  // (the time the game's reads of its files took, and what they brought: nvnwatch.c)
 static u32 rom_read(Image *im, u64 offset, u8 *to, u64 size, u64 *got) {
     *got = 0;
     while (size) {
@@ -571,11 +572,16 @@ int nx2_rom_ipc(u8 *m) {
         const u32 which = (u32)(im - images);
         const int laid = mods.on && !which;  // (<folder>/mods: the game's own image, with files of the user's over it)
         const u64 whole = laid ? mods.size : (u64)im->size;
+        const u64 t0 = armGetSystemTick();
         if (size > buf_size || offset > whole || size > whole - offset) rc = 0x2EE202;  // out of range (fs)
 #ifdef NX2_LOADER
         else if (size) rc = which ? nx2_game_aoc_read(which - 1, offset, (u8 *)buf, size, &got) : nx2_game_rom_read(offset, (u8 *)buf, size, &got);
 #endif
         else if (size) rc = laid ? mods_read(im, offset, (u8 *)buf, size, &got) : rom_read(im, offset, (u8 *)buf, size, &got);
+        // (how long the game's reads take, and what they bring: the overlay's meters and the log's lines of loads, nvnwatch.c)
+        extern u64 nx2_rom_ticks, nx2_rom_bytes;
+        __atomic_add_fetch(&nx2_rom_ticks, armGetSystemTick() - t0, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&nx2_rom_bytes, got, __ATOMIC_RELAXED);
         if (rc || got != size || rom_logged < 12 || nx2_ipclog) {  // (<folder>/ipclog: every read)
             rom_logged++;
             // (with every read said, a sum of what arrived too: checked against the files on a computer, tools/bench/romsum.py)

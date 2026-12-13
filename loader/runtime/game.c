@@ -1878,6 +1878,21 @@ int nx2_game_open(const char *path) {
             setting("vrr", rate, sizeof rate);
             nx2_vrr = !strcmp(rate, "on") ? 1 : !strcmp(rate, "off") ? 2 : 0;
             if (nx2_vrr) nx2_log("[overlay] game.cfg says vrr=%s\n", rate);
+            // (boost=always: the system's load boost all the time; show=cpu,gpu,ram,res,mode: what the panel at the top left shows
+            // besides the frame rate, any of them)
+            extern int nx2_boost, nx2_show;
+            setting("boost", rate, sizeof rate);
+            nx2_boost = !strcmp(rate, "always");
+            if (nx2_boost) nx2_log("[overlay] game.cfg says boost=%s\n", rate);
+            char shown[64];
+            setting("show", shown, sizeof shown);
+            static const char *const items[5] = {"cpu", "gpu", "ram", "res", "mode"};
+            for (int k = 0; k < 5; k++)
+                if (strstr(shown, items[k])) nx2_show |= 2 << k;
+            if (nx2_show) nx2_log("[overlay] game.cfg says show=%s\n", shown);
+            extern int nx2_gputime;  // (gputime=off: the graphics processor's time for each frame isn't measured)
+            setting("gputime", rate, sizeof rate);
+            if (!strcmp(rate, "off")) nx2_gputime = 0, nx2_log("[overlay] game.cfg says gputime=off\n");
         }
         if (nx2_overlay) {  // (its pool of memory, whole pages, taken here: nvnwatch.c makes the overlay on a game's thread)
             nx2_fps_storage = nx2_big_alloc(NX2_OVERLAY_POOL, 1);
