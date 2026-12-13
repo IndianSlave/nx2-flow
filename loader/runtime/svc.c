@@ -1271,6 +1271,13 @@ int nx2_svc(u64 *r, u32 n) {
         }
     }
     switch (n) {
+#ifdef __SWITCH2__
+    case 0x10:  // GetCurrentProcessorNumber: with cores=wide, cores 3 to 5 told as 0 to 2, the only ones a Switch game knows
+        if (!nx2_wide) return 0;
+        r[0] = (u64)svcGetCurrentProcessorNumber();
+        if (r[0] >= 3 && r[0] < 6) r[0] -= 3;
+        return 1;
+#endif
     case 0x29: {  // GetInfo(out, type, handle, sub)
         // The host initially held almost all process memory in its heap. Report a configured
         // total to the game and update its used amount as the kernel's free memory changes.
@@ -1386,9 +1393,11 @@ int nx2_svc(u64 *r, u32 n) {
                 u64 allowed = 0;
                 svcGetInfo(&allowed, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
                 spread = (allowed & 7) == 7 && !nx2_onecore;
-                nx2_log("[svc] the game's threads that ask for no core: %s (the system allows cores %x)\n", spread ? "given cores 0 to 2 to move among" : "left on the default core", allowed);
+                if (nx2_wide && (allowed & 0x3f) != 0x3f) nx2_wide = 0;  // (cores=wide needs the six)
+                nx2_log("[svc] the game's threads that ask for no core: %s (the system allows cores %x)\n",
+                        !spread ? "left on the default core" : nx2_wide ? "given cores 1 to 5 to move among (cores=wide)" : "given cores 0 to 2 to move among", allowed);
             }
-            if (spread && !nx2_pin) svcSetThreadCoreMask(h, (s32)(count % 3), 7);
+            if (spread && !nx2_pin) svcSetThreadCoreMask(h, nx2_wide ? (s32)(1 + count % 5) : (s32)(count % 3), nx2_wide ? 0x3e : 7);
         }
         // (<folder>/pin: a thread never changes core. A try for a Switch 2 game's code, which signs its return addresses with a key
         // of the processor's: were the key not the same on every core for this process, a thread moved between a function's start
@@ -1508,7 +1517,24 @@ int nx2_svc(u64 *r, u32 n) {
         if (!nx2_pin) {
 #ifdef NX2_GAME_MB
             // (a Switch 2 game's own: done here, so that what was asked and what the kernel said are seen, every time)
-            const u32 h = (u32)r[0], rc = svcSetThreadCoreMask((Handle)r[0], (s32)r[1], (u32)r[2]);
+            // (cores=wide: a Switch game's cores 0 to 2 are the Switch 2's; its core 0 is the main thread's alone, the others are
+            // given core 3 for it, and a thread free to move among two or more of them may go to cores 4 and 5 too. Were the kernel
+            // to refuse that, what the game asked is done.)
+            u32 h = (u32)r[0], rc = 1;
+            u64 tid = 0;
+            if (nx2_wide && !(r[2] & ~7ull) && r[2] && !svcGetThreadId(&tid, (Handle)r[0]) && tid != nx2_wide_main) {
+                u64 m = (r[2] & 6) | ((r[2] & 1) << 3);
+                if (__builtin_popcountll(r[2]) >= 2) m |= 0x30;
+                s32 core = (s32)r[1];
+                if (core == 0) core = 3;
+                if (core == -3) {  // ("keep the ideal core": kept only if it is still among the cores)
+                    s32 was = -9;
+                    u64 had = 0;
+                    if (!svcGetThreadCoreMask(&was, &had, (Handle)r[0]) && (was < 0 || !(m >> was & 1))) core = __builtin_ctzll(m);
+                }
+                rc = svcSetThreadCoreMask((Handle)r[0], core, m);
+            }
+            if (rc) rc = svcSetThreadCoreMask((Handle)r[0], (s32)r[1], (u32)r[2]);
             s32 now = -9;
             u64 mask_now = 0;
             svcGetThreadCoreMask(&now, &mask_now, (Handle)h);

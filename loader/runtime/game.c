@@ -1885,6 +1885,15 @@ int nx2_game_open(const char *path) {
         nx2_log("[game] files: %u of %s (version %u)%s\n", (u64)(roms[0].replaced + roms[0].added), p.kind ? "an update" : "the game", (u64)p.version,
                 roms[0].replaced ? ", some in place of earlier ones" : "");
     }
+    {  // (game.cfg cores=wide: a Switch game made for three cores given the Switch 2's six; svc.c)
+        char said[8];
+        setting("cores", said, sizeof said);
+        if (!strcmp(said, "wide")) {
+            nx2_wide = 1;
+            svcGetThreadId(&nx2_wide_main, CUR_THREAD_HANDLE);
+            nx2_log("[game] game.cfg cores=wide: the game's threads go to cores 1 to 5 too, its main thread (id %u) keeps core 0\n", nx2_wide_main);
+        }
+    }
     {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
         // (and the overlay as a whole, game.cfg overlay=off: its menu, Plus and Minus held two seconds, turns the counter on or off)
         extern int nx2_fps_view, nx2_overlay;
