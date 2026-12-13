@@ -317,11 +317,11 @@ static u32 screen_hz;  // (the screen's refresh rate as the display service last
 static int screen_vrr;
 int nx2_gputime = 1;  // (game.cfg gputime=off: the graphics processor isn't timed)
 
-void nx2_log_flush(void);
-#define STEP(what) (nx2_log("[overlay] %s\n", what), nx2_log_flush())  // (said and written before a first step: to find one that ends the game)
+void nx2_log_settle(void);  // (log.c: waits for the writer thread; nx2_log_flush uses the C library, never on a game thread)
+#define STEP(what) (nx2_log("[overlay] %s\n", what), nx2_log_settle())  // (said and written before a first step: to find one that ends the game)
 static void fps_setup(void) {
     void *dev = fps_device;
-    nx2_log("[overlay] made at the first picture: the device %p\n", (u64)dev), nx2_log_flush();
+    nx2_log("[overlay] made at the first picture: the device %p\n", (u64)dev), nx2_log_settle();
     if (!dev || !real_get) return;
 #define PROC(n) ((FnN)real_get(dev, n))
     const FnN pb_defaults = PROC("nvnMemoryPoolBuilderSetDefaults"), pb_device = PROC("nvnMemoryPoolBuilderSetDevice"),
@@ -1342,7 +1342,7 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (int k = 0; k < 200 && meters.updating; k++) svcSleepThread(1000000);  // (the meters' look under way, finished first)
     menu_draw();
-    nx2_log("[overlay] the menu is open (%ux%u); the game waits\n", (u64)menu.c.w, (u64)menu.c.h), nx2_log_flush();
+    nx2_log("[overlay] the menu is open (%ux%u); the game waits\n", (u64)menu.c.w, (u64)menu.c.h), nx2_log_settle();
     const u64 PLUS = HidNpadButton_Plus, MINUS = HidNpadButton_Minus, A = HidNpadButton_A, B = HidNpadButton_B;
     const u64 UP = HidNpadButton_AnyUp, DOWN = HidNpadButton_AnyDown, LEFT = HidNpadButton_AnyLeft, RIGHT = HidNpadButton_AnyRight;
     const u64 ALL = PLUS | MINUS | A | B | UP | DOWN | LEFT | RIGHT | HidNpadButton_X | HidNpadButton_Y;
@@ -1423,7 +1423,7 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     fps.since = 0, fps.frames = 0;  // (the time in the menu isn't the game's)
     fps.gstarted = 0;               // (nor is the graphics processor's)
     menu_open = 0;
-    nx2_log("[overlay] the menu is closed; the game goes on\n"), nx2_log_flush();
+    nx2_log("[overlay] the menu is closed; the game goes on\n"), nx2_log_settle();
 }
 
 // (three in turn: a frame's pixels under the panel read back into slot n % 3; the loader's thread blends the newest one read with the
