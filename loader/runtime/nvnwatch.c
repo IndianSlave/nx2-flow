@@ -277,6 +277,7 @@ int nx2_vrr;  // variable refresh: 0 as the game's compat code left it, 1 on, 2 
 #ifdef __SWITCH2__
 extern u32 nx2_vi2_session;
 extern u64 nx2_vi2_compat_allowed;
+extern int nx2_vi2_compat_said;
 u32 nx2_vi2_set(u64 allowed, u64 mask, u32 *hz, int *vrr);
 u32 nx2_vi2_refresh(int *vrr);
 #endif
@@ -701,6 +702,8 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         fps.recheck_at = now + freq;
     }
     // Variable refresh (the handheld screen has it; a TV at 60 Hz doesn't): allowed or not as a Switch 2 game says it, rate bit 63.
+    // ("Unchanged" after a choice, where nnCompat never said its own: nothing to give back; it stays until the game starts again)
+    if (nx2_vi2_session && fps.vrr_sent != nx2_vrr && !nx2_vrr && !nx2_vi2_compat_said) fps.vrr_sent = 0;
     if (nx2_vi2_session && fps.vrr_sent != nx2_vrr) {
         const u64 VRR = 1ull << 63;
         u32 hz;

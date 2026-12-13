@@ -218,6 +218,7 @@ static void wr64(u8 *p, u64 v) { wr32(p, (u32)v), wr32(p + 4, (u32)(v >> 32)); }
 u32 nx2_vi2_session;
 u64 nx2_vi2_display;
 u64 nx2_vi2_compat_allowed;  // (what nnCompat allowed itself, given back when a choice of the menu's is undone)
+int nx2_vi2_compat_said;     // (nnCompat sent its own rates: docked it does, handheld it didn't)
 // (on the game's thread that presents, between two of its requests: the message is built in that thread's own IPC buffer)
 // The rates whose bits are in mask: allowed or not as their bits in allowed (bit 0 60 Hz, bit 1 120 Hz, bit 63 variable refresh).
 // Returns the request's result; *hz gets 60 or 120 after it (0: not known), *vrr whether variable refresh is on.
@@ -871,6 +872,23 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     if (nx2_compat && type == 117 && (rd32(m + 4) & 0x3FF) == 3 && starts(module, "compat")) {
         const u32 k = __atomic_fetch_add(&vi2_opened_next, 1, __ATOMIC_RELAXED) % 8;
         vi2_opened_on[k] = h, vi2_opened_name[k] = rd64(m + 8);
+        // (In handheld nnCompat sends no 317 at all (2026-12-12): the display is known by its name instead, a word of text
+        // ("Default", as the SDK's own; the other services' requests of this shape carry numbers): a letter, then letters, digits
+        // or nothing.)
+        const u8 *nm = m + 8;
+        int text_name = (nm[0] >= 'A' && nm[0] <= 'Z') || (nm[0] >= 'a' && nm[0] <= 'z');
+        for (u32 j = 1, end = 0; text_name && j < 8; j++) {
+            const u8 c = nm[j];
+            if (!c) end = 1;
+            else if (end || !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) text_name = 0;
+        }
+        if (text_name && !nx2_vi2_session) {
+            nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8);
+            char said[9] = {0};
+            for (u32 j = 0; j < 8; j++) said[j] = (char)nm[j];
+            nx2_log("[vi2] nnCompat opens the display \"%s\" (session %x, %s): the overlay's 120 Hz and variable refresh go there\n", said, (u64)h,
+                    who);
+        }
     }
     int vi2_rates = 0;
     if (nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6) {
@@ -882,7 +900,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
                     off, rd64(m + 8), rd64(m + 16), rd64(m + 24));
     }
     if (vi2_rates) {
-        nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8), nx2_vi2_compat_allowed = rd64(m + 16);
+        nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8), nx2_vi2_compat_allowed = rd64(m + 16), nx2_vi2_compat_said = 1;
         nx2_log("[vi2] nnCompat sets the display's refresh rates (session %x, display %x): allowed %x of %x\n", (u64)h, nx2_vi2_display,
                 rd64(m + 16), rd64(m + 24));
     }
