@@ -267,7 +267,15 @@ static struct {
     u32 shown_figure, last_figure;
     u64 since, frames, held_since, last_present;
     int interval_now, want_menu;
-} fps = {.interval_now = -1};
+    int asked_120;     // (the display service told 120 Hz is welcome: -1 never told)
+    u64 recheck_at;    // (when the screen's refresh rate is asked again, after a wish: 0 none)
+} fps = {.interval_now = -1, .asked_120 = -1};
+#ifdef __SWITCH2__
+extern u32 nx2_vi2_session;
+u32 nx2_vi2_ask_120(int on, u32 *hz, int *vrr);
+u32 nx2_vi2_refresh(int *vrr);
+#endif
+static u32 screen_hz;  // (the screen's refresh rate as the display service last said it: 0 not known)
 
 static void fps_draw(u32 figure) {
     u32 *px = (u32 *)(fps.storage + OV_FPS_AT);
@@ -659,6 +667,26 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         nx2_log("[overlay] the present interval: %u%s\n", (u64)(fps_unlock ? 0 : game_interval), fps_unlock ? " (up to 120 fps)" : " (the game's own)");
         fps.interval_now = fps_unlock != 0;
     }
+#ifdef __SWITCH2__
+    // "120 (experimental)": the display service asked for 120 Hz as a Switch 2 game asks (svc.c), withdrawn with another mode. The
+    // screen changes where the system and the screen allow it (the handheld screen); a TV at 60 Hz stays so.
+    if (nx2_vi2_session && fps.asked_120 != (fps_unlock == 2) && (fps_unlock == 2 || fps.asked_120 == 1)) {
+        u32 hz;
+        int vrr;
+        const u32 rc = nx2_vi2_ask_120(fps_unlock == 2, &hz, &vrr);
+        fps.asked_120 = fps_unlock == 2;
+        screen_hz = hz;
+        nx2_log("[overlay] the display service %s 120 Hz: result %x; the screen now: %u Hz%s\n", fps.asked_120 ? "asked for" : "told no more of",
+                (u64)rc, (u64)hz, vrr ? ", variable refresh" : "");
+        fps.recheck_at = now + freq;
+    }
+    if (fps.recheck_at && now >= fps.recheck_at) {
+        int vrr;
+        screen_hz = nx2_vi2_refresh(&vrr);
+        fps.recheck_at = 0;
+        nx2_log("[overlay] a second later, the screen: %u Hz%s\n", (u64)screen_hz, vrr ? ", variable refresh" : "");
+    }
+#endif
     if (fps_unlock && fps.last_present) {
         const u64 least = freq / 120, since = now - fps.last_present;
         if (since < least) svcSleepThread((s64)armTicksToNs(least - since));
@@ -736,9 +764,13 @@ static void wait_event_watched(void *event) {
     real_wait_event(event);
     const u64 now = armGetSystemTick(), since = now - vsync_last[k];
     vsync_period[k] = vsync_last[k] && since > freq / 240 && since < freq / 30 ? since : freq / 60;
-    vsync_last[k] = now, vsync_half[k] = 1;
-    static int said;
-    if (!said++) nx2_log("[overlay] frame rate 120: the vsync waits come twice as often\n");
+    vsync_last[k] = now;
+    // (a screen the display service put at 120 Hz has its own vsyncs that often: none made up then, or the game would be told 240)
+    const int real_120 = screen_hz == 120 || (vsync_last[k] && vsync_period[k] < freq / 90);
+    vsync_half[k] = !real_120;
+    static int said, said_real;
+    if (!real_120 && !said++) nx2_log("[overlay] frame rate 120: the vsync waits come twice as often\n");
+    if (real_120 && !said_real++) nx2_log("[overlay] frame rate 120: the screen's own vsyncs come 120 times a second; none made up\n");
 }
 
 // (gl2.c asks, for a game whose graphics are its own SDK's)

@@ -207,6 +207,47 @@ static u32 short_result(const u8 *m) {
     }
     return at + 4 <= 0x100 ? rd32(m + at) : 0;
 }
+static u64 rd64(const u8 *p) { return (u64)rd32(p) | (u64)rd32(p + 4) << 32; }
+static void wr32(u8 *p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); }
+static void wr64(u8 *p, u64 v) { wr32(p, (u32)v), wr32(p + 4, (u32)(v >> 32)); }
+
+// The display service (VI2) session nnCompat opened its display on, and that display's name: seen in its SetRefreshRateCapability
+// (send_sync). A Switch 1 game never asks for 120 Hz; a Switch 2 game does it with the same request, rate bit 1 (libounce's
+// vi2SetDisplay120HzCapability). It is a wish the display manager weighs when it next picks a mode (the system's own permission
+// and the screen's timings too): the screen is asked after, with QueryDisplayRefreshRate (type 370).
+u32 nx2_vi2_session;
+u64 nx2_vi2_display;
+// (on the game's thread that presents, between two of its requests: the message is built in that thread's own IPC buffer)
+// Returns the request's result; *hz gets 60 or 120 (0: not known), *vrr whether variable refresh is on.
+u32 nx2_vi2_ask_120(int on, u32 *hz, int *vrr) {
+    *hz = 0, *vrr = 0;
+    if (!nx2_vi2_session) return 0xFFFFFFFF;
+    u8 *m = tls();
+    for (u32 k = 0; k < 0x40; k++) m[k] = 0;
+    wr32(m, 317), wr32(m + 4, 6), wr64(m + 8, nx2_vi2_display), wr64(m + 16, on ? 2 : 0), wr64(m + 24, 2);
+    u32 rc = svcSendSyncRequest(nx2_vi2_session);
+    const u32 said = rc ? rc : short_result(m);
+    for (u32 k = 0; k < 0x40; k++) m[k] = 0;
+    wr32(m, 370), wr32(m + 4, 2), wr64(m + 8, nx2_vi2_display);
+    rc = svcSendSyncRequest(nx2_vi2_session);
+    if (!rc && !(rd32(m + 4) >> 31) && !rd32(m + 8)) {
+        const u64 rates = rd64(m + 12);
+        *hz = (rates & 1) ? 60 : (rates & 2) ? 120 : 0, *vrr = (int)(rates >> 63);
+    }
+    return said;
+}
+// (the refresh rate alone, asked again a while after the wish, once the display manager has weighed it)
+u32 nx2_vi2_refresh(int *vrr) {
+    *vrr = 0;
+    if (!nx2_vi2_session) return 0;
+    u8 *m = tls();
+    for (u32 k = 0; k < 0x40; k++) m[k] = 0;
+    wr32(m, 370), wr32(m + 4, 2), wr64(m + 8, nx2_vi2_display);
+    if (svcSendSyncRequest(nx2_vi2_session) || (rd32(m + 4) >> 31) || rd32(m + 8)) return 0;
+    const u64 rates = rd64(m + 12);
+    *vrr = (int)(rates >> 63);
+    return (rates & 1) ? 60 : (rates & 2) ? 120 : 0;
+}
 // A service the console won't give this program. Which services a program may open is set by its own description (main.npdm), and
 // a port is, to the console, the title it was started over: a game that opens a service that title may not is refused it ("not
 // allowed", 0x1015), and its SDK ends the program on that (a game ended so at its start under one title and runs under another;
@@ -815,10 +856,20 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     const int gpu_104 = nx2_compat && type == 0x78 && (rd32(m + 4) & 0x3FF) == 2 && starts(who, "appletOE.");
     const int gpu_event = nx2_compat && type == 28 && (rd32(m + 4) & 0x3FF) == 1 && starts(who, "appletOE.");
     const u32 gpu_event_number = rd32(m + 8);
+    // (the display service's SetRefreshRateCapability (TIPC type 317, six words: the display's name, the rates allowed, the rates
+    // asked about), which nnCompat sends once for the display it opened. Its session and the display's name are kept for the
+    // overlay's "120 (experimental)", which asks the same of it as a Switch 2 game does: rate bit 1 (120 Hz) allowed.)
+    const int vi2_rates = nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6 && starts(who, "appletOE.");
+    if (vi2_rates) {
+        nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8);
+        nx2_log("[vi2] nnCompat sets the display's refresh rates (session %x, display %x): allowed %x of %x\n", (u64)h, nx2_vi2_display,
+                rd64(m + 16), rd64(m + 24));
+    }
     for (u32 k = 0; (gpu_103 || gpu_104) && k < 0x20; k++) gpu_asked[k] = m[k];
 #endif
     u32 rc = forced ? 0 : svcSendSyncRequest(h);
 #if defined(__SWITCH2__) && defined(NX2_LOADER)
+    if (vi2_rates) nx2_log("[vi2] ... answered: %x\n", (u64)(rc ? rc : short_result(m)));
     // (the place of the session closed above is the system's again only once the applet service has seen it closed: until then
     // sm still says "out of sessions" (0x615). Asked again for half a second at most.)
     for (int k = 0; compat_applet && !rc && !q && type >= 16 && short_result(m) == 0x615 && k < 50; k++) {
