@@ -155,7 +155,10 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `room` | MB the loader keeps for itself while it opens the game (128 to 2048); what the game turns out not to need of it is given back to the game. **Advanced** | 1024 |
 | `modules` | `whole`: no module is merged with another; `merge`: all that may be are. **Advanced**, by hand: the menu has no row for it | merged only when the game needs the places |
 | `dlc` | `off`: the add-on content the NUP file holds is not given to the game. By hand: the menu has no row for it | given |
-| `start` | `layered` or `loader`: how a NUP file starts (a game folder and an NSP file start through LayeredFS only) | menu.cfg's |
+| `start` | `layered` or `loader`: how a NUP file or a Switch game's NSP starts (a game folder and a game card's dump start through LayeredFS only). An NSP with the game loader is read in place, with its update's NSP beside it, opened with `/switch/prod.keys` and run through the Switch 2's compatibility modules (`/nx2-flow/compat/compat0-2.nso.zst`): experimental | menu.cfg's |
+| `overlay` | `on` or `off`: the game loader's overlay (+ and - held two seconds: its menu; the performance panel). Off by default for Switch 2 games: not yet tried with them, and it takes about 13 MB of the game's memory | on for a Switch game, off for a Switch 2 game |
+| `fps`, `show`, `panel`, `panelback`, `opacity`, `framerate`, `vrr`, `boost` | the overlay's choices from the start: `fps=on`; `show=cpu,gpu,ram,res,mode`; `panel=fps\|compact\|full\|graphs`; `panelback=lines`; `opacity=75\|50\|25` (a see-through panel); `framerate=unlocked\|120`; `vrr=on\|off`; `boost=always`. By hand: its menu changes them while the game runs | as the game is |
+| `compat` | `off`: a Switch game's NSP started with the game loader is run without the compatibility modules | with them |
 | `donor` | the title it runs in place of through LayeredFS: `current` (the title the menu is opened over), `random`, or a title id | automatic |
 | `self` | `off`: it never runs in place of its own installed copy | it may |
 | `whole` | `on` or `off`: whether its `romfs.bin` is served as the whole RomFS (below) | menu.cfg's |

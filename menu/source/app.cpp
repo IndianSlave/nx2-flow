@@ -35,6 +35,8 @@ constexpr int kLogVisible = 21;
 
 // The rows of a game's options, of the settings.
 enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole, kSheetAdvanced, kSheetViewLog, kSheetPlace = 40 };
+constexpr int kSheetOverlay = 153;  // (the game loader's overlay: on, off, or as the game's kind says)
+constexpr int kOverlayMb = 13;      // (the memory the loader's overlay takes from the game: loader/runtime/nx2.h NX2_OVERLAY_POOL)
 
 // What the whole-RomFS option does, for the settings and a game's options.
 constexpr const char* kWholeHelp =
@@ -1672,8 +1674,59 @@ void App::BeginDump(bool layered) {
 // ---------------------------------------------------------------------------------------------
 // Starting a game
 
+// An NSP of a Switch game's (not a game card's dump, not a 32-bit game): the game loader can run it in place, with its update NSP
+// beside it, through the Switch 2's own code for Switch games (/nx2-flow/compat/, the console's keys). Experimental.
+static bool NspByLoader(const Game& game) {
+    return game.form == Game::Form::Nsp && game.kind == 1 && !game.card_dump;
+}
+static const char* const kCompatFiles[] = {"/nx2-flow/compat/compat0.nso.zst", "/nx2-flow/compat/compat1.nso.zst", "/nx2-flow/compat/compat2.nso.zst"};
+
+// The overlay's risk in a game that maps its memory as it goes (a Switch 2 game's): told by the game's last log, the memory that
+// was free when it mapped more, and whether it was ever refused some.
+static std::string OverlayRisk(const Game& game) {
+    std::FILE* f = std::fopen(OnCard(game.Folder() + "/log.txt").c_str(), "rb");
+    if (!f) {
+        return "Risk not known yet: this game has no log. Start it once without the overlay, and this message compares the memory it "
+               "had to spare.";
+    }
+    long least_kb = -1, refused = 0;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        if (!std::strstr(line, "MapPhysicalMemory")) {
+            continue;
+        }
+        if (std::strstr(line, "(REFUSED)")) {
+            refused++;
+        }
+        if (const char* at = std::strstr(line, "the process has ")) {
+            const long kb = std::strtol(at + 16, nullptr, 10);
+            if (least_kb < 0 || kb < least_kb) {
+                least_kb = kb;
+            }
+        }
+    }
+    std::fclose(f);
+    const std::string need = std::to_string(kOverlayMb) + " MB";
+    if (refused) {
+        return "HIGH RISK: in its last run this game asked for more memory than there was (" + std::to_string(refused) +
+               (refused == 1 ? " refusal" : "+ refusals") + "). The overlay's " + need +
+               " come out of that same memory: the game may stutter more or close with an error.";
+    }
+    if (least_kb < 0) {
+        return "Risk not known: the game's last log has no memory figures. The overlay takes " + need + " of the game's memory.";
+    }
+    const long mb = least_kb / 1024;
+    if (mb < 4 * kOverlayMb) {
+        return "HIGH RISK: in its last run this game had only about " + std::to_string(mb) + " MB to spare; the overlay takes " + need + ".";
+    }
+    if (mb < 256) {
+        return "Some risk: in its last run this game had about " + std::to_string(mb) + " MB to spare; the overlay takes " + need + ".";
+    }
+    return "Low risk: in its last run this game had at least about " + std::to_string(mb) + " MB to spare; the overlay takes " + need + ".";
+}
+
 bool App::StartsLayered(const Game& game) const {
-    if (game.form != Game::Form::Nup && !NupDup(game)) {
+    if (game.form != Game::Form::Nup && !NupDup(game) && !NspByLoader(game)) {
         return true;
     }
     const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
@@ -1719,7 +1772,7 @@ Request App::StartGame(Game& game) {
     }
     if (StartsLayered(game)) {
         if (!lfs.usable) {
-            if (game.form != Game::Form::Nup) {
+            if (game.form != Game::Form::Nup && !NspByLoader(game)) {
                 PutQuestion(Ask::Told, "LayeredFS required",
                             "This game requires kaiHEN LayeredFS (kaiHEN 20261128.1 or later). " + lfs.why, "OK", "Back",
                             true);
@@ -1738,6 +1791,20 @@ Request App::StartGame(Game& game) {
     if (!Exists(kGameNro)) {
         Notice(std::string{"Game loader missing: "} + kGameNro, true);
         return {};
+    }
+    if (game.form == Game::Form::Nsp) {  // (a Switch game's NSP, read in place: the console's keys and the compat code needed)
+        if (!Exists(kKeys)) {
+            Notice(std::string{"Keys missing: "} + kKeys + " (the game loader opens the NSP with them)", true);
+            return {};
+        }
+        for (const char* file : kCompatFiles) {
+            if (!Exists(file)) {
+                Notice(std::string{"Switch compatibility modules missing: "} + file, true);
+                return {};
+            }
+        }
+        Finish();
+        return BuildLaunchRequest(game);
     }
     const Nup::HealthReport report = Nup::CheckHealth(NupPartsOf(game));
     Request req = BuildLaunchRequest(game);
@@ -3046,6 +3113,10 @@ Request App::UpdateAsk(const Input& in) {
     case Ask::UsbSpeed:
         UsbSpeedAccepted();
         break;
+    case Ask::OverlaySure:
+        game_cfg["overlay"] = "on";
+        WriteGameCfg();
+        break;
     case Ask::Told:
     case Ask::BitsSure:
     case Ask::DeleteFileSure:
@@ -3124,7 +3195,7 @@ std::vector<App::Row> App::SheetRows() {
                     "Loads .nxh code hooks from the active mod folder's Code/ directory. They must be made for this game and this version of it.", true});
     rows.push_back({"Saved data", SlotInUse(), "Manage or switch save data slots."});
     // How it starts: through kaiHEN's LayeredFS (in place of a title installed on the console), or with the game loader
-    const bool only_layered = game->form != Game::Form::Nup && !NupDup(*game);
+    const bool only_layered = game->form != Game::Form::Nup && !NupDup(*game) && !NspByLoader(*game);
     const std::string said = Value(game_cfg, "start");
     std::string start = only_layered      ? "LayeredFS"
                         : said.empty()    ? std::string{"Default ("} + (start_layered ? "LayeredFS)" : "Game loader)")
@@ -3132,7 +3203,11 @@ std::vector<App::Row> App::SheetRows() {
                                             : "Game loader";
     std::string start_help = only_layered
                                  ? "Runs in place of an installed title via kaiHEN LayeredFS."
-                                 : "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nup file with the game loader.";
+                                 : game->form == Game::Form::Nsp
+                                     ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp file (and its update beside it) with the "
+                                       "game loader, through the Switch 2's compatibility modules in /nx2-flow/compat/. The game loader way is "
+                                       "experimental."
+                                     : "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nup file with the game loader.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
@@ -3221,6 +3296,22 @@ std::vector<App::Row> App::SheetRows() {
         }
     }
     if (!sheet_layered) {
+        // (the game loader's overlay: on by default for a Switch game, off for a Switch 2 game's)
+        const bool s1 = !IsSwitch2(*game) || Exists(game->Folder() + "/compat");
+        const std::string ov = Value(game_cfg, "overlay");
+        Row overlay{"Overlay (game loader)",
+                    layered         ? "N/A (game loader only)"
+                    : ov.empty()    ? std::string{"Default ("} + (s1 ? "On)" : "Off)")
+                    : ov == "on"    ? "On"
+                                    : "Off",
+                    s1 ? "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. On by default "
+                         "for Switch games."
+                       : "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. Off by default "
+                         "for Switch 2 games: not yet tried with them, and it takes " + std::to_string(kOverlayMb) + " MB of the game's memory.",
+                    !layered};
+        overlay.id = kSheetOverlay;
+        auto at_start = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.id == kSheetStart; });
+        rows.insert(at_start == rows.end() ? rows.end() : at_start + 1, overlay);
         // (first of all: they decide how the game starts through LayeredFS)
         rows.insert(rows.begin(), {standin_row, sd_saves});
         // (advanced, LayeredFS: graphics memory, after Whole RomFS. Not on the screen before a start)
@@ -3471,7 +3562,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         }
         break;
     case kSheetStart: {
-        if (game->form != Game::Form::Nup && !NupDup(*game)) {
+        if (game->form != Game::Form::Nup && !NupDup(*game) && !NspByLoader(*game)) {
             break;
         }
         static const char* const choices[] = {"", "layered", "loader"};
@@ -3549,6 +3640,25 @@ void App::ChangeSheet(int row, int dir, bool press) {
             OpenPlace();
         }
         break;
+    case kSheetOverlay: {
+        if (StartsLayered(*game)) {
+            break;
+        }
+        static const char* const choices[] = {"", "on", "off"};
+        const std::string now = Value(game_cfg, "overlay");
+        int at = now == "on" ? 1 : now == "off" ? 2 : 0;
+        at = (at + (dir < 0 ? 2 : 1)) % 3;
+        const bool s1 = !IsSwitch2(*game) || Exists(game->Folder() + "/compat");
+        if (!s1 && at == 1) {  // (on, for a Switch 2 game: asked first, with what its last run says of its memory)
+            PutQuestion(Ask::OverlaySure, "Overlay on a Switch 2 game?",
+                        "Not yet tried with Switch 2 games. " + OverlayRisk(*game) + " You can turn it off here again.", "Turn on",
+                        "Back", true);
+            break;
+        }
+        game_cfg["overlay"] = choices[at];
+        WriteGameCfg();
+        break;
+    }
     default:
         break;
     }

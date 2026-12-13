@@ -1751,6 +1751,15 @@ int nx2_game_open(const char *path) {
         snprintf(want, sizeof want, "sdmc:%s/compat", home);
         FILE *c = fopen(want, "rb");
         if (c) fclose(c), nx2_compat = 1;
+        // (an NSP of a Switch game's, title 0100...: the Switch 2's code for Switch games, as the console gives it to such a
+        // title; game.cfg compat=off leaves it out)
+        char no[8];
+        setting("compat", no, sizeof no);
+        if (!nx2_compat && nup.nsp && (title >> 56) == 0x01 && strcmp(no, "off")) {
+            nx2_compat = 1;
+            nx2_log("[game] a Switch game's NSP (%016x): run with the Switch 2's code for Switch games\n", title);
+        }
+        if (nx2_compat && !strcmp(no, "off")) nx2_compat = 0, nx2_log("[game] game.cfg compat=off\n");
     }
     if (nx2_compat) {
         char mb[16];
@@ -1873,8 +1882,11 @@ int nx2_game_open(const char *path) {
         extern int nx2_fps_view, nx2_overlay;
         extern u8 *nx2_fps_storage;
         char said[8];
+        // (on by default for a Switch game run with the compat code, which it was made and tried with; off for a Switch 2
+        // game's, whose own driver it hasn't been tried with and whose memory is tighter: game.cfg overlay=on turns it on)
         setting("overlay", said, sizeof said);
-        nx2_overlay = strcmp(said, "off") != 0;
+        nx2_overlay = !strcmp(said, "on") ? 1 : !strcmp(said, "off") ? 0 : nx2_compat;
+        if (nx2_overlay && !nx2_compat) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): not tried with such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
         {  // (game.cfg framerate=unlocked or 120: the menu's frame rate, from the start)
