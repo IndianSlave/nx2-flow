@@ -37,7 +37,10 @@ Two homebrew programs for a Switch 2, both in one folder of the card so that the
                                      game and one version of it: checked, then mapped and called before the game starts,
                                      at most 4), and the empty switch files such code looks for
     exefs_patches/                   IPS / IPS32 patches for the game's modules, named by NSO Build ID (<build_id>.ips[32],
-                                     directly here or one subfolder deep as <mod>/<build_id>.ips[32])
+                                     directly here or one subfolder deep as <mod>/<build_id>.ips[32]). The menu turns a folder off
+                                     by renaming its files <build_id>.ips[32].off (the loader and kaiHEN take only names that end
+                                     in .ips or .ips32); an optional <mod>/group.txt names its kind ("none": no kind), else its
+                                     name does ("fps": frame rate; 720p, 1080p, 1440p, 4k: resolution): one of a kind on at a time
     game.cfg                         the game's settings, lines of key=value
     debug                            an empty file: the detailed log is on
     nvnnative                        an empty file: the game's calls to the graphics driver are not counted by the loader
@@ -90,12 +93,12 @@ can be started all the same, or the title's save enlarged first (asked in red: i
 `/nx2/.donor-saves/<title>/before-enlarge/` first). When the title is a game card's that isn't in, the menu says what to do, and
 "Load settings" opens the game's options for its start through LayeredFS alone (+ starts it again).
 
-Before it starts, a screen shows what the start will do (nx2-layered's): the title it runs in place of, the slot of saves (in
-place of itself: the console's own saves, recommended, or a slot), whole RomFS, "Don't show this again" and Start. A warning of
-the title's save comes first: smaller than the game's, or the game's size not known (its files have no control data: then it is
-taken from its saves on the card, or not known at all); Y enlarges the title's save there (asked in red). B goes back to the
-shelf. ZR on the shelf opens the screen, also when it was set not to be shown. What it changes is the game's game.cfg, never
-nx2-layered's donor.cfg.
+No screen is shown before it starts. The Start page of the game's options says what the start will do (nx2-layered's
+screen's facts): the title it runs in place of, the stand-in, whole RomFS and Start; the slot of saves (in place of itself: the
+console's own saves, recommended, or a slot) is on the Saved data page. A warning of the title's save comes first: smaller than
+the game's, or the game's size not known (its files have no control data: then it is taken from its saves on the card, or not
+known at all); X enlarges the title's save there (asked in red). ZR on the shelf opens that page. A start made without it asks
+the same things when it finds them. What it changes is the game's game.cfg, never nx2-layered's donor.cfg.
 
 Starting it (lfs/lfs_run.c, after nx2-layered's launcher, whose code it shares):
 
@@ -157,14 +160,14 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `dlc` | `off`: the add-on content the NUP file holds is not given to the game. By hand: the menu has no row for it | given |
 | `start` | `layered` or `loader`: how a NUP file or a Switch game's NSP starts (a game folder and a game card's dump start through LayeredFS only). An NSP with the game loader is read in place, with its update's NSP beside it, opened with `/switch/prod.keys` and run through the Switch 2's compatibility modules (`/nx2-flow/compat/compat0-2.nso.zst`): experimental | menu.cfg's |
 | `overlay` | `on` or `off`: the game loader's overlay (+ and - held two seconds: its menu; the performance panel). Off by default for Switch 2 games: not yet tried with them, and it takes about 13 MB of the game's memory | on for a Switch game, off for a Switch 2 game |
-| `fps`, `show`, `panel`, `panelback`, `opacity`, `framerate`, `vrr`, `boost` | the overlay's choices from the start: `fps=on`; `show=cpu,gpu,ram,res,mode`; `panel=fps\|compact\|full\|graphs`; `panelback=lines`; `opacity=75\|50\|25` (a see-through panel); `framerate=unlocked\|120`; `vrr=on\|off`; `boost=always`. By hand: its menu changes them while the game runs | as the game is |
+| `cores` | `wide`: a Switch game (game loader) also runs on the Switch 2's cores 3 to 5; its main thread keeps core 0 to itself. Needs a loader that knows the key | three cores, as the game was made |
+| `fps`, `show`, `panel`, `panelback`, `opacity`, `gputime`, `framerate`, `mode`, `vrr`, `boost` | the overlay's choices from the start: `fps=on`; `show=cpu,gpu,ram,res,mode`; `panel=fps\|compact\|full\|graphs`; `panelback=lines`; `opacity=75\|50\|25` (a see-through panel); `gputime=off`; `framerate=unlocked\|120`; `mode=handheld\|docked`; `vrr=on\|off`; `boost=always`. The game's options (Performance, Overlay) set them; the overlay's menu changes them while the game runs | as the game is |
 | `compat` | `off`: a Switch game's NSP started with the game loader is run without the compatibility modules | with them |
 | `donor` | the title it runs in place of through LayeredFS: `current` (the title the menu is opened over), `random`, or a title id | automatic |
 | `self` | `off`: it never runs in place of its own installed copy | it may |
 | `whole` | `on` or `off`: whether its `romfs.bin` is served as the whole RomFS (below) | menu.cfg's |
 | `selfsave` | the slot it plays with when it runs in place of itself (its installed copy); empty: the console's own saves, untouched | the console's |
 | `ngc` | `off`: the folder's `ngc-sdk.nso` (nx2-layered's name filter stand-in) isn't put in as the game's sdk | put in, when there is one |
-| `prestart` | `off`: A starts it through LayeredFS at once, without the start settings screen (ZR on the shelf still opens it) | shown |
 
 The advanced ones are shown behind a warning: a wrong value keeps a game from starting. Removing the key puts it right again.
 The detailed log is not a key: it is the file `debug` in the game's folder.

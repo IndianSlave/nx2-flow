@@ -4,7 +4,8 @@
   "description": "Large cover with full metadata panel.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {

@@ -827,7 +827,8 @@ function layout(ctx) {
   "description": "Square tile strip over hero artwork.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {
@@ -1510,7 +1511,8 @@ function layout(ctx) {
   "description": "Horizontal square icon row.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "colors": {
     "accent": "#00C3E3"
@@ -1840,7 +1842,8 @@ function layout(ctx) {
   "description": "Large cover with full metadata panel.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {
@@ -2536,7 +2539,8 @@ function layout(ctx) {
   "description": "16-bit cartridges over scrolling checkerboard.",
   "endless": true,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "light",
   "colors": {
@@ -3013,7 +3017,8 @@ function layout(ctx) {
   "description": "Top icon strip with full-screen artwork and a bottom Play bar.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {

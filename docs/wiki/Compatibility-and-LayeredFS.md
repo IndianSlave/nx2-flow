@@ -149,26 +149,28 @@ from HOME for the console to know it).
 
 The shelf shows each game's way ("Starts through LayeredFS" or "Starts with the game loader").
 
-## The start settings screen
+## The Start page of a game's options
 
-Before a start through LayeredFS, a screen shows what the start will do:
+A start through LayeredFS shows no screen first. What it will do is on the Start page of the game's options (**ZR** on the
+shelf opens them there):
 
 - **In place of**: the donor (Left/Right to change).
-- **Saved data**: the slot of saves on the card the game plays with. In place of its own copy, it reads *Saves (in place of
-  itself)*, and the default is the console's own saves, untouched (recommended).
-- **Whole RomFS**: below.
-- **Don't show this again**: then A on the shelf starts the game at once. **ZR** on the shelf opens this screen at any time.
-- **Start**.
+- **May replace its own copy**, **Service stand-in** and **Whole RomFS** (below).
+- **Start game**.
 
-Warnings come first, at the top: the donor's save is smaller than the game asks, the game's save size isn't known, a 32-bit
-game over a title whose kind can't be read. **Y** enlarges the donor's save from here (asked first, in red). **B** goes back to the
-shelf with nothing started. The screen changes only nx2-flow's `game.cfg` of the game, never nx2-layered's settings.
+The slot of saves on the card is in the **Saved data** category. In place of its own copy, it reads *Saves (own copy)*, and the
+default is the console's own saves, untouched (recommended).
+
+Warnings come first, at the top of the page: the donor's save is smaller than the game asks, the game's save size isn't known, a
+32-bit game over a title whose kind can't be read. **X** enlarges the donor's save from there (asked first, in red). **+** starts
+the game. The page changes only nx2-flow's `game.cfg` of the game, never nx2-layered's settings. When a start is tried without
+it and the same thing is found, the menu asks then, and its **X** answer opens this page.
 
 ![The start settings screen with a small-save warning](images/01b-start-settings.png)
 
 ## Whole RomFS
 
-Settings > **Whole RomFS** (on by default), or per game in its options and on the start settings screen.
+Settings > **Whole RomFS** (on by default), or per game on the Start page of its options.
 
 When on, the menu writes an empty marker file, `romfs.whole`, next to `romfs.bin` before the start, and an empty
 `exefs/main.npdm.srs.<8 hex digits>` carrying the game's own system resource size. **These do something only with a modified

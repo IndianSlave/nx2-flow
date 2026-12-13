@@ -4,7 +4,8 @@
   "description": "16-bit cartridges over scrolling checkerboard.",
   "endless": true,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "light",
   "colors": {

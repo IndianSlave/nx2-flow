@@ -20,11 +20,11 @@ Some styles move, hide or replace these parts. See [Styles](Styles.md).
 | Button | What it does |
 |---|---|
 | D-pad or left stick | Move through the games. Left and right on a shelf; up and down too in a grid or a list. |
-| **A** | Start the selected game. On a folder: open it. On a homebrew program: start it. |
+| **A** | On a shelf that goes from side to side: bring the selected game forward, with its **Start** and **Options** buttons (below). In a grid, a list or an arranged style: start it. On a folder: open it. On a homebrew program: start it. |
 | **B** | Close the folder that is open. When a button is focused: back to the games. |
 | **L** / **R** | The previous or next style. |
 | **ZL** / **ZR** | Jump several games back or forward (a page of a grid, a screenful of a list, five on a shelf). |
-| **X** / **Y** | Jump to the next or previous first letter. |
+| **X** / **Y** | The selected game's options on their Start page (X), or its options (Y). A style can give them other work. |
 | Left stick pressed in | The next view (see [Views and folders](Views-and-folders.md)). |
 
 Held directions repeat. With **Endless shelf** on (see [Settings](Settings.md)), the first game comes again after the last.
@@ -61,10 +61,10 @@ D-pad:
 
 | Button | What it does |
 |---|---|
-| Play (or Start) | Starts the selected game. |
+| Play (or Start) | As **A**: brings the selected game forward, or starts it. |
 | Flip | Turns the case round: its back shows the version, title id, slot of saved data, file and size. |
 | Options | The selected game's options. On a homebrew program: its views and folders. |
-| Start settings | The screen before a start through LayeredFS (below), even when it was set not to show. |
+| Start settings | The selected game's options, on their Start page (below). |
 | Style | The next style. |
 | Views | The next view. |
 | Gear | Settings. |
@@ -114,14 +114,31 @@ Slide a Joy-Con 2 on a table, as a mouse. A cursor shows on the screen.
 
 ## Starting a game
 
-Select it and press **A**. What happens depends on the game and on [Settings](Settings.md) > **Start games**.
+Select it and press **A**. On a shelf that goes from side to side (Coverflow, Showroom and the others that move left and
+right, but not Front, Home, Showcase, Super and Tiles, which start the game at once), the game comes forward, as in WiiFlow: its case large on the left, what it is and how it starts on the right, and two
+buttons under that.
+
+![A game brought forward](images/zoom.png)
+
+| Button | What it does |
+|---|---|
+| Left / Right | Choose **Start** or **Options**. |
+| **A** | Start the game, or open its options. |
+| **Y** | Its options. **B** there comes back here. |
+| **X** | Turn the case round. |
+| **B** | Back to the shelf. |
+
+A tap or a click works on the buttons too; beside them, it goes back. In a grid, a list or an arranged style, **A** starts the
+game at once. A style can choose either way (`navigation.select` in its style.json, see [Styles](Styles.md)).
+
+The start itself shows no screen of settings first: what a game needs is set once in its options (below). What depends on the
+way it starts follows from what the game is and from [Settings](Settings.md) > **Start games**.
 
 ### A game folder (through LayeredFS)
 
-1. The **Start settings** screen shows what the start will do (below).
-2. Press **+**, or **A** on **Start**.
-3. The menu puts the game in place of the title, and asks the console to start that title. nx2-flow closes.
-4. The game runs. When you close it and open nx2-flow again, everything is put back: the game's files, its saves to its
+1. Press **A** on **Start** (or **+** in its options).
+2. The menu puts the game in place of the title, and asks the console to start that title. nx2-flow closes.
+3. The game runs. When you close it and open nx2-flow again, everything is put back: the game's files, its saves to its
    slot, and the title's own saves.
 
 If the same game is also on the card as a NUP, NSP or XCI file, the menu asks first whether to delete that file to keep room.
@@ -156,68 +173,113 @@ When the game closes, nx2-flow opens again.
 | Question | What it means |
 |---|---|
 | The title's save is smaller | The title the game runs in place of has a smaller save than the game asks. The game may close when it saves. **A** starts anyway, **X** enlarges the title's save (it asks again, in red: it can't be undone). |
-| The title doesn't allow some services | The game may close when it uses one. **A** starts anyway, **X** opens the start settings to choose another title. |
+| The title doesn't allow some services | The game may close when it uses one. **A** starts anyway, **X** opens the game's options on their Start page to choose another title. |
 | Is that title a 32-bit game? | A 32-bit game needs a 32-bit title, and this console can't tell. It asks twice. |
-| Start it from HOME | The title is on a game card that isn't in. Insert the card and start the title from the HOME menu. **X** opens the start settings, to choose another title. |
+| Start it from HOME | The title is on a game card that isn't in. Insert the card and start the title from the HOME menu. **X** opens the game's options on their Start page, to choose another title. |
 | Not everything could be put back | Shown when nx2-flow opens, if putting back a LayeredFS start failed. Read what it says. |
 
 [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md) explains these.
 
-## Start settings
+## A game's options
 
-The screen before a start through LayeredFS. It opens when you press **A** on a game that starts this way, or with the
-**Start settings** button at any time.
+**Options** on a game brought forward (or **Y** on the shelf) opens them. They are in categories, on the left; the first,
+**Start**, begins with how the game starts, since the rest follows from it.
 
-![Start settings](images/start-settings.png)
-
-| Row | What it does |
-|---|---|
-| In place of | The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
-| Saved data | Which slot of saves the game plays with. Left and right change it. **A** opens the slots. |
-| Saves (in place of itself) | Shown instead when the game runs in place of its own installed copy. *The console's saves* (recommended), or a slot. |
-| Whole RomFS | *As the menu says*, *On* or *Off*. See [Settings](Settings.md). |
-| Don't show this again | *Yes*: **A** on the game starts it at once. The Start settings button still opens this screen. |
-| Start (game name) | Starts the game. |
+![A game's options](images/options.png)
 
 | Button | What it does |
 |---|---|
-| Left / Right | Change the row. |
-| **A** | Open (Saved data) or Start. |
-| **+** | Start. |
-| **Y** | Enlarge the title's save, when a warning says it is too small. |
-| **B** | Back to the shelf. Nothing starts. |
+| Up / Down | Move through the rows. On the categories: the category shown. |
+| Left / Right | Change the row. Left on a row that only opens goes to the categories. |
+| **L** / **R** | The previous or next category, from anywhere. |
+| **A** | Open (Saved data's slots, Advanced, the log, Check file, Views and folders), switch a patch, or Start. On the categories: go into the rows. |
+| **+** | Start the game. |
+| **X** | Check file (a NUP file), or enlarge the title's save when a warning on the Start page says it is too small. |
+| **B** | From the rows to the categories; from the categories, back. |
+| **Y** | Back, at once. |
 
-A warning in yellow at the top says what may go wrong. Otherwise, a line says which title the game runs in place of.
+Rows that don't apply to the way the game starts are left out: change **Start with** and they change too.
 
-## A game's options
+### Start
 
-Focus **Options** and press **A**.
+| Row | What it does |
+|---|---|
+| Start with | *As the menu says*, *LayeredFS* or *Game loader*. Only for a game the game loader can run (a NUP file, a Switch game's NSP, an unpacked folder): others start through LayeredFS only. |
+| In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
+| May replace its own copy | (LayeredFS) *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
+| Service stand-in | (LayeredFS) *Off* when the game closes with an error as it starts. |
+| Whole RomFS | (LayeredFS) *As the menu says*, *On* or *Off*. See [Settings](Settings.md). |
+| Start game | Starts it. |
 
-![A game's options](images/options.png)
+### Performance and Overlay
+
+Only for a game that starts with the game loader. Each row is a line of the game's `game.cfg`; the first choice of each is
+the default, which leaves the line out. The overlay's own menu (hold + and - for two seconds in the game) changes most of
+them while the game runs, for that run only.
+
+| Row | What it does |
+|---|---|
+| Frame rate | *Game's own*, *Unlocked*, or *120 Hz (experimental)*: the screen is asked for 120 Hz too. |
+| CPU boost | *Always*: the console's CPU load boost all the time. |
+| CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. |
+| Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. |
+| Variable refresh (VRR) | *Unchanged*, *On* or *Off*. |
+| Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games (not yet tried with them, and it takes about 13 MB of the game's memory). The rows below show only while it is on. |
+| Frame rate panel | The panel at the top left, shown from the start. |
+| Panel | How much it shows: *Frame rate only*, *Compact*, *Full* or *Graphs*. |
+| Panel shows CPU, GPU, memory, resolution, console mode | What it shows besides the frame rate. |
+| Panel background | *One box*, or *A box under each line*. |
+| Panel opacity | *Solid*, *75%*, *50%* or *25%*. |
+| GPU frame time | *Not measured*: the GPU's time for each frame isn't timed. |
+
+For a start through LayeredFS, the top of the page says what the start will do: a warning in yellow of what may go wrong, or
+which title the game runs in place of.
+
+![The Start page](images/start-settings.png)
+
+### Mods
+
+| Row | What it does |
+|---|---|
+| Mods | *Off*: the game starts with its own files only. The mod set is kept. |
+| Mod set | `mods/` (default), or one of the folders in `modsets/`, in the game's folder. |
+| Mod: (name) | (LayeredFS) Each folder of `modsets/` checked on or off; several can be on. |
+| Code mods | (Game loader) Whether the `.nxh` files in the mod set's `Code/` folder are loaded. |
+| Patch: (name) | Each folder of the game's `exefs_patches/`: **A** (or Left / Right) turns it on or off. |
+| kaiHEN patch: (name) | (LayeredFS) Each folder of `/kaihen/exefs_patches/`, which kaiHEN applies to every title it starts. Only those for this game, when its code can be read from its folder. |
+
+A patch folder holds files named `<build id>.ips` (or `.ips32`). Off renames them to `.ips.off`: the game loader and kaiHEN
+take only names that end in `.ips` or `.ips32`, so the folder's own name doesn't matter. A folder with some of each says *Some
+on*; **A** turns them all on.
+
+Only one patch of a kind is on at a time: turning on `1440p` turns `1080p` off. The kind comes from the folder's name (`fps`
+in it: a frame rate; `720p`, `1080p`, `1440p`, `4k`...: a resolution), or from a file `group.txt` in the folder, whose first
+line names it (`none`: no kind). Patches don't follow the **Mods** row: each is switched on its own.
+
+### Saved data
+
+| Row | What it does |
+|---|---|
+| Saved data | The slot in use: Left and right change it, **A** opens the slots (below). In place of its own copy: *Saves (own copy)*, the console's saves (recommended) or a slot. |
+| Saves on the card | (LayeredFS) The game's saves read and written in its slot on the card, without touching the title's. |
+
+### Troubleshooting
 
 | Row | What it does |
 |---|---|
 | Detailed log | Writes much more to the game loader's log (the file `debug` in the game's folder). For reports. Slower. |
-| Mods | *Off*: the game starts with its own files only. The mod set is kept. |
-| Mod set | `mods/` (default), or one of the folders in `modsets/`, in the game's folder. |
-| Code mods | Whether the `.nxh` files in the mod set's `Code/` folder are loaded (game loader only). |
-| Saved data | The slot in use. **A** opens the slots (below). |
-| Start | *As the menu says*, *Through LayeredFS*, or *With the game loader*. Only for a NUP file: other games start through LayeredFS only. |
-| In place of | The title it runs in place of (through LayeredFS only). Same choices as in Start settings. |
-| May replace its own copy | *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
-| Whole RomFS | *As the menu says*, *On* or *Off*. |
-| Advanced | Opens the advanced options, after a warning. |
 | View crash log / View last log | Shows `crash.txt` or `log.txt` on the console. Shown when the game has one. |
-| Views and folders | **A** opens the list of your views and of the folders of the view in use: **A** puts the game in or takes it out. See [Views and folders](Views-and-folders.md#putting-things-in-a-view-or-a-folder). |
+| Check file | Checks the NUP file: that it is all there and what it holds. |
+| Advanced | (Game loader) Opens the advanced options, after a warning. |
+| Graphics memory | (LayeredFS) The game's own, or a number of MB forced. |
 
-| Button | What it does |
+The bottom of this page shows where the game's things are: its folder, log, crash report, saved data and file.
+
+### Library
+
+| Row | What it does |
 |---|---|
-| Left / Right | Change the row. |
-| **A** | Open (Saved data, Advanced, the log, Views and folders). |
-| **X** | Check file: checks the NUP file, that it is all there and what it holds. |
-| **B** | Back. |
-
-The bottom of the screen shows where the game's things are: its folder, log, crash report, saved data and file.
+| Views and folders | **A** opens the list of your views and of the folders of the view in use: **A** puts the game in or takes it out. See [Views and folders](Views-and-folders.md#putting-things-in-a-view-or-a-folder). |
 
 Every change is written at once to `/nx2-flow/<title id>/game.cfg`.
 

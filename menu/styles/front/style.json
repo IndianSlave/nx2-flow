@@ -5,7 +5,8 @@
   "description": "Top icon strip with full-screen artwork and a bottom Play bar.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {

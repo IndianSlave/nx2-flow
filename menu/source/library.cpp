@@ -1066,6 +1066,172 @@ std::string SlotFolder(const Game& game, const std::string& slot) {
     return slot.empty() || slot == "default" ? game.Folder() + "/save" : game.Folder() + "/saves/" + slot;
 }
 
+namespace {
+
+// A patch file's name without what makes it one: "<hex>" of "<hex>.ips", ".ips32", or either with ".off" after it. Empty when
+// it isn't one. `off`: it has the ".off".
+std::string PatchStem(const std::string& file, bool& off) {
+    std::string name = Lower(file);
+    off = EndsWith(name, ".off");
+    if (off) {
+        name.resize(name.size() - 4);
+    }
+    if (EndsWith(name, ".ips32")) {
+        name.resize(name.size() - 6);
+    } else if (EndsWith(name, ".ips")) {
+        name.resize(name.size() - 4);
+    } else {
+        return {};
+    }
+    if (name.empty() || name.find_first_not_of("0123456789abcdef") != std::string::npos) {
+        return {};
+    }
+    return name;
+}
+
+// What a patch folder's name says it is one of: its own group.txt's first line ("none": no group), else its name's words.
+std::string PatchGroup(const std::string& folder, const std::string& name) {
+    if (std::FILE* f = std::fopen(OnCard(folder + "/group.txt").c_str(), "rb")) {
+        char line[64] = "";
+        const bool read = std::fgets(line, sizeof line, f) != nullptr;
+        std::fclose(f);
+        std::string said = read ? line : "";
+        while (!said.empty() && (said.back() == '\n' || said.back() == '\r' || said.back() == ' ')) {
+            said.pop_back();
+        }
+        if (!said.empty()) {
+            return Lower(said) == "none" ? std::string{} : said;
+        }
+    }
+    const std::string low = Lower(name);
+    if (low.find("fps") != std::string::npos || low.find("framerate") != std::string::npos || low.find("frame-rate") != std::string::npos) {
+        return "frame rate";
+    }
+    if (low.find("4k") != std::string::npos) {
+        return "resolution";
+    }
+    // (a number of three or four digits with a "p" after it: 720p, 1080p, 1440p, 2160p)
+    for (std::size_t at = 0; at < low.size(); ++at) {
+        std::size_t end = at;
+        while (end < low.size() && low[end] >= '0' && low[end] <= '9') {
+            ++end;
+        }
+        const bool digits_start = at == 0 || low[at - 1] < '0' || low[at - 1] > '9';
+        if (digits_start && end - at >= 3 && end - at <= 4 && end < low.size() && low[end] == 'p') {
+            return "resolution";
+        }
+        at = end > at ? end - 1 : at;
+    }
+    return {};
+}
+
+} // namespace
+
+bool PatchNameFits(const std::string& file, const std::string& build_id) {
+    bool off = false;
+    const std::string stem = PatchStem(file, off);
+    if (stem.empty() || stem.size() > build_id.size() || build_id.compare(0, stem.size(), stem) != 0) {
+        return false;
+    }
+    // (what the name leaves out of the id must be its zeros at the end)
+    return build_id.find_first_not_of('0', stem.size()) == std::string::npos;
+}
+
+std::vector<PatchFolder> PatchFolders(const std::string& patches_dir, const std::vector<std::string>& build_ids, bool loose) {
+    std::vector<PatchFolder> out;
+    const auto look = [&](const std::string& path, const std::string& name) {
+        PatchFolder p;
+        p.name = name;
+        p.path = path;
+        std::vector<std::string> files;
+        ListFolders(path, &files);
+        int fits = 0;
+        for (const std::string& f : files) {
+            bool off = false;
+            if (PatchStem(f, off).empty()) {
+                continue;
+            }
+            (off ? p.off : p.on)++;
+            for (const std::string& id : build_ids) {
+                if (PatchNameFits(f, id)) {
+                    ++fits;
+                    break;
+                }
+            }
+        }
+        p.matching = build_ids.empty() ? -1 : fits;
+        if (!name.empty()) {
+            p.group = PatchGroup(path, name);
+        }
+        return p;
+    };
+    if (loose) {
+        if (PatchFolder p = look(patches_dir, {}); p.on + p.off > 0) {
+            out.push_back(std::move(p));
+        }
+    }
+    for (const std::string& sub : ListFolders(patches_dir)) {
+        if (sub.empty() || sub[0] == '.') {
+            continue;  // (the game loader passes over a folder whose name begins with a dot)
+        }
+        if (PatchFolder p = look(patches_dir + "/" + sub, sub); p.on + p.off > 0) {
+            out.push_back(std::move(p));
+        }
+    }
+    return out;
+}
+
+bool SwitchPatches(const PatchFolder& folder, bool on, std::string& why) {
+    std::vector<std::string> files;
+    ListFolders(folder.path, &files);
+    bool ok = true;
+    for (const std::string& f : files) {
+        bool off = false;
+        if (PatchStem(f, off).empty() || off == !on) {
+            continue;  // (not a patch, or already as wanted)
+        }
+        const std::string to = on ? f.substr(0, f.size() - 4) : f + ".off";
+        if (Exists(folder.path + "/" + to)) {
+            why = "both " + f + " and " + to + " are in " + folder.path + "/: delete one of them";
+            ok = false;
+            continue;
+        }
+        if (std::rename(OnCard(folder.path + "/" + f).c_str(), OnCard(folder.path + "/" + to).c_str()) != 0) {
+            why = "could not rename " + folder.path + "/" + f + " (" + std::strerror(errno) + ")";
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+std::vector<std::string> GameBuildIds(const Game& game) {
+    std::vector<std::string> ids;
+    if (game.form != Game::Form::Folder || game.OnUsb()) {
+        return ids;  // (only a game folder on the card has its modules where they can be read)
+    }
+    static const char* const kModules[] = {"main", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4", "subsdk5",
+                                           "subsdk6", "subsdk7", "subsdk8", "subsdk9", "sdk"};
+    for (const char* module : kModules) {
+        std::FILE* f = std::fopen(OnCard(game.path + "/exefs/" + module).c_str(), "rb");
+        if (!f) {
+            continue;
+        }
+        unsigned char head[0x60] = {};
+        const bool read = std::fread(head, 1, sizeof head, f) == sizeof head;
+        std::fclose(f);
+        if (!read || std::memcmp(head, "NSO0", 4) != 0) {
+            continue;
+        }
+        // (an NSO's module id, its build id, is at 0x40: 32 bytes)
+        char hex[65];
+        for (int k = 0; k < 32; ++k) {
+            std::snprintf(hex + 2 * k, 3, "%02x", head[0x40 + k]);
+        }
+        ids.emplace_back(hex, 64);
+    }
+    return ids;
+}
+
 std::string CleanSlotName(const std::string& typed) {
     std::string name;
     for (const char ch : typed) {

@@ -67,6 +67,9 @@ struct Style {
     bool endless{true};
     bool folders{};
     std::string navigation{"line"}; // line (left and right), grid, vertical
+    // (what A on a game does: "zoom", its case brought forward with a Start and an Options button, as WiiFlow; "start", started at
+    // once. Empty: zoom in a line, start in a grid, a vertical list or an arranged style)
+    std::string select;
     bool arrange{};              // the games in places of pages, moved by hand (A held), with empty places
     int arrange_columns{4}, arrange_rows{3};
     int columns{1};
