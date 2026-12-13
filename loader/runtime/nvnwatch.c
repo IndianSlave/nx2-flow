@@ -136,6 +136,7 @@ static FnN real_set_textures, real_set_device, real_set_interval, real_set_crop;
 static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f);
 static u64 set_interval(u64 window, u64 interval, u64 c, u64 d);
 static void *fps_device;
+static int ov_top_first;  // (the game's windows have their origin at the upper left: a texture's first row is the screen's top)
 static void *get_watched(void *device, const char *name) {
     void *p = real_get(device, name);
     if (device) fps_device = device;
@@ -338,6 +339,11 @@ static void fps_setup(void) {
     fps.cmd_free = PROC("nvnCommandBufferGetCommandMemoryFree"), fps.ctrl_free = PROC("nvnCommandBufferGetControlMemoryFree");
     fps.to_buffer = PROC("nvnCommandBufferCopyTextureToBuffer"), fps.fence = PROC("nvnQueueFenceSync"), fps.flush = PROC("nvnQueueFlush");
     fps.tex_format = PROC("nvnTextureGetFormat");
+    // (the window's origin: a texture's first row is the screen's bottom by default, its top when the game asked for the upper
+    // left; a game that did drew the panel and the menu upside down, 2026-12-13)
+    const FnN origin = PROC("nvnDeviceGetWindowOriginMode");
+    ov_top_first = origin && (origin((u64)dev, 0, 0, 0, 0, 0) & 0xFF) == 1;
+    nx2_log("[overlay] the window's origin: %s\n", !origin ? "not told (the lower left)" : ov_top_first ? "the upper left" : "the lower left");
 #undef PROC
     fps.state = -1;
     if (!pb_defaults || !pb_device || !pb_storage || !pb_flags || !pool_init || !pool_addr || !cb_init || !fps.cb_cmd || !fps.cb_ctrl || !fps.copy ||
@@ -459,7 +465,8 @@ static u64 ov_record_list(u64 tex, const s32 (*regions)[6], const u64 *offsets, 
     return fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
 }
 
-// What the screen shows of a window's texture: its crop, or all of it. (A texture's first row is the screen's bottom.)
+// What the screen shows of a window's texture: its crop, or all of it. (A texture's first row is the screen's bottom, or its top
+// when the game set the upper left as the origin.)
 static void ov_visible(u64 window, u64 tex, s32 v[4]) {
     const s32 tw = (s32)fps.width(tex, 0, 0, 0, 0, 0), th = (s32)fps.height(tex, 0, 0, 0, 0, 0);
     s32 r[4] = {0, 0, 0, 0};
@@ -531,7 +538,7 @@ static void fill(Canvas *c, float x, float y, float w, float h, u32 col) {
     if (x1 > c->w) x1 = c->w;
     if (y1 > c->h) y1 = c->h;
     for (s32 y = y0; y < y1; y++) {
-        u32 *row = c->px + (u64)(c->h - 1 - y) * c->w;
+        u32 *row = c->px + (u64)(ov_top_first ? y : c->h - 1 - y) * c->w;
         for (s32 x = x0; x < x1; x++) row[x] = col;
     }
 }
@@ -564,7 +571,7 @@ static void text(Canvas *c, float x, float y, float size, const char *s, u32 col
             const float v = dy / k - 0.5f;
             const s32 v0 = (s32)(v < 0 ? -1 : v);
             const float fv = v - v0;
-            u32 *row = c->px + (u64)(c->h - 1 - Y) * c->w;
+            u32 *row = c->px + (u64)(ov_top_first ? Y : c->h - 1 - Y) * c->w;
             for (s32 dx = 0; dx < gw; dx++) {
                 const s32 X = (s32)px + dx;
                 if (X < 0 || X >= c->w) continue;
@@ -588,7 +595,7 @@ static void disc(Canvas *c, float cx, float cy, float r, u32 col, u32 under) {
     const float X = cx * c->s, Y = cy * c->s, R = r * c->s;
     for (s32 y = (s32)(Y - R - 1); y <= (s32)(Y + R + 1); y++) {
         if (y < 0 || y >= c->h) continue;
-        u32 *row = c->px + (u64)(c->h - 1 - y) * c->w;
+        u32 *row = c->px + (u64)(ov_top_first ? y : c->h - 1 - y) * c->w;
         for (s32 x = (s32)(X - R - 1); x <= (s32)(X + R + 1); x++) {
             if (x < 0 || x >= c->w) continue;
             const float dx = x + 0.5f - X, dy = y + 0.5f - Y;
@@ -988,9 +995,10 @@ static void hud_draw(void) {
             s32 w = (s32)((line_r[k] + 12) * sc + 0.5f);
             if (w > c.w) w = c.w;
             if (y1 <= y0 || w <= 0) continue;
-            // (the image is kept from its bottom row up: a line from y0 to y1 down from the top is rows c.h - y1 to c.h - y0)
+            // (the image is kept in the texture's order of rows: from its bottom row up, a line from y0 to y1 down from the top is
+            // rows c.h - y1 to c.h - y0; with the origin at the upper left, rows y0 to y1)
             const s32 top = y1 > c.h ? c.h : y1;
-            hud.by[b][nb] = c.h - top, hud.bh[b][nb] = top - y0, hud.bw[b][nb] = w, nb++;
+            hud.by[b][nb] = ov_top_first ? y0 : c.h - top, hud.bh[b][nb] = top - y0, hud.bw[b][nb] = w, nb++;
         }
     u8 *const pool = fps.storage + OV_HUD_AT + b * HUD_BYTES;
     u32 off = 0;
@@ -1301,7 +1309,9 @@ static void menu_draw(void) {
         {"Behind each line: the box only as wide as each line, so the panel", "covers less of the game."},
         {"How much the panel's background hides the game. See-through: the", "game under it shows a frame late, and costs a little more."},
         {"Back to the game's settings.", ""}};
-    const char *const *ab = menu.page ? about_panel[menu.sel] : about_main[menu.sel];
+    // (a game that never asks for the load boost has nothing of it to keep on: said so where the row's help is)
+    static const char *const no_boost[2] = {"Not available: this game never asks for the load boost (it has", "no call for it), so there is nothing to keep on."};
+    const char *const *ab = menu.page ? about_panel[menu.sel] : !real_boost && menu.sel == 3 ? no_boost : about_main[menu.sel];
     const float ay = menu.row_y0 + MENU_SHOWN * menu.row_h + 18;
     text(c, menu.rows_x + 8, ay, 24, ab[0], C_DIM, C_BACK);
     text(c, menu.rows_x + 8, ay + 32, 24, ab[1], C_DIM, C_BACK);
@@ -1564,7 +1574,7 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     if (!panel_items() || hb < 0) return;
     const s32 hw = hud.w[hb], hh = hud.h[hb];
     if (hw <= 0 || hh <= 0 || hw > v[2] || hh > v[3]) return;
-    const s32 x = v[0] + 16, y = v[3] > hh + 32 ? v[1] + v[3] - 16 - hh : v[1];
+    const s32 x = v[0] + 16, y = v[3] <= hh + 32 ? v[1] : ov_top_first ? v[1] + 16 : v[1] + v[3] - 16 - hh;
     if (hud.trans[hb] && tr_wanted() && hw * hh * 4 <= HUD_BYTES) {
         // see-through: the pixels under the panel read back (and a report once they are), then the newest blend for this place,
         // or the panel as it is while there is none yet
