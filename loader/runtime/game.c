@@ -1912,6 +1912,10 @@ int nx2_game_open(const char *path) {
                     if (!strcmp(rate, panel_modes[k])) nx2_hud_set_mode(k), nx2_log("[overlay] game.cfg says panel=%s\n", rate);
                 setting("panelback", rate, sizeof rate);
                 if (!strcmp(rate, "lines")) nx2_hud_back = 1, nx2_log("[overlay] game.cfg says panelback=lines\n");
+                extern int nx2_hud_alpha;  // (opacity=75, 50 or 25: the panel see-through)
+                setting("opacity", rate, sizeof rate);
+                if (!strcmp(rate, "75") || !strcmp(rate, "50") || !strcmp(rate, "25"))
+                    nx2_hud_alpha = (rate[0] - '0') * 10 + rate[1] - '0', nx2_log("[overlay] game.cfg says opacity=%s\n", rate);
             }
             extern int nx2_gputime;  // (gputime=off: the graphics processor's time for each frame isn't measured)
             setting("gputime", rate, sizeof rate);
