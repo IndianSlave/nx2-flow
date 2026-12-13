@@ -14,6 +14,7 @@ static Nx2BcatState bcat_state;
 
 static u8 *heap_base;
 static u64 heap_max, heap_now;
+u64 nx2_heap_now(void) { return heap_now; }  // (the heap the game set, with the compat code's block: the overlay's meters)
 #ifdef NX2_LOADER
 extern int nx2_compat;
 extern u64 nx2_compat_block;

@@ -280,7 +280,7 @@ static struct {
     u32 half, used;  // (the half of the command memory being filled, and how many lists were made in it)
     u64 hud_handle[4][8][2];
     s32 hud_at[4][8][2][4];  // (where each texture's list puts each of the panel's images, and their size)
-    FnN copy, begin, end, submit, height, width, crop, cb_cmd, cb_ctrl, acquire, sync_init, sync_wait, interval, report, ts_ns;
+    FnN copy, begin, end, submit, height, width, crop, cb_cmd, cb_ctrl, acquire, sync_init, sync_wait, interval, report, ts_ns, cmd_free, ctrl_free;
     u32 last_figure;
     // the graphics processor's time for the game's frames: a timestamp before the first list of a frame and one before its picture
     u8 mcmd[512] __attribute__((aligned(16)));
@@ -326,6 +326,7 @@ static void fps_setup(void) {
     fps.acquire = PROC("nvnWindowAcquireTexture"), fps.sync_init = PROC("nvnSyncInitialize"), fps.sync_wait = PROC("nvnSyncWait");
     fps.interval = real_set_interval ? real_set_interval : PROC("nvnWindowSetPresentInterval");
     fps.report = PROC("nvnCommandBufferReportCounter"), fps.ts_ns = PROC("nvnDeviceGetTimestampInNanoseconds");
+    fps.cmd_free = PROC("nvnCommandBufferGetCommandMemoryFree"), fps.ctrl_free = PROC("nvnCommandBufferGetControlMemoryFree");
 #undef PROC
     fps.state = -1;
     if (!pb_defaults || !pb_device || !pb_storage || !pb_flags || !pool_init || !pool_addr || !cb_init || !fps.cb_cmd || !fps.cb_ctrl || !fps.copy ||
@@ -416,8 +417,13 @@ static void gpu_frame_ends(u64 queue) {
 
 // A list of commands that copies an image of the pool into a texture. The command memory's halves are used in turn: a half is
 // given again only after the other has had its lists, long after the graphics processor is done with them.
-static u64 ov_record(u64 tex, const s32 *region, u64 offset) {
-    if (fps.used >= OV_RECORDS) {
+static u64 ov_record_rows(u64 tex, const s32 *region, u64 offset, u32 keep);
+static u64 ov_record(u64 tex, const s32 *region, u64 offset) { return ov_record_rows(tex, region, offset, 5); }
+// (keep: of each five rows of the image, how many are copied; fewer let the game show through the others)
+static u64 ov_record_rows(u64 tex, const s32 *region, u64 offset, u32 keep) {
+    const int low = fps.cmd_free && fps.ctrl_free &&
+                    (fps.cmd_free((u64)fps.cmd, 0, 0, 0, 0, 0) < (24u << 10) || fps.ctrl_free((u64)fps.cmd, 0, 0, 0, 0, 0) < (4u << 10));
+    if (fps.used >= OV_RECORDS || low) {
         fps.half ^= 1, fps.used = 0;
         fps.cb_cmd((u64)fps.cmd, (u64)fps.pool, fps.half * OV_HALF, OV_HALF, 0, 0);
         fps.cb_ctrl((u64)fps.cmd, (u64)fps.control[fps.half], FPS_CTRL, 0, 0, 0);
@@ -425,7 +431,13 @@ static u64 ov_record(u64 tex, const s32 *region, u64 offset) {
     }
     fps.used++;
     fps.begin((u64)fps.cmd, 0, 0, 0, 0, 0);
-    fps.copy((u64)fps.cmd, fps.gpu + offset, tex, 0, (u64)region, 0);
+    if (keep >= 5) fps.copy((u64)fps.cmd, fps.gpu + offset, tex, 0, (u64)region, 0);
+    else  // (rows from the bottom, as the image is kept: each run of `keep` rows of five, from the same rows of the image)
+        for (s32 r = 0; r < region[4]; r += 5) {
+            const s32 n = region[4] - r < (s32)keep ? region[4] - r : (s32)keep;
+            const s32 part[6] = {region[0], region[1] + r, region[2], region[3], n, region[5]};
+            fps.copy((u64)fps.cmd, fps.gpu + offset + (u64)r * (u64)region[3] * 4, tex, 0, (u64)part, 0);
+        }
     return fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
 }
 
@@ -582,6 +594,8 @@ static void button(Canvas *c, float right, float y, const char *letter, const ch
 // before it opened) and, those chosen, in a panel at the top left while the game runs
 enum { SHOW_CPU = 2, SHOW_GPU = 4, SHOW_RAM = 8, SHOW_RES = 16, SHOW_MODE = 32 };
 int nx2_show;   // what the panel shows besides the frame rate (game.cfg show=, the menu)
+int nx2_opacity = 80;  // the panel's: 100, 80, 60 or 40 (game.cfg opacity=, the menu). A copy can't blend: one row of each five
+                       // fewer is copied for each 20 below 100, and the game's own rows show between.
 int nx2_boost;  // the system's load boost: 0 as the game asks for it, 1 always on (game.cfg boost=always, the menu)
 extern u32 nx2_perf_now;  // (log.c)
 extern u32 nx2_threads[96], nx2_main_handle;
@@ -598,6 +612,7 @@ static struct {
     u32 perf;
     int gpu;  // (percent of the time the graphics processor worked on the game's frames: -1 not known)
     u32 gmem_used, gmem_most, ram_used, ram_most;  // (MB)
+    u32 ram_heap, ram_compat;  // (of ram_used: the game's heap and the compat code's block, MB)
 } meters = {.gpu = -1};
 static volatile int menu_open;
 static volatile s32 vis_w, vis_h;  // (what the screen shows of the game's picture)
@@ -645,6 +660,7 @@ static char *cat_mode(char *e) {
     return cat(e, nx2_handheld == 1 ? "Handheld" : nx2_handheld == 0 ? "Docked" : "Not known");
 }
 static u32 level(u32 pct) { return pct < 60 ? RGB(90, 220, 120) : pct < 85 ? RGB(250, 205, 60) : RGB(250, 95, 85); }
+static u32 fps_colour(u32 f) { return f >= 55 ? RGB(90, 220, 120) : f >= 35 ? RGB(250, 205, 60) : RGB(250, 95, 85); }
 
 // The processor's clock: a chain of additions, each waiting for the one before (one a cycle), timed by the system's counter. The
 // shortest of three, so that a moment given to another thread doesn't count.
@@ -673,23 +689,19 @@ static void meters_sample(u64 elapsed, int publish) {
         for (int j = 0; j < k && !dup; j++) dup = nx2_threads[j] == h;
         u64 total = 0;
         const Result trc = dup ? 0 : svcGetInfo(&total, InfoType_ThreadTickCount, h, UINT64_MAX);
-        static int said;
-        if (!dup && said < 3) {
-            u64 c0 = 0;
-            const Result crc = svcGetInfo(&c0, InfoType_ThreadTickCount, h, 0);
-            said++, nx2_log("[overlay] a thread's time (handle %x): all cores %x (%x), core 0 %x (%x); the cores %x\n", (u64)h, total, (u64)trc, c0, (u64)crc, mask);
-        }
         if (dup || R_FAILED(trc)) {
             if (!dup) seen_h[k] = 0;
             continue;
         }
-        u64 t[8] = {0};
-        for (u32 c = 0; c < 8; c++)
-            if (mask >> c & 1) svcGetInfo(&t[c], InfoType_ThreadTickCount, h, c);
-        if (seen_h[k] == h)
-            for (u32 c = 0; c < 8; c++) used[c] += t[c] >= seen_t[k][c] ? t[c] - seen_t[k][c] : 0;
+        // (the kernel tells a core's part only of the thread asking, on its own core: a thread's whole time, put on the core it
+        // prefers, measured 2026-12-12)
+        s32 core = -1;
+        u64 cores = 0;
+        svcGetThreadCoreMask(&core, &cores, h);
+        if (core < 0 || core > 7) core = cores ? __builtin_ctzll(cores) : 0;
+        if (seen_h[k] == h) used[core] += total >= seen_t[k][0] ? total - seen_t[k][0] : 0;
         seen_h[k] = h;
-        memcpy(seen_t[k], t, sizeof t);
+        seen_t[k][0] = total;
     }
     // the reads of the game's files and what its driver made, and the longest wait between two pictures: a stall is said in the log
     static u64 rom_t, rom_b, mt[5], mc[5];
@@ -723,6 +735,13 @@ static void meters_sample(u64 elapsed, int publish) {
     v = 0, svcGetInfo(&v, 31, CUR_PROCESS_HANDLE, 0), meters.gmem_most = (u32)(v >> 20);
     v = 0, svcGetInfo(&v, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0), meters.ram_used = (u32)(v >> 20);
     v = 0, svcGetInfo(&v, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0), meters.ram_most = (u32)(v >> 20);
+    {
+        extern u64 nx2_heap_now(void), nx2_compat_block;
+        extern int nx2_compat;
+        const u64 heap = nx2_heap_now(), block = nx2_compat ? nx2_compat_block : 0;
+        meters.ram_compat = heap >= block ? (u32)(block >> 20) : 0;
+        meters.ram_heap = (u32)((heap >= block ? heap - block : heap) >> 20);
+    }
     meters.valid = 1;
     const u64 ms = armTicksToNs(longest) / 1000000, rms = armTicksToNs(drt) / 1000000;
     u64 mms = 0;
@@ -737,7 +756,7 @@ static void meters_sample(u64 elapsed, int publish) {
 }
 
 // the panel: a line for each thing shown, in 720ths of the screen's height
-static const u32 C_HUD = RGB(16, 16, 16), C_FIG = RGB(255, 230, 64);
+static const u32 C_HUD = RGB(16, 16, 16);
 static void hud_draw(void) {
     const int items = (nx2_fps_view ? 1 : 0) | nx2_show;
     if (!items || fps.state != 1 || vis_h <= 0) return;
@@ -766,7 +785,7 @@ static void hud_draw(void) {
     char t[64];
     if (items & 1) {
         char *e = cat_u(t, fps.last_figure);
-        text(&c, 12, y, 36, t, C_FIG, C_HUD);
+        text(&c, 12, y, 36, t, fps_colour(fps.last_figure), C_HUD);
         const float x = 12 + text_w(t, 36) + 8;
         e = cat(t, "fps");
         if (screen_hz == 120) e = cat(e, "  120 Hz");
@@ -803,8 +822,10 @@ static void hud_draw(void) {
     }
     if (items & SHOW_RAM) {
         text(&c, 12, y, 24, "RAM", C_TEXT, C_HUD);
-        cat_gb(cat(cat_gb(t, meters.ram_used), " / "), meters.ram_most);
-        text(&c, 70, y, 24, t, meters.ram_most ? level((u32)((u64)meters.ram_used * 100 / meters.ram_most)) : C_DIM, C_HUD);
+        cat_gb(t, meters.ram_used);
+        text(&c, 70, y, 24, t, C_TEXT, C_HUD);
+        cat_gb(cat(t, "game "), meters.ram_heap);
+        text(&c, W - 12 - text_w(t, 22), y + 2, 22, t, C_DIM, C_HUD);
         y += 30;
     }
     if (items & SHOW_RES) {
@@ -864,7 +885,7 @@ void nx2_overlay_thread(void) {
     nx2_log("[overlay] the meters' thread: %x (core %d, priority 59)\n", (u64)rc, (s64)core);
 }
 
-enum { MENU_ROWS = 11, MENU_SHOWN = 8 };
+enum { MENU_ROWS = 12, MENU_SHOWN = 8 };
 static void mode_chosen(void);
 static struct {
     Canvas c;
@@ -885,7 +906,7 @@ static void menu_meters(Canvas *c) {
     text(c, x, 106, 20, "Just before this menu", C_DIM, C_BACK);
     // the frame rate
     char *e = cat_u(t, fps.last_figure);
-    text(c, x, 128, 60, t, C_FIG, C_BACK);
+    text(c, x, 128, 60, t, fps_colour(fps.last_figure), C_BACK);
     const float fx = x + text_w(t, 60) + 10;
     text(c, fx, 156, 26, "fps", C_TEXT, C_BACK);
     t[0] = 0, e = t;
@@ -934,12 +955,20 @@ static void menu_meters(Canvas *c) {
     text(c, x, y, 28, "RAM", C_TEXT, C_BACK);
     cat_gb(cat(cat_gb(t, meters.ram_used), " of "), meters.ram_most);
     text(c, x + 72, y + 2, 26, t, C_TEXT, C_BACK);
-    y += 36;
-    const u32 rp = meters.ram_most ? (u32)((u64)meters.ram_used * 100 / meters.ram_most) : 0;
+    y += 34;
+    // (a bar of three: the game's heap, the compat code's block, the rest; all of it is the program's from its start)
+    const float k = meters.ram_most ? w / meters.ram_most : 0;
+    const u32 rest = meters.ram_used > meters.ram_heap + meters.ram_compat ? meters.ram_used - meters.ram_heap - meters.ram_compat : 0;
     fill(c, x, y, w, 12, C_ROW);
-    if (rp) fill(c, x, y, w * rp / 100.0f, 12, level(rp));
+    fill(c, x, y, k * meters.ram_heap, 12, C_ACCENT);
+    fill(c, x + k * meters.ram_heap, y, k * meters.ram_compat, 12, RGB(170, 120, 230));
+    fill(c, x + k * (meters.ram_heap + meters.ram_compat), y, k * rest, 12, RGB(150, 150, 150));
+    y += 18;
+    char *e2 = cat_gb(cat(cat_gb(cat(t, "Game "), meters.ram_heap), ", compat "), meters.ram_compat);
+    cat_gb(cat(e2, ", rest "), rest);
+    text(c, x, y, 20, t, C_DIM, C_BACK);
     // the picture and the mode
-    y += 28;
+    y += 30;
     cat_u(cat(cat_u(cat(t, "Picture: "), (u64)vis_w), "x"), (u64)vis_h);
     text(c, x, y, 24, t, C_TEXT, C_BACK);
     y += 30;
@@ -963,7 +992,7 @@ static void menu_draw(void) {
     if (menu.sel >= menu.top + MENU_SHOWN) menu.top = menu.sel - MENU_SHOWN + 1;
     const char *labels[MENU_ROWS] = {"Frame rate",       "Console mode",   "Variable refresh (VRR)", "CPU boost",
                                      "Show: frame rate", "Show: CPU",      "Show: GPU",              "Show: RAM",
-                                     "Show: resolution", "Show: console mode", "Back to the game"};
+                                     "Show: resolution", "Show: console mode", "Panel opacity", "Back to the game"};
     static const char *const rates[3] = {"Game's own", "Unlocked", "120 (experimental)"};
     static const char *const modes[3] = {"The console's", "Handheld", "Docked"};
     static const char *const vrrs[3] = {"Unchanged", "On", "Off"};
@@ -978,6 +1007,7 @@ static void menu_draw(void) {
                                      on[(nx2_show & SHOW_RAM) != 0],
                                      on[(nx2_show & SHOW_RES) != 0],
                                      on[(nx2_show & SHOW_MODE) != 0],
+                                     nx2_opacity >= 100 ? "100%" : nx2_opacity >= 80 ? "80%" : nx2_opacity >= 60 ? "60%" : "40%",
                                      ""};
     for (int i = 0; i < MENU_SHOWN && menu.top + i < MENU_ROWS; i++) {
         const int k = menu.top + i;
@@ -1000,11 +1030,12 @@ static void menu_draw(void) {
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Always on: the system's load boost (the processor faster) all the", "time, not only as the game loads. More battery and heat."},
         {"The pictures a second, in the panel at the top left", "of the screen."},
-        {"How busy the processor's cores are, their clock and", "the console's speeds, in the panel."},
+        {"How busy the processor's cores are (each thread of the game's on the", "core it prefers), their clock and the console's speeds, in the panel."},
         {"How busy the graphics processor is with the game's frames, and its", "memory in use, in the panel. Measured only while this is on."},
-        {"The memory the program uses, of what it has,", "in the panel."},
+        {"The memory the program holds. The game takes its whole heap as it", "starts, so it looks full: what the game uses of it isn't known."},
         {"The size of the picture the screen shows,", "in the panel."},
         {"Docked or handheld, as the game is told,", "in the panel."},
+        {"How much the panel covers the game. Below 100%, rows of the", "game show through it (a copy can't blend)."},
         {"Closes this menu. Hold + and - for two seconds", "to open it again."}};
     const float ay = menu.row_y0 + MENU_SHOWN * menu.row_h + 18;
     text(c, menu.rows_x + 8, ay, 24, about[menu.sel][0], C_DIM, C_BACK);
@@ -1069,6 +1100,7 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 else if (menu.sel == 3) nx2_boost = real_boost ? !nx2_boost : 0;
                 else if (menu.sel == 4) nx2_fps_view = !nx2_fps_view;
                 else if (menu.sel >= 5 && menu.sel <= 9) nx2_show ^= 2 << (menu.sel - 5);
+                else if (menu.sel == 10) nx2_opacity = back ? (nx2_opacity >= 100 ? 40 : nx2_opacity + 20) : (nx2_opacity <= 40 ? 100 : nx2_opacity - 20);
                 else if (pressed & A) closing = 1;
             } else changed = 0;
             if (changed) menu_draw();
@@ -1187,10 +1219,11 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     if (hw <= 0 || hh <= 0 || hw > v[2] || hh > v[3]) return;
     const s32 x = v[0] + 16, y = v[3] > hh + 32 ? v[1] + v[3] - 16 - hh : v[1];
     s32 *at = fps.hud_at[w][index][hb];
-    if (!fps.hud_handle[w][index][hb] || at[0] != x || at[1] != y || at[2] != hw || at[3] != hh) {
+    const u32 keep = !fps.cmd_free || !fps.ctrl_free || nx2_opacity >= 100 ? 5 : nx2_opacity >= 80 ? 4 : nx2_opacity >= 60 ? 3 : 2;
+    if (!fps.hud_handle[w][index][hb] || at[0] != x || at[1] != y || at[2] != hw || at[3] != (hh | (s32)keep << 16)) {
         const s32 region[6] = {x, y, 0, hw, hh, 1};
-        fps.hud_handle[w][index][hb] = ov_record(fps_wins[w].tex[index], region, OV_HUD_AT + (u64)hb * HUD_BYTES);
-        at[0] = x, at[1] = y, at[2] = hw, at[3] = hh;
+        fps.hud_handle[w][index][hb] = ov_record_rows(fps_wins[w].tex[index], region, OV_HUD_AT + (u64)hb * HUD_BYTES, keep);
+        at[0] = x, at[1] = y, at[2] = hw, at[3] = hh | (s32)keep << 16;
         if (!fps.hud_handle[w][index][hb]) return;
     }
     fps.submit(queue, 1, (u64)&fps.hud_handle[w][index][hb], 0, 0, 0);

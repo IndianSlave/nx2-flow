@@ -1890,6 +1890,9 @@ int nx2_game_open(const char *path) {
             for (int k = 0; k < 5; k++)
                 if (strstr(shown, items[k])) nx2_show |= 2 << k;
             if (nx2_show) nx2_log("[overlay] game.cfg says show=%s\n", shown);
+            extern int nx2_opacity;  // (opacity=100, 80, 60 or 40: the panel's)
+            setting("opacity", rate, sizeof rate);
+            if (*rate) nx2_opacity = atoi(rate) >= 100 ? 100 : atoi(rate) >= 80 ? 80 : atoi(rate) >= 60 ? 60 : 40, nx2_log("[overlay] game.cfg says opacity=%s\n", rate);
             extern int nx2_gputime;  // (gputime=off: the graphics processor's time for each frame isn't measured)
             setting("gputime", rate, sizeof rate);
             if (!strcmp(rate, "off")) nx2_gputime = 0, nx2_log("[overlay] game.cfg says gputime=off\n");
