@@ -573,6 +573,11 @@ int main(int argc, char **argv) {
                 fclose(slow);
             }
         }
+        {  // (<folder>/waitstat: the game's waits and clock reads counted by where they come from, said every two seconds: loader.c)
+            extern int nx2_waitstat;
+            FILE *w = fopen(NX2_F("waitstat"), "rb");
+            if (w) fclose(w), nx2_waitstat = 1, nx2_log("[nx2] the game's waits are counted by where they come from (<folder>/waitstat)\n");
+        }
         {  // (<folder>/tracein: "module from to [from to ...]", hex offsets: loader.c)
             extern char nx2_tracein_module[16];
             extern u64 nx2_tracein[16];

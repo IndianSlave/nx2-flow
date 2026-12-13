@@ -268,6 +268,62 @@ u64 nx2_traceat;  // (<folder>/traceat: a call from this offset of the traced mo
 char nx2_slow[64];
 static u32 slow_lock;
 
+// <folder>/waitstat: the game's calls to the functions that wait or read the clock (sleeps, waits, the system tick), counted by
+// the place they come from and said at each of the watcher's looks, the most called first: the place a game paces its frames from is among
+// them (a game held at 30 frames a second with its processor nearly idle, 2026-12-13: its limiter slept 1 ms at a time). Those
+// functions' slots stay routed; the counts are said by the watcher's thread (a game's own thread may not make a system call).
+int nx2_waitstat;
+static struct {
+    u32 i, n;
+    u64 from;
+} wait_sites[96];
+static u32 wait_lock, wait_count;
+static u64 wait_since;
+static int wait_watched(const char *name) {  // (not YieldThread: spun on ten thousand times a second, routed it slowed a game to a stop)
+    return strstr(name, "SleepThread") || strstr(name, "Wait") || strstr(name, "GetSystemTick") || strstr(name, "nvnSyncWait") ||
+           strstr(name, "nvnQueueFinish");
+}
+static void wait_note(u32 i, u64 from) {  // (on the game's thread: counted only, nothing said, no system call)
+    while (__atomic_exchange_n(&wait_lock, 1, __ATOMIC_ACQUIRE)) {
+    }
+    u32 k = 0;
+    while (k < wait_count && (wait_sites[k].i != i || wait_sites[k].from != from)) k++;
+    if (k == wait_count && wait_count < 96) wait_sites[wait_count].i = i, wait_sites[wait_count].from = from, wait_sites[wait_count].n = 0, wait_count++;
+    if (k < wait_count) wait_sites[k].n++;
+    __atomic_store_n(&wait_lock, 0, __ATOMIC_RELEASE);
+}
+// (said by the watcher's thread at each of its looks: the counts since the last, the most called first)
+void nx2_wait_say(void) {
+    if (!nx2_waitstat) return;
+    static struct {
+        u32 i, n;
+        u64 from;
+    } copy[96];
+    u64 now, freq;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    while (__atomic_exchange_n(&wait_lock, 1, __ATOMIC_ACQUIRE)) {
+    }
+    const u32 count = wait_count;
+    for (u32 j = 0; j < count; j++) copy[j].i = wait_sites[j].i, copy[j].n = wait_sites[j].n, copy[j].from = wait_sites[j].from;
+    wait_count = 0;
+    __atomic_store_n(&wait_lock, 0, __ATOMIC_RELEASE);
+    const u64 ms = wait_since ? (now - wait_since) * 1000 / freq : 0;
+    wait_since = now;
+    if (!ms) return;
+    for (int shown = 0; shown < 14; shown++) {
+        u32 best = 0, at = 0;
+        for (u32 j = 0; j < count; j++)
+            if (copy[j].n > best) best = copy[j].n, at = j;
+        if (!best) break;
+        const char *module = "?";
+        u64 off = copy[at].from;
+        nx2_where(off, &module, &off);
+        nx2_log("[wait] %u calls in %u ms (%u a second): %s, from %s+%x\n", (u64)best, ms, (u64)best * 1000 / ms, plt[copy[at].i].name, module, off - 4);
+        copy[at].n = 0;
+    }
+}
+
 static int trace_budget = 30000;
 int nx2_net_on;  // (netwatch.c: a computer is being told; every call between modules is put in the ring it sends)
 void *nx2_plt_called(u32 i, u64 from) {
@@ -376,7 +432,9 @@ void *nx2_plt_called(u32 i, u64 from) {
     // see every call.
     // With <folder>/noplt, svc.c allows SetMemoryPermission to make RELRO read-only, so lazy-bound slots
     // (late_slot) must not write back to plt[i].slot (plt[i].target in our own BSS is already updated above).
-    if (plt_on && plt[i].slot && plt[i].target != (void *)unresolved && !nx2_noplt && !nx2_tracein_count && !nx2_tracebt && !nx2_trace_on && !nx2_slow[0]
+    const int waits = nx2_waitstat && plt_on && wait_watched(plt[i].name);
+    if (waits) wait_note(i, from);
+    if (plt_on && plt[i].slot && plt[i].target != (void *)unresolved && !nx2_noplt && !nx2_tracein_count && !nx2_tracebt && !nx2_trace_on && !nx2_slow[0] && !waits
 #ifdef __SWITCH2__
         && !nx2_net_on
 #endif
@@ -807,6 +865,7 @@ static void watch(void *arg) {
             }
             if (RUNNING_ONLY && n >= 10 && n % 5 == 0) nx2_log("[watch] look %d\n", (s64)n);
             nx2_peek_say(n);
+            nx2_wait_say();
             if (pause_at && n == pause_at) {
                 extern u32 nx2_threads[96];
                 u32 stopped = 0;
