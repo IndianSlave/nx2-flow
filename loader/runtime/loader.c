@@ -201,22 +201,42 @@ static int plt_budget = 4000;
 
 // <folder>/peek: "module offset [offset ...]", all hex: the 8 bytes at that place of the module, and then, each taken as an
 // address, the 8 bytes that many further on; said at every look of the watcher's, and at every call <folder>/tracein logs. For a
-// game that ends reading through an object of its own: which link of the chain is the empty one, and when it is filled.
-static int peek_count = -1;
-static char peek_module[16];
-static unsigned long long peek_at[6];
-static void peek_values(u64 *v, int *bad) {
+// game that ends reading through an object of its own: which link of the chain is the empty one, and when it is filled. Up to 10
+// lines, each a chain of its own, said on a line of its own ("[peek] look N, chain K: ...").
+// A chain may start from a register instead of a module: "x23 34" is the 8 bytes at x23 + 0x34, x23 being what the game had in it
+// at the last call between modules made from the place a line "regs <module> <offset>" names (the call's return address: the
+// instruction after the bl). x19 to x28 only, and only for the calls <folder>/waitstat keeps routed (the clock, sleeps, waits): the
+// other calls stop passing here after their first.
+#define PEEK_CHAINS 10
+static u64 peek_regs_from;  // (absolute; 0: none)
+static volatile u64 peek_regs[10];
+static volatile u32 peek_regs_seen;
+static int peek_chains = -1;
+static int peek_count[PEEK_CHAINS];
+static char peek_module[PEEK_CHAINS][16];
+static unsigned long long peek_at[PEEK_CHAINS][6];
+static void peek_values(int c, u64 *v, int *bad) {
     u64 at = 0;
     *bad = -1;
+    const char *m = peek_module[c];
+    if (m[0] == 'x' && m[1] >= '1' && m[1] <= '2' && m[2] >= '0' && m[2] <= '9' && !m[3]) {
+        const int r = (m[1] - '0') * 10 + (m[2] - '0');
+        if (r >= 19 && r <= 28) at = peek_regs[r - 19];
+        if (!at) {  // (not seen yet)
+            *bad = 0;
+            for (int k = 0; k < peek_count[c]; k++) v[k] = 0;
+            return;
+        }
+    }
     for (unsigned q = 0; q < nx2_module_count; q++) {  // (the module's place: its code, or its data past data_off)
         const Nx2Module *pm = &nx2_modules[q];
-        if (strcmp(pm->name, peek_module)) continue;
-        at = peek_at[0] < pm->data_off ? (u64)pm->text : (u64)pm->data - pm->data_off;
+        if (strcmp(pm->name, peek_module[c])) continue;
+        at = peek_at[c][0] < pm->data_off ? (u64)pm->text : (u64)pm->data - pm->data_off;
     }
-    for (int k = 0; k < peek_count; k++) {
+    for (int k = 0; k < peek_count[c]; k++) {
         v[k] = 0;
         if (!at || *bad >= 0) continue;
-        at += peek_at[k];
+        at += peek_at[c][k];
         MemoryInfo info;
         u32 page;
         if (R_FAILED(svcQueryMemory(&info, &page, at)) || !(info.perm & Perm_R)) {
@@ -228,29 +248,49 @@ static void peek_values(u64 *v, int *bad) {
     }
 }
 static void nx2_peek_say(int look) {  // (the watcher's thread: the file is read here, with the C library)
-    if (peek_count < 0) {
-        peek_count = 0;
+    if (peek_chains < 0) {
+        peek_chains = 0;
         FILE *f = fopen(NX2_F("peek"), "rb");
         if (f) {
-            int n = 0;
-            if (fscanf(f, "%15s", peek_module) == 1)
-                while (n < 6 && fscanf(f, "%llx", &peek_at[n]) == 1) n++;
+            char line[256];
+            while (peek_chains < PEEK_CHAINS && fgets(line, sizeof line, f)) {
+                const int c = peek_chains;
+                int used = 0, n = 0;
+                if (sscanf(line, "%15s%n", peek_module[c], &used) != 1) continue;
+                const char *q = line + used;
+                if (!strcmp(peek_module[c], "regs")) {  // ("regs <module> <offset>": whose registers the "xNN" chains start from)
+                    char mod[16];
+                    unsigned long long off;
+                    if (sscanf(q, "%15s %llx", mod, &off) == 2)
+                        for (unsigned k = 0; k < nx2_module_count; k++)
+                            if (!strcmp(nx2_modules[k].name, mod)) peek_regs_from = (u64)nx2_modules[k].text + off;
+                    nx2_log("[peek] registers kept at the calls returning to %s+%x (%x)\n", mod, off, peek_regs_from);
+                    continue;
+                }
+                while (n < 6 && sscanf(q, "%llx%n", &peek_at[c][n], &used) == 1) n++, q += used;
+                if (n) peek_count[c] = n, peek_chains++;
+            }
             fclose(f);
-            peek_count = n;
         }
     }
-    if (peek_count <= 0) return;
-    u64 v[6] = {0};
-    int bad;
-    peek_values(v, &bad);
-    nx2_log("[peek] look %d: %x %x %x %x (no memory at link %d)" "\n", (s64)look, v[0], v[1], v[2], v[3], (s64)bad);
+    for (int c = 0; c < peek_chains; c++) {
+        u64 v[6] = {0};
+        int bad;
+        peek_values(c, v, &bad);
+        nx2_log("[peek] look %d, chain %d: %x %x %x %x (no memory at link %d)" "\n", (s64)look, (s64)c, v[0], v[1], v[2], v[3], (s64)bad);
+    }
+    if (peek_regs_from)
+        nx2_log("[peek] look %d, registers (%u calls): x19 %x x20 %x x21 %x x22 %x x23 %x x24 %x x25 %x x26 %x x27 %x x28 %x\n", (s64)look,
+                (u64)peek_regs_seen, peek_regs[0], peek_regs[1], peek_regs[2], peek_regs[3], peek_regs[4], peek_regs[5], peek_regs[6],
+                peek_regs[7], peek_regs[8], peek_regs[9]);
 }
 static void nx2_peek_at_call(void) {  // (a thread of the game's: system calls and the log only)
-    if (peek_count <= 0) return;
-    u64 v[6] = {0};
-    int bad;
-    peek_values(v, &bad);
-    nx2_log("[peek] at that call: %x %x %x %x (no memory at link %d)" "\n", v[0], v[1], v[2], v[3], (s64)bad);
+    for (int c = 0; c < peek_chains; c++) {
+        u64 v[6] = {0};
+        int bad;
+        peek_values(c, v, &bad);
+        nx2_log("[peek] at that call, chain %d: %x %x %x %x (no memory at link %d)" "\n", (s64)c, v[0], v[1], v[2], v[3], (s64)bad);
+    }
 }
 
 char nx2_trace[96];
@@ -326,7 +366,7 @@ void nx2_wait_say(void) {
 
 static int trace_budget = 30000;
 int nx2_net_on;  // (netwatch.c: a computer is being told; every call between modules is put in the ring it sends)
-void *nx2_plt_called(u32 i, u64 from) {
+void *nx2_plt_called(u32 i, u64 from, const u64 *frame) {
 #ifdef __SWITCH2__  // (the ring is the Switch 2 port's: nvnwatch.c)
     if (nx2_net_on) {
         const u32 at = __atomic_fetch_add(&nx2_nvn_ring_in, 1, __ATOMIC_RELAXED) % NX2_NVN_RING;
@@ -434,6 +474,10 @@ void *nx2_plt_called(u32 i, u64 from) {
     // (late_slot) must not write back to plt[i].slot (plt[i].target in our own BSS is already updated above).
     const int waits = nx2_waitstat && plt_on && wait_watched(plt[i].name);
     if (waits) wait_note(i, from);
+    if (waits && from == peek_regs_from) {  // (<folder>/peek's "regs" line: the caller's x19..x28, kept by the trampoline)
+        for (int k = 0; k < 10; k++) peek_regs[k] = frame[35 + k];
+        peek_regs_seen++;
+    }
     if (plt_on && plt[i].slot && plt[i].target != (void *)unresolved && !nx2_noplt && !nx2_tracein_count && !nx2_tracebt && !nx2_trace_on && !nx2_slow[0] && !waits
 #ifdef __SWITCH2__
         && !nx2_net_on

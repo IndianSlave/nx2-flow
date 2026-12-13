@@ -116,8 +116,9 @@ nx2_plt_pool:
     .endr
 nx2_plt_trace:
     // (x9 to x15 too: they are a caller's to lose in an ordinary call, but a function may be made to keep them, and the code between
-    // here and the function uses them)
-    sub sp, sp, #288
+    // here and the function uses them. x19 to x28 are only written down, for <folder>/peek's "regs" line: the caller's values at
+    // that call, which nothing between here and the function changes.)
+    sub sp, sp, #368
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
@@ -132,8 +133,14 @@ nx2_plt_trace:
     stp x11, x12, [sp, #240]
     stp x13, x14, [sp, #256]
     str x15, [sp, #272]
+    stp x19, x20, [sp, #280]
+    stp x21, x22, [sp, #296]
+    stp x23, x24, [sp, #312]
+    stp x25, x26, [sp, #328]
+    stp x27, x28, [sp, #344]
     mov w0, w17
     mov x1, x30
+    mov x2, sp
     OWN_STACK nx2_plt_called
     mov x16, x0
     ldp x0, x1, [sp, #0]
@@ -150,7 +157,7 @@ nx2_plt_trace:
     ldp x11, x12, [sp, #240]
     ldp x13, x14, [sp, #256]
     ldr x15, [sp, #272]
-    add sp, sp, #288
+    add sp, sp, #368
     br x16
 
 // Calls from the game into the host's own libraries (the Switch 2's OpenGL in place of the game's driver; gl2.c). A thread of the
