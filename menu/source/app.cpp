@@ -36,6 +36,110 @@ constexpr int kLogVisible = 21;
 // The rows of a game's options, of the settings.
 enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole, kSheetAdvanced, kSheetViewLog, kSheetPlace = 40 };
 constexpr int kSheetOverlay = 153;  // (the game loader's overlay: on, off, or as the game's kind says)
+constexpr int kSheetCheck = 154;    // (the NUP file checked: the "Check file" screen)
+constexpr int kSheetNoPatches = 155; // (a game with no patch folder: where they go)
+// The categories of a game's options, in their order: how it starts first.
+// Performance and Overlay are the game loader's: listed only for a game it starts.
+enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCount };
+constexpr const char* kCatNames[kCatCount] = {"Start", "Performance", "Overlay", "Mods", "Saved data", "Troubleshooting", "Library"};
+constexpr int kSheetCfgItem = 500;   // (a row for each of kCfgOptions: kSheetCfgItem + its place)
+
+// The game loader's choices kept in a game's game.cfg, each a key and its values ("" is the default: the key left out).
+// A key "show:<item>" is one item of the comma list show= (on or off). (loader/runtime/game.c reads them all at the start.)
+struct CfgOption {
+    int cat;
+    const char* key;
+    const char* label;
+    int count;
+    const char* values[5];
+    const char* shown[5];
+    const char* help;
+    bool switch1_only;
+};
+constexpr CfgOption kCfgOptions[] = {
+    {kCatPerf, "framerate", "Frame rate", 3, {"", "unlocked", "120"}, {"Game's own", "Unlocked", "120 Hz (experimental)"},
+     "The game's frame rate from the start. Unlocked: as fast as it goes. 120 Hz: the screen is asked for 120 Hz too.", false},
+    {kCatPerf, "boost", "CPU boost", 2, {"", "always"}, {"Game's own", "Always"},
+     "Always: the console's CPU load boost all the time, not only while the game loads.", false},
+    {kCatPerf, "cores", "CPU cores", 2, {"", "wide"}, {"Three (as made)", "Six (wide)"},
+     "A Switch game is made for three cores. Six: its main thread keeps a core to itself and its other threads also run on "
+     "the Switch 2's cores 3 to 5, which may help a game that is slow on the CPU. The overlay switches it too (More CPU cores).",
+     true},
+    {kCatPerf, "mode", "Console mode", 3, {"", "handheld", "docked"}, {"Console's", "Handheld", "Docked"},
+     "What the game is told of the console's mode: handheld or docked, whatever the console is.", false},
+    {kCatPerf, "vrr", "Variable refresh (VRR)", 3, {"", "on", "off"}, {"Unchanged", "On", "Off"},
+     "The screen's variable refresh while the game runs.", false},
+    {kCatOverlay, "fps", "Frame rate panel", 2, {"", "on"}, {"Off", "On"},
+     "Shows the panel with the frame rate at the top left from the start.", false},
+    {kCatOverlay, "panel", "Panel", 5, {"", "fps", "compact", "full", "graphs"}, {"Default", "Frame rate only", "Compact", "Full", "Graphs"},
+     "How much the panel shows, and how.", false},
+    {kCatOverlay, "show:cpu", "Panel shows CPU", 2, {"", "on"}, {"Off", "On"}, "The CPU's load, besides the frame rate.", false},
+    {kCatOverlay, "show:gpu", "Panel shows GPU", 2, {"", "on"}, {"Off", "On"}, "The GPU's load, besides the frame rate.", false},
+    {kCatOverlay, "show:ram", "Panel shows memory", 2, {"", "on"}, {"Off", "On"}, "The memory in use, besides the frame rate.", false},
+    {kCatOverlay, "show:res", "Panel shows resolution", 2, {"", "on"}, {"Off", "On"}, "The game's resolution, besides the frame rate.",
+     false},
+    {kCatOverlay, "show:mode", "Panel shows console mode", 2, {"", "on"}, {"Off", "On"}, "Handheld or docked, besides the frame rate.",
+     false},
+    {kCatOverlay, "panelback", "Panel background", 2, {"", "lines"}, {"One box", "A box under each line"},
+     "One box under the whole panel, or a box under each of its lines.", false},
+    {kCatOverlay, "opacity", "Panel opacity", 4, {"", "75", "50", "25"}, {"Solid", "75%", "50%", "25%"},
+     "How see-through the panel is.", false},
+    {kCatOverlay, "gputime", "GPU frame time", 2, {"", "off"}, {"Measured", "Not measured"},
+     "Not measured: the GPU's time for each frame isn't timed (the panel shows no GPU time).", false},
+};
+constexpr int kCfgCount = static_cast<int>(sizeof kCfgOptions / sizeof *kCfgOptions);
+
+// Where a choice of kCfgOptions stands in game.cfg: the place of its value (0, the default, when the key is left out).
+int CfgChoice(const Settings& cfg, const CfgOption& o) {
+    const std::string key = o.key;
+    if (key.rfind("show:", 0) == 0) {
+        const auto it = cfg.find("show");
+        return it != cfg.end() && it->second.find(key.substr(5)) != std::string::npos ? 1 : 0;
+    }
+    const auto it = cfg.find(key);
+    if (it == cfg.end() || it->second.empty()) {
+        return 0;
+    }
+    for (int k = 1; k < o.count; ++k) {
+        if (it->second == o.values[k]) {
+            return k;
+        }
+    }
+    return -1; // (a value of its own, written by hand: shown as it is)
+}
+
+// Puts a choice of kCfgOptions in game.cfg: the default leaves the key out; show's items keep the list's order.
+void SetCfgChoice(Settings& cfg, const CfgOption& o, int k) {
+    const std::string key = o.key;
+    if (key.rfind("show:", 0) == 0) {
+        static const char* const kItems[] = {"cpu", "gpu", "ram", "res", "mode"};
+        const std::string item = key.substr(5);
+        const std::string was = cfg.count("show") ? cfg["show"] : "";
+        std::string list;
+        for (const char* it : kItems) {
+            const bool on = it == item ? k == 1 : was.find(it) != std::string::npos;
+            if (on) {
+                list += (list.empty() ? "" : ",") + std::string{it};
+            }
+        }
+        if (list.empty()) {
+            cfg.erase("show");
+        } else {
+            cfg["show"] = list;
+        }
+        return;
+    }
+    if (k <= 0) {
+        cfg.erase(key);
+    } else {
+        cfg[key] = o.values[k];
+    }
+}
+constexpr int kSheetPatchItem = 300; // (a row for each of the game's patch folders: kSheetPatchItem + its place, at most 100)
+constexpr int kSheetKaiItem = 400;   // (a row for each of kaiHEN's own, for a start through LayeredFS)
+// kaiHEN's own patches, for every title it starts (a game's own are copied into nx2-flow/ there while it runs through LayeredFS)
+constexpr const char* kKaihenPatches = "/kaihen/exefs_patches";
+
 constexpr int kOverlayMb = 13;      // (the memory the loader's overlay takes from the game: loader/runtime/nx2.h NX2_OVERLAY_POOL)
 
 // What the whole-RomFS option does, for the settings and a game's options.
@@ -44,8 +148,8 @@ constexpr const char* kWholeHelp =
     "RomFS instead of layering individual files, allowing games with thousands of files to start (not used for unpacked romfs/ "
     "folders). Recommended: On, with the latest fork (20261208 or newer keeps romfs.bin open: smoother videos, faster starts).";
 
-// The rows of the screen before a start through LayeredFS (the game's options for it alone) that the full options have not.
-constexpr int kSheetAsk = 100, kSheetGo = 101;
+// The Start page's button.
+constexpr int kSheetGo = 101;
 
 // The red question before a title's save is enlarged.
 constexpr const char* kEnlargeText =
@@ -1075,6 +1179,21 @@ Request App::UpdateInner(const Input& in, float dt) {
             // (a finger on the screen: nothing else this frame)
         }
     }
+    if (mode == Mode::Zoom && pointer_on && ask == Ask::None) {
+        // (a game brought forward: the button pointed at has the focus; a click on one presses it, beside them goes back)
+        for (const Hit& h : hits) {
+            if (pointer_x >= h.x0 && pointer_x <= h.x1 && pointer_y >= h.y0 && pointer_y <= h.y1) {
+                zoom_focus = h.action == "zoom_start" ? 0 : h.action == "zoom_options" ? 1 : zoom_focus;
+            }
+        }
+        if (in.click) {
+            return ZoomAt(pointer_x, pointer_y);
+        }
+        if (in.right_click) {
+            zoom_out = true;
+            return {};
+        }
+    }
     if (mode != Mode::Shelf && pointer_on && (in.click || in.right_click || in.wheel)) {
         // (on the screens over the shelf: a click is A, the other button B, the wheel up and down)
         Input as = in;
@@ -1099,6 +1218,17 @@ Request App::UpdateInner(const Input& in, float dt) {
         page_pos += (static_cast<float>(slot_sel / pp) - page_pos) * std::min(1.0f, dt * 8.0f);
     }
     flip += ((flipped ? 1.0f : 0.0f) - flip) * std::min(1.0f, dt * 9.0f);
+    {
+        // (a game brought forward: there while its own screen or its options opened from it are; put back when it is left)
+        const bool forward = (mode == Mode::Zoom && !zoom_out) || (mode == Mode::Sheet && sheet_back == Mode::Zoom);
+        zoom = mode == Mode::Zoom || forward ? zoom + ((forward ? 1.0f : 0.0f) - zoom) * std::min(1.0f, dt * 8.0f) : 0.0f;
+        zoom_flip += ((zoom_flipped ? 1.0f : 0.0f) - zoom_flip) * std::min(1.0f, dt * 7.0f);
+        if (mode == Mode::Zoom && zoom_out && zoom < 0.03f) {
+            mode = Mode::Shelf;
+            zoom = 0.0f;
+            zoom_out = false;
+        }
+    }
     if (notice_left > 0.0f) {
         notice_left -= dt;
     }
@@ -1157,8 +1287,9 @@ Request App::UpdateInner(const Input& in, float dt) {
     case Mode::Shelf:
         return UpdateShelf(in);
     case Mode::Sheet:
-        UpdateSheet(in);
-        break;
+        return UpdateSheet(in);
+    case Mode::Zoom:
+        return UpdateZoom(in);
     case Mode::Advanced:
         UpdateAdvanced(in);
         break;
@@ -1314,7 +1445,7 @@ Request App::UpdateShelf(const Input& in) {
             return DoAction(act);
         }
         if (in.a) {
-            return StartGame(games[selected]);
+            return ChooseGame(games[selected]);
         }
     }
     // a way the games go no further: to the buttons drawn that way. Up and down only, unless the style has buttons at its sides:
@@ -1558,6 +1689,9 @@ Request App::UpdateTouch(const Input& in) {
             // (a question: a tap answers on its buttons only)
             Input as;
             return AnswerAt(touch_x, touch_y, as) ? Update(as, 0.0f) : Request{};
+        }
+        if (mode == Mode::Zoom) {
+            return ZoomAt(touch_x, touch_y);
         }
         if (mode != Mode::Shelf) {
             Input tap;
@@ -2031,11 +2165,6 @@ void App::UsbSpeedAccepted() {
 }
 
 void App::Launch(Game& game) {
-    const bool shown = Value(ReadSettings(game.Folder() + "/game.cfg"), "prestart") != "off";
-    if (shown && !prestart_passed) {
-        OpenPrestart();
-        return;
-    }
     if (game.OnUsb()) {
         if (usb_scanning) {
             Notice(game.net_host.empty() ? "The USB drive is still being read: try again in a moment"
@@ -2056,13 +2185,7 @@ void App::Launch(Game& game) {
 }
 
 void App::OpenPrestart() {
-    OpenSheet();
-    sheet_layered = true;
-    sheet_cursor = 0;
-    RefreshPreview();
-    // (the focus on the Start button, the last row)
-    const int n = static_cast<int>(SheetRows().size());
-    sheet_cursor = n > 0 ? n - 1 : 0;
+    OpenSheet(kCatStart, true); // (the focus on the Start button)
 }
 
 void App::RefreshPreview() {
@@ -2078,7 +2201,6 @@ void App::PrestartStart() {
         return;
     }
     mode = Mode::Shelf;
-    sheet_layered = false;
     if (preview.ok && preview.bits_unknown && game->form == Game::Form::Folder) {
         // (a 32-bit game over a title whose kind can't be read: said on the screen in yellow, now the red question, as
         // nx2-layered asks it)
@@ -2104,7 +2226,7 @@ void App::DoLayeredStart() {
         enlarge_pending = false;
         const bool ok = Platform::EnlargeSave(said);
         busy.clear();
-        const bool on_screen = mode == Mode::Sheet && sheet_layered;
+        const bool on_screen = mode == Mode::Sheet;
         if (on_screen) {
             RefreshPreview(); // (the screen before the start: what it says of the save, again)
         }
@@ -3164,25 +3286,29 @@ Request App::UpdateAsk(const Input& in) {
 // ---------------------------------------------------------------------------------------------
 // A game's options
 
-void App::OpenSheet() {
+void App::OpenSheet(int cat, bool on_start) {
     Game* game = Selected();
     if (!game || game->id.empty()) {
         Notice("Unreadable game file", true);
         return;
     }
+    sheet_back = mode == Mode::Zoom ? Mode::Zoom : Mode::Shelf;
     game_cfg = ReadSettings(game->Folder() + "/game.cfg");
     mod_sets = ModSets(*game);
-    sheet_cursor = 0;
     donors.clear();
     donors_asked = false; // (asked when the row is first changed: reading every title's name takes a moment)
+    LookAtPatches();
+    preview = {};
+    if (StartsLayered(*game) && lfs.usable) {
+        RefreshPreview(); // (what a start through LayeredFS would do: said on the Start page)
+    }
     mode = Mode::Sheet;
-    // (the focus on the row that was the first before the stand-in's two were put over it: an A pressed too soon must not turn
-    // the stand-in off)
-    const std::vector<Row> rows = SheetRows();
-    for (std::size_t k = 0; k < rows.size(); ++k) {
-        if (rows[k].id == 0) {
-            sheet_cursor = static_cast<int>(k);
-        }
+    sheet_cat = cat;
+    sheet_on_cats = false;
+    sheet_cursor = 0;
+    if (on_start) {
+        const int n = static_cast<int>(SheetPage().size());
+        sheet_cursor = n > 0 ? n - 1 : 0; // (the page's last row: its Start button)
     }
 }
 
@@ -3199,34 +3325,137 @@ bool App::WriteGameCfg() {
     return true;
 }
 
+std::vector<int> App::SheetCats() {
+    std::vector<int> cats;
+    for (const Row& row : SheetRows()) {
+        if (std::find(cats.begin(), cats.end(), row.cat) == cats.end()) {
+            cats.push_back(row.cat);
+        }
+    }
+    std::sort(cats.begin(), cats.end());
+    return cats;
+}
+
+std::vector<App::Row> App::SheetPage() {
+    std::vector<Row> page;
+    for (Row& row : SheetRows()) {
+        if (row.cat == sheet_cat) {
+            page.push_back(std::move(row));
+        }
+    }
+    return page;
+}
+
+void App::StepSheetCat(int dir) {
+    const std::vector<int> cats = SheetCats();
+    if (cats.empty()) {
+        return;
+    }
+    auto at = std::find(cats.begin(), cats.end(), sheet_cat);
+    int k = at == cats.end() ? 0 : static_cast<int>(at - cats.begin());
+    k = std::clamp(k + dir, 0, static_cast<int>(cats.size()) - 1);
+    if (cats[k] != sheet_cat) {
+        sheet_cat = cats[k];
+        sheet_cursor = 0;
+    }
+}
+
+void App::LookAtPatches() {
+    patch_folders.clear();
+    kaihen_patches.clear();
+    build_ids.clear();
+    const Game* game = Selected();
+    if (!game || game->id.empty()) {
+        return;
+    }
+    build_ids = GameBuildIds(*game);
+    patch_folders = PatchFolders(game->Folder() + "/exefs_patches", build_ids, true);
+    if (StartsLayered(*game)) {
+        // (kaiHEN's own, which it applies to every title it starts: those for this game, when its modules are known; all of
+        // them when they aren't. nx2-flow/ is the copy of a game's own patches made while it runs)
+        for (PatchFolder& p : PatchFolders(kKaihenPatches, build_ids, false)) {
+            if (p.name != "nx2-flow" && (build_ids.empty() || p.matching != 0)) {
+                kaihen_patches.push_back(std::move(p));
+            }
+        }
+    }
+}
+
+void App::SwitchPatch(bool kaihen, int index) {
+    std::vector<PatchFolder>& list = kaihen ? kaihen_patches : patch_folders;
+    if (index < 0 || index >= static_cast<int>(list.size())) {
+        return;
+    }
+    const PatchFolder p = list[static_cast<std::size_t>(index)];
+    const bool on = !(p.on > 0 && p.off == 0); // (mixed or off: all on)
+    const std::string name = p.name.empty() ? std::string{"Loose patches"} : p.name;
+    std::string why;
+    bool ok = true;
+    std::string turned_off;
+    if (on && !p.group.empty()) {
+        // one of its group at a time: the others turned off first
+        for (const PatchFolder& other : list) {
+            if (other.path != p.path && other.on > 0 && LowerCase(other.group) == LowerCase(p.group)) {
+                if (SwitchPatches(other, false, why)) {
+                    turned_off += (turned_off.empty() ? "" : ", ") + other.name;
+                } else {
+                    ok = false;
+                }
+            }
+        }
+    }
+    if (!SwitchPatches(p, on, why)) {
+        ok = false;
+    }
+    LookAtPatches();
+    if (!ok) {
+        Notice("Patch not switched: " + why, true);
+    } else if (!turned_off.empty()) {
+        Notice(name + " on; " + turned_off + " off (one " + p.group + " patch at a time)");
+    } else {
+        Notice(name + (on ? " on" : " off"));
+    }
+}
+
 std::vector<App::Row> App::SheetRows() {
     std::vector<Row> rows;
     const Game* game = Selected();
     if (!game) {
         return rows;
     }
-    rows.push_back({"Detailed log", Exists(game->Folder() + "/debug") ? "On" : "Off",
-                    "Logs every system call for troubleshooting. Slows down loading.", true});
-    const bool mods_on = Value(game_cfg, "mods") != "off";
-    rows.push_back({"Mods", mods_on ? "On" : "Off",
-                    "Loads layered files and patches for this game. Off: the game starts with its own files only and no mod code is loaded; the "
-                    "mod set is kept.", true});
-    const std::string set = Value(game_cfg, "modset");
-    const bool there = set.empty() || std::find(mod_sets.begin(), mod_sets.end(), set) != mod_sets.end();
-    rows.push_back({"Mod set", set.empty() ? "mods (default)" : there ? set : set + " (missing)",
-                    "Active mod folder (" + game->Folder() + "/mods or /modsets/<name>).", true});
-    // (the set's Code/ folder: hook files, .nxh, code made for one game and one version of it that the loader maps as the game starts)
-    std::vector<std::string> code_files;
-    ListFolders(folder_of_set(*game, set) + "/Code", &code_files);
-    const auto hook_files = std::count_if(code_files.begin(), code_files.end(), [](const std::string& name) {
-        return name.size() > 4 && name.compare(name.size() - 4, 4, ".nxh") == 0;
-    });
-    const bool hooks_on = Value(game_cfg, "hooks") != "off";
-    const std::string files_said = hook_files == 0 ? "none" : std::to_string(hook_files) + (hook_files == 1 ? " file" : " files");
-    rows.push_back({"Code mods", !mods_on ? "Off" : (hooks_on ? "On (" : "Off (") + files_said + ")",
-                    "Loads .nxh code hooks from the active mod folder's Code/ directory. They must be made for this game and this version of it.", true});
-    rows.push_back({"Saved data", SlotInUse(), "Manage or switch save data slots."});
-    // How it starts: through kaiHEN's LayeredFS (in place of a title installed on the console), or with the game loader
+    const auto add = [&](int cat, int id, Row row) {
+        row.cat = cat;
+        row.id = id;
+        rows.push_back(std::move(row));
+    };
+    // (a patch folder's row: on, off, or some of its files of each)
+    const auto patch_row = [](const PatchFolder& p, bool kaihen) {
+        Row row;
+        const int total = p.on + p.off;
+        row.label = kaihen ? "kaiHEN patch: " + p.name : p.name.empty() ? std::string{"Patches in exefs_patches/"} : "Patch: " + p.name;
+        row.value = p.off == 0 ? "On" : p.on == 0 ? "Off" : "Some on (" + std::to_string(p.on) + " of " + std::to_string(total) + ")";
+        row.arrows = true;
+        row.check = p.on > 0 && p.off == 0;
+        std::string help;
+        if (p.matching == 0) {
+            help = "NOT FOR THIS VERSION: none of its files is named for this game's modules, so it changes nothing. ";
+        }
+        if (!p.group.empty()) {
+            help += "One " + p.group + " patch at a time: turning this on turns the others off. ";
+        }
+        help += Count(static_cast<std::size_t>(total), "patch file", "patch files") + " in " + p.path + "/ (Off renames them to .ips.off). ";
+        help += kaihen ? "kaiHEN applies it to every title it starts that it is made for, not only through nx2-flow."
+                       : "Used by the game loader and, through LayeredFS, by kaiHEN (copied to " + std::string{kKaihenPatches} + "/nx2-flow/).";
+        row.help = help;
+        return row;
+    };
+
+    const std::string folder = game->Folder();
+    const int game_kind = game->kind ? game->kind : 1;
+    const bool layered = StartsLayered(*game);
+    const bool self = layered && preview.ok && preview.self; // (in place of its own installed copy)
+
+    // ---- Start: how the game starts, first of all; then what that way of starting takes
     const bool only_layered = !ByLoader(*game);
     const std::string said = Value(game_cfg, "start");
     std::string start = only_layered      ? "LayeredFS"
@@ -3250,197 +3479,231 @@ std::vector<App::Row> App::SheetRows() {
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
-    rows.push_back({"Start", start, start_help, !only_layered});
-    const bool layered = StartsLayered(*game);
-    std::string donor = Value(game_cfg, "donor"), donor_said = "Automatic";
-    if (donor == "current") {
-        donor_said = "Current host title";
-    } else if (donor == "random") {
-        donor_said = "Random";
-    } else if (donor.size() == 16) {
-        donor_said = donor;
-        for (const auto& [id, name] : donors) {
-            if (id == std::strtoull(donor.c_str(), nullptr, 16)) {
-                donor_said = name;
-            }
-        }
-    }
-    const char* kind_rule = game->kind == 2   ? "Requires a native Switch 2 title."
-                            : game->kind == 3 ? "Requires a Switch 2 Edition or 64-bit Switch 1 title."
-                            : game->kind == 4 ? "Requires a 32-bit Switch 1 title with matching address space (or a 64-bit Switch 1 title with a scanned main.npdm on kaiHEN 20261201+). Never a native Switch 2 title or a Switch 2 Edition."
-                                              : "Requires a Switch 1 title.";
-    rows.push_back({"In place of", layered ? donor_said : "N/A",
-                    std::string{"Installed donor title replaced at launch. With Saves on the card off, its saves are swapped with the game's "
-                                "while it runs and restored when nx2-flow reopens. "} + kind_rule,
-                    layered});
-    rows.push_back({"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
-                    "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
-                    "the version unpacked here.",
-                    layered});
-    const std::string whole = Value(game_cfg, "whole");
-    rows.push_back({"Whole RomFS",
-                    !layered        ? "N/A"
-                    : whole.empty() ? std::string{"Default ("} + (whole_romfs ? "On)" : "Off)")
-                    : whole == "on" ? "On"
-                                    : "Off",
-                    kWholeHelp, layered});
-    std::string advanced;
-    if (const std::string memory = Value(game_cfg, "memory"); !memory.empty()) {
-        advanced = memory + " MB RAM";
-    }
-    if (const std::string room = Value(game_cfg, "room"); !room.empty()) {
-        advanced += (advanced.empty() ? "" : ", ") + room + " MB reserve";
-    }
-    rows.push_back({"Advanced", advanced.empty() ? "Automatic" : advanced,
-                    "Override reported RAM and loader memory reserve (game loader only)."});
-    const std::string folder = game->Folder();
-    const bool has_crash = Exists(folder + "/crash.txt");
-    const bool has_log = Exists(folder + "/log.txt");
-    if (has_crash || has_log) {
-        rows.push_back({has_crash ? "View crash log" : "View last log", has_crash ? "crash.txt" : "log.txt",
-                        has_crash && has_log ? "Open crash.txt on screen (press X inside to view log.txt)." : "Open log on screen."});
-    }
-    for (std::size_t k = 0; k < rows.size(); ++k) {
-        rows[k].id = static_cast<int>(k); // (pushed in SheetRow's order)
-    }
-    // (through LayeredFS: the game's saves read and written straight in its slot on the card, or swapped with the title's)
-    const int game_kind = game->kind ? game->kind : 1;
+    start_help += " The other options follow from this one.";
+    add(kCatStart, kSheetStart, {"Start with", start, start_help, !only_layered});
     const bool standin_now = standin_on(Value(game_cfg, "standin"), game_kind);
-    Row standin_row{"Service stand-in",
-                    game_kind == 4 ? "N/A (32-bit)" : standin_now ? "On" : "Off",
-                    "IF THE GAME CLOSES WITH AN ERROR ON LAUNCH, SET THIS TO OFF. Provides missing system services and enables "
-                    "Saves on the card; turning it Off swaps saves with the donor title instead.",
-                    game_kind != 4};
-    standin_row.id = kSheetStandin;
-    Row sd_saves{"Saves on the card",
-                 !standin_now ? "Off (requires stand-in)" : Value(game_cfg, "sdsaves") == "off" ? "Off" : "On",
-                 "Reads and writes saves directly in " + SlotDir(*game, SlotInUse()) +
-                     "/ without touching donor saves (requires kaiHEN 20261201+ with the modified HEN and Service stand-in; not for 32-bit games). Set it to Off if a game "
-                     "has trouble saving.",
-                 standin_now};
-    sd_saves.id = kSheetSdSaves;
-    // (a row for each mod set, to check several at once for a start through LayeredFS)
-    std::vector<Row> mod_rows;
-    {
-        const std::vector<std::string> checked = mods_checked(Value(game_cfg, "modson"));
-        const bool mods_are_on = Value(game_cfg, "mods") != "off";
-        for (std::size_t k = 0; k < mod_sets.size(); ++k) {
-            const bool on = std::find(checked.begin(), checked.end(), mod_sets[k]) != checked.end();
-            Row mod{"Mod: " + mod_sets[k], !mods_are_on ? "Off" : on ? "On" : "Off",
-                    "Overlays /modsets/" + mod_sets[k] + " via LayeredFS. Lower checked mods override higher ones.",
-                    true};
-            mod.check = on && mods_are_on;
-            mod.id = kSheetModItem + static_cast<int>(k);
-            mod_rows.push_back(std::move(mod));
-        }
-    }
-    if (!sheet_layered) {
-        // (the game loader's overlay: on by default for a Switch game, off for a Switch 2 game's)
-        const bool s1 = !IsSwitch2(*game) || Exists(game->Folder() + "/compat");
-        const std::string ov = Value(game_cfg, "overlay");
-        Row overlay{"Overlay (game loader)",
-                    layered         ? "N/A (game loader only)"
-                    : ov.empty()    ? std::string{"Default ("} + (s1 ? "On)" : "Off)")
-                    : ov == "on"    ? "On"
-                                    : "Off",
-                    s1 ? "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. On by default "
-                         "for Switch games."
-                       : "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. Off by default "
-                         "for Switch 2 games: not yet tried with them, and it takes " + std::to_string(kOverlayMb) + " MB of the game's memory.",
-                    !layered};
-        overlay.id = kSheetOverlay;
-        auto at_start = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.id == kSheetStart; });
-        rows.insert(at_start == rows.end() ? rows.end() : at_start + 1, overlay);
-        // (first of all: they decide how the game starts through LayeredFS)
-        rows.insert(rows.begin(), {standin_row, sd_saves});
-        // (advanced, LayeredFS: graphics memory, after Whole RomFS. Not on the screen before a start)
-        const int gpu = GpuForced(Value(game_cfg, "gpu"));
-        Row gpu_row{"Graphics memory (LayeredFS, advanced)",
-                    !layered ? "(through LayeredFS only)" : gpu ? "Forced: " + std::to_string(gpu) + " MB" : std::string{"The game's own"},
-                    "Through LayeredFS, the title's main.npdm gets the game's graphics memory (its word 0x10) where the game's is "
-                    "larger: the game's own, the default. Forced: exactly that many MB, larger or smaller, in any title's place "
-                    "(kaiHEN 20261201 or later). Too little closes the game as it starts (at 1 MB a game did); nothing else is harmed.",
-                    layered};
-        gpu_row.id = kSheetGpu;
-        auto at_whole = std::find_if(rows.begin(), rows.end(), [](const Row& r) { return r.id == kSheetWhole; });
-        rows.insert(at_whole == rows.end() ? rows.end() : at_whole + 1, gpu_row);
-        for (const Row& mod : mod_rows) {
-            rows.push_back(mod);
-        }
-    }
-    if (!sheet_layered) {
-        Row place{"Views and folders", "A", "Add or remove this game from custom views and folders."};
-        place.id = kSheetPlace;
-        rows.push_back(std::move(place));
-    }
-    if (sheet_layered) {
-        // The screen before its start through LayeredFS (nx2-layered's): the title it runs in place of, its saves, whole RomFS,
-        // whether to show this again, and Start. Whether it may replace its own copy stays in the full options (Y).
-        std::vector<Row> only;
-        // (Whole RomFS stays in the game's options: Y on the shelf)
-        for (const int id : {kSheetDonor, kSheetSaves}) {
-            for (Row& row : rows) {
-                if (row.id == id) {
-                    only.push_back(std::move(row));
+    if (layered) {
+        std::string donor = Value(game_cfg, "donor"), donor_said = "Automatic";
+        if (donor == "current") {
+            donor_said = "Current host title";
+        } else if (donor == "random") {
+            donor_said = "Random";
+        } else if (donor.size() == 16) {
+            donor_said = donor;
+            for (const auto& [id, name] : donors) {
+                if (id == std::strtoull(donor.c_str(), nullptr, 16)) {
+                    donor_said = name;
                 }
             }
         }
-        for (Row& row : only) {
-            if (row.id != kSheetSaves) {
-                continue;
+        const char* kind_rule = game->kind == 2   ? "Requires a native Switch 2 title."
+                                : game->kind == 3 ? "Requires a Switch 2 Edition or 64-bit Switch 1 title."
+                                : game->kind == 4 ? "Requires a 32-bit Switch 1 title with matching address space (or a 64-bit Switch 1 title with a scanned main.npdm on kaiHEN 20261201+). Never a native Switch 2 title or a Switch 2 Edition."
+                                                  : "Requires a Switch 1 title.";
+        add(kCatStart, kSheetDonor,
+            {"In place of", donor_said,
+             std::string{"Installed donor title replaced at launch. With Saves on the card off, its saves are swapped with the game's "
+                         "while it runs and restored when nx2-flow reopens. "} + kind_rule,
+             true});
+        add(kCatStart, kSheetSelf,
+            {"May replace its own copy", Value(game_cfg, "self") == "off" ? "No" : "Yes",
+             "Allow running over this game's own installed copy. It then uses the installed update, DLC and saves, which may not match "
+             "the version unpacked here.",
+             true});
+        add(kCatStart, kSheetStandin,
+            {"Service stand-in",
+             game_kind == 4 ? "N/A (32-bit)" : self ? "Not used (in place of itself)" : standin_now ? "On" : "Off",
+             "IF THE GAME CLOSES WITH AN ERROR ON LAUNCH, SET THIS TO OFF. Provides missing system services and enables "
+             "Saves on the card; turning it Off swaps saves with the donor title instead.",
+             game_kind != 4});
+        const std::string whole = Value(game_cfg, "whole");
+        add(kCatStart, kSheetWhole,
+            {"Whole RomFS",
+             whole.empty() ? std::string{"Default ("} + (whole_romfs ? "On)" : "Off)") : whole == "on" ? "On" : "Off", kWholeHelp, true});
+    } else {
+        // (the game loader's overlay: on by default for a Switch game, off for a Switch 2 game's)
+        const bool s1 = !IsSwitch2(*game) || Exists(folder + "/compat");
+        const std::string ov = Value(game_cfg, "overlay");
+        for (int k = 0; k < kCfgCount; ++k) {
+            const CfgOption& o = kCfgOptions[k];
+            if (o.cat == kCatPerf && (s1 || !o.switch1_only)) {
+                const int at = CfgChoice(game_cfg, o);
+                add(kCatPerf, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], o.help, true});
             }
-            row.arrows = true;
-            if (preview.ok && preview.self) {
-                // (in place of itself: its saves on the console are its own; a slot of the card only if chosen for that)
-                const std::string self_save = Value(game_cfg, "selfsave");
-                row.label = "Saves (own copy)";
-                row.value = self_save.empty() ? "Console saves" : "Slot " + self_save;
-                row.help = "Console saves (recommended): the installed copy's own. With an SD card slot, the console's saves are set aside and "
-                           "restored the next time nx2-flow opens.";
-            } else {
-                row.help = "Active SD card save slot (" + SlotDir(*game, SlotInUse()) + "/).";
+        }
+        add(kCatOverlay, kSheetOverlay,
+            {"Overlay",
+             ov.empty() ? std::string{"Default ("} + (s1 ? "On)" : "Off)") : ov == "on" ? "On" : "Off",
+             s1 ? "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. On by default "
+                  "for Switch games."
+                : "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. Off by default "
+                  "for Switch 2 games: not yet tried with them, and it takes " + std::to_string(kOverlayMb) + " MB of the game's memory.",
+             true});
+        // (the panel's choices, while the overlay is on: off, it shows nothing)
+        if (ov == "on" || (ov.empty() && s1)) {
+            for (int k = 0; k < kCfgCount; ++k) {
+                const CfgOption& o = kCfgOptions[k];
+                if (o.cat == kCatOverlay) {
+                    const int at = CfgChoice(game_cfg, o);
+                    add(kCatOverlay, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], o.help, true});
+                }
             }
         }
-        if (preview.ok && preview.self) {
-            // (in place of itself neither is put in: lfs_run.c's move_in skips the stand-in for the game's own title)
-            standin_row.value = "Not used (in place of itself)";
-            sd_saves.value = "Not used (in place of itself)";
-        }
-        only.insert(only.begin(), {standin_row, sd_saves});  // (first of all, as in the game's options)
-        for (const Row& mod : mod_rows) {
-            only.push_back(mod);
-        }
-        const bool shown = Value(game_cfg, "prestart") != "off";
-        Row ask_row{"Don't show this again", shown ? "No" : "Yes",
-                    "Skip this pre-launch screen when pressing A. Press X (or Start settings) on the shelf to reopen it.",
-                    true};
-        ask_row.id = kSheetAsk;
-        only.push_back(std::move(ask_row));
-        // (the button of this screen, last and with the focus: A on it, or + anywhere, starts the game)
+    }
+    {
+        // (the button of the page: A on it, or + anywhere in the options, starts the game)
         Row go{"START GAME", "", "", false};
-        go.id = kSheetGo;
         go.primary = true;
-        if (!preview.ok) {
+        if (!layered) {
+            go.help = "Starts the game with the game loader.";
+        } else if (!lfs.usable) {
+            go.help = "LayeredFS unavailable: " + lfs.why;
+        } else if (!preview.ok) {
             go.help = "Cannot start. " + preview.why;
         } else if (preview.self) {
-            go.help = Value(game_cfg, "selfsave").empty()
-                          ? "Starts over this game's own installed copy using its console saves."
-                          : "Starts over this game's own installed copy using the selected SD save slot.";
+            go.help = Value(game_cfg, "selfsave").empty() ? "Starts over this game's own installed copy using its console saves."
+                                                          : "Starts over this game's own installed copy using the selected SD save slot.";
         } else {
             const bool saves_on_card = game_kind != 4 && standin_now && Value(game_cfg, "sdsaves") != "off";
-            go.help = "Starts in place of " + preview.name +
-                      (preview.random ? " (or another random donor)" : "") +
+            go.help = "Starts in place of " + preview.name + (preview.random ? " (or another random donor)" : "") +
                       (saves_on_card ? " with SD card saves (donor saves untouched)." : " by swapping saves with the donor.");
         }
-        only.push_back(std::move(go));
-        return only;
+        add(kCatStart, kSheetGo, std::move(go));
     }
+
+    // ---- Mods: the files laid over the game's, its code mods, and its patches, each switched here
+    const bool mods_on = Value(game_cfg, "mods") != "off";
+    add(kCatMods, kSheetModsOn,
+        {"Mods", mods_on ? "On" : "Off",
+         "Loads the mod set's files for this game. Off: the game starts with its own files only and no mod code is loaded; the mod set "
+         "is kept. ExeFS patches are switched one by one below.",
+         true});
+    const std::string set = Value(game_cfg, "modset");
+    const bool there = set.empty() || std::find(mod_sets.begin(), mod_sets.end(), set) != mod_sets.end();
+    add(kCatMods, kSheetMods,
+        {"Mod set", set.empty() ? "mods (default)" : there ? set : set + " (missing)", "Active mod folder (" + folder + "/mods or /modsets/<name>).",
+         true});
+    if (layered) {
+        // (a row for each mod set, to check several at once for a start through LayeredFS)
+        const std::vector<std::string> checked = mods_checked(Value(game_cfg, "modson"));
+        for (std::size_t k = 0; k < mod_sets.size(); ++k) {
+            const bool on = std::find(checked.begin(), checked.end(), mod_sets[k]) != checked.end();
+            Row mod{"Mod: " + mod_sets[k], !mods_on ? "Off" : on ? "On" : "Off",
+                    "Overlays /modsets/" + mod_sets[k] + " via LayeredFS. Lower checked mods override higher ones.", true};
+            mod.check = on && mods_on;
+            add(kCatMods, kSheetModItem + static_cast<int>(k), std::move(mod));
+        }
+    } else {
+        // (the set's Code/ folder: hook files, .nxh, code made for one game and one version of it that the loader maps as the game starts)
+        std::vector<std::string> code_files;
+        ListFolders(folder_of_set(*game, set) + "/Code", &code_files);
+        const auto hook_files = std::count_if(code_files.begin(), code_files.end(), [](const std::string& name) {
+            return name.size() > 4 && name.compare(name.size() - 4, 4, ".nxh") == 0;
+        });
+        const bool hooks_on = Value(game_cfg, "hooks") != "off";
+        const std::string files_said = hook_files == 0 ? "none" : std::to_string(hook_files) + (hook_files == 1 ? " file" : " files");
+        add(kCatMods, kSheetHooks,
+            {"Code mods", !mods_on ? "Off" : (hooks_on ? "On (" : "Off (") + files_said + ")",
+             "Loads .nxh code hooks from the active mod folder's Code/ directory. They must be made for this game and this version of it.",
+             true});
+    }
+    for (std::size_t k = 0; k < patch_folders.size() && k < 100; ++k) {
+        add(kCatMods, kSheetPatchItem + static_cast<int>(k), patch_row(patch_folders[k], false));
+    }
+    for (std::size_t k = 0; k < kaihen_patches.size() && k < 100; ++k) {
+        add(kCatMods, kSheetKaiItem + static_cast<int>(k), patch_row(kaihen_patches[k], true));
+    }
+    if (patch_folders.empty()) {
+        add(kCatMods, kSheetNoPatches,
+            {"ExeFS patches", "None",
+             "IPS patches for the game's code go in " + folder + "/exefs_patches/<name>/<build id>.ips (or .ips32), one folder for each "
+             "patch: each folder is then switched on or off here."});
+    }
+
+    // ---- Saved data
+    {
+        Row saves{"Saved data", SlotInUse(), "Active SD card save slot (" + SlotDir(*game, SlotInUse()) + "/). Left and right switch slots; A manages them.",
+                  true};
+        if (self) {
+            // (in place of itself: its saves on the console are its own; a slot of the card only if chosen for that)
+            const std::string self_save = Value(game_cfg, "selfsave");
+            saves.label = "Saves (own copy)";
+            saves.value = self_save.empty() ? "Console saves" : "Slot " + self_save;
+            saves.help = "Console saves (recommended): the installed copy's own. With an SD card slot, the console's saves are set aside and "
+                         "restored the next time nx2-flow opens.";
+        }
+        add(kCatSaves, kSheetSaves, std::move(saves));
+    }
+    if (layered) {
+        // (through LayeredFS: the game's saves read and written straight in its slot on the card, or swapped with the title's)
+        add(kCatSaves, kSheetSdSaves,
+            {"Saves on the card",
+             self ? "Not used (in place of itself)" : !standin_now ? "Off (requires stand-in)" : Value(game_cfg, "sdsaves") == "off" ? "Off" : "On",
+             "Reads and writes saves directly in " + SlotDir(*game, SlotInUse()) +
+                 "/ without touching donor saves (requires kaiHEN 20261201+ with the modified HEN and Service stand-in; not for 32-bit "
+                 "games). Set it to Off if a game has trouble saving.",
+             standin_now});
+    }
+
+    // ---- Troubleshooting
+    add(kCatTrouble, kSheetLog,
+        {"Detailed log", Exists(folder + "/debug") ? "On" : "Off", "Logs every system call for troubleshooting. Slows down loading.", true});
+    const bool has_crash = Exists(folder + "/crash.txt");
+    const bool has_log = Exists(folder + "/log.txt");
+    if (has_crash || has_log) {
+        add(kCatTrouble, kSheetViewLog,
+            {has_crash ? "View crash log" : "View last log", has_crash ? "crash.txt" : "log.txt",
+             has_crash && has_log ? "Open crash.txt on screen (press X inside to view log.txt)." : "Open log on screen."});
+    }
+    if (game->form == Game::Form::Nup || NupDup(*game)) {
+        add(kCatTrouble, kSheetCheck, {"Check file", "A", "Reads the whole NUP file and says whether it is complete and how it is packed."});
+    }
+    if (!layered) {
+        std::string advanced;
+        if (const std::string memory = Value(game_cfg, "memory"); !memory.empty()) {
+            advanced = memory + " MB RAM";
+        }
+        if (const std::string room = Value(game_cfg, "room"); !room.empty()) {
+            advanced += (advanced.empty() ? "" : ", ") + room + " MB reserve";
+        }
+        add(kCatTrouble, kSheetAdvanced,
+            {"Advanced", advanced.empty() ? "Automatic" : advanced, "Override reported RAM and loader memory reserve (game loader only)."});
+    } else {
+        const int gpu = GpuForced(Value(game_cfg, "gpu"));
+        add(kCatTrouble, kSheetGpu,
+            {"Graphics memory", gpu ? "Forced: " + std::to_string(gpu) + " MB" : std::string{"The game's own"},
+             "Through LayeredFS, the title's main.npdm gets the game's graphics memory (its word 0x10) where the game's is "
+             "larger: the game's own, the default. Forced: exactly that many MB, larger or smaller, in any title's place "
+             "(kaiHEN 20261201 or later). Too little closes the game as it starts (at 1 MB a game did); nothing else is harmed.",
+             true});
+    }
+
+    // ---- Library
+    add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this game from custom views and folders."});
     return rows;
 }
 
 void App::ChangeSheet(int row, int dir, bool press) {
     Game* game = Selected();
     if (!game) {
+        return;
+    }
+    if (row >= kSheetPatchItem && row < kSheetPatchItem + 100) {
+        SwitchPatch(false, row - kSheetPatchItem);
+        return;
+    }
+    if (row >= kSheetKaiItem && row < kSheetKaiItem + 100) {
+        SwitchPatch(true, row - kSheetKaiItem);
+        return;
+    }
+    if (row >= kSheetCfgItem && row < kSheetCfgItem + kCfgCount) {
+        if (StartsLayered(*game)) {
+            return;
+        }
+        const CfgOption& o = kCfgOptions[row - kSheetCfgItem];
+        const int at = std::max(0, CfgChoice(game_cfg, o));
+        SetCfgChoice(game_cfg, o, (at + (dir < 0 ? o.count - 1 : 1)) % o.count);
+        WriteGameCfg();
         return;
     }
     if (row == kSheetGpu) {
@@ -3553,20 +3816,11 @@ void App::ChangeSheet(int row, int dir, bool press) {
         WriteGameCfg();
         break;
     }
-    case kSheetAsk:
-        game_cfg["prestart"] = Value(game_cfg, "prestart") == "off" ? "" : "off";
-        WriteGameCfg();
-        break;
-    case kSheetGo:
-        if (press) {
-            PrestartStart();
-        }
-        break;
     case kSheetSaves:
-        if (sheet_layered && !press) {
-            // (the screen before the start: Left/Right go through the slots; in place of itself, the console's saves first)
+        if (!press) {
+            // (Left and Right go through the slots; in place of itself, the console's saves first)
             LookAtSlots();
-            const bool self = preview.ok && preview.self;
+            const bool self = StartsLayered(*game) && preview.ok && preview.self;
             std::vector<std::string> choices;
             if (self) {
                 choices.push_back("");
@@ -3587,18 +3841,17 @@ void App::ChangeSheet(int row, int dir, bool press) {
             const std::string next = choices[(at + (dir < 0 ? -1 : 1) + n) % n];
             game_cfg[key] = !self && next == "default" ? "" : next;
             WriteGameCfg();
+            game->slot = Value(game_cfg, "save"); // (the shelf says the slot in use)
             break;
         }
-        if (press) {
-            LookAtSlots();
-            saves_cursor = 0;
-            for (std::size_t k = 0; k < save_slots.size(); ++k) {
-                if (save_slots[k] == SlotInUse()) {
-                    saves_cursor = static_cast<int>(k);
-                }
+        LookAtSlots();
+        saves_cursor = 0;
+        for (std::size_t k = 0; k < save_slots.size(); ++k) {
+            if (save_slots[k] == SlotInUse()) {
+                saves_cursor = static_cast<int>(k);
             }
-            mode = Mode::Saves;
         }
+        mode = Mode::Saves;
         break;
     case kSheetStart: {
         if (!ByLoader(*game)) {
@@ -3674,6 +3927,11 @@ void App::ChangeSheet(int row, int dir, bool press) {
             OpenLogViewer(Exists(folder + "/crash.txt"));
         }
         break;
+    case kSheetCheck:
+        if (press) {
+            BeginHealthCheck();
+        }
+        break;
     case kSheetPlace:
         if (press) {
             OpenPlace();
@@ -3703,21 +3961,71 @@ void App::ChangeSheet(int row, int dir, bool press) {
     }
 }
 
-void App::UpdateSheet(const Input& in) {
-    const std::vector<Row> rows = SheetRows();
+Request App::SheetStart() {
+    Game* game = Selected();
+    if (!game) {
+        return {};
+    }
+    const bool seen = sheet_cat == kCatStart; // (the Start page says what a start through LayeredFS would do, its warnings too)
+    mode = Mode::Shelf;
+    zoom = 0.0f;
+    zoom_out = false;
+    if (StartsLayered(*game) && lfs.usable && seen) {
+        PrestartStart();
+        return {};
+    }
+    return StartGame(*game);
+}
+
+Request App::UpdateSheet(const Input& in) {
+    const std::vector<int> cats = SheetCats();
+    if (!cats.empty() && std::find(cats.begin(), cats.end(), sheet_cat) == cats.end()) {
+        sheet_cat = cats.front();
+        sheet_cursor = 0;
+    }
+    const std::vector<Row> rows = SheetPage();
     const int count = static_cast<int>(rows.size());
     if (count > 0 && sheet_cursor >= count) {
         sheet_cursor = count - 1;
     }
-    if (in.b || (in.y && !sheet_layered)) {
-        mode = Mode::Shelf; // (the screen before a start, too: back to the shelf, nothing started)
-        sheet_layered = false;
-        return;
+    if (in.y || (in.b && sheet_on_cats)) {
+        mode = sheet_back; // (back where they were opened from: the shelf, or the game's case brought forward)
+        return {};
     }
-    if (sheet_layered && in.y && preview.ok && preview.small) {
-        PutQuestion(Ask::Enlarge, "Expand donor save data?", kEnlargeText, "", "No", true);
-        ask_x = "Yes, expand";
-        return;
+    if (in.b) {
+        sheet_on_cats = true; // (from the rows, B goes to the categories first)
+        return {};
+    }
+    if (in.l || in.r || in.zl || in.zr) {
+        StepSheetCat(in.r || in.zr ? 1 : -1);
+        return {};
+    }
+    if (in.plus) {
+        return SheetStart();
+    }
+    if (in.x) {
+        const Game* game = Selected();
+        if (game && sheet_cat == kCatStart && StartsLayered(*game) && preview.ok && preview.small) {
+            PutQuestion(Ask::Enlarge, "Expand donor save data?", kEnlargeText, "", "No", true);
+            ask_x = "Yes, expand";
+        } else if (game && (game->form == Game::Form::Nup || NupDup(*game))) {
+            BeginHealthCheck();
+        }
+        return {};
+    }
+    const Settings before = game_cfg;
+    if (sheet_on_cats) {
+        if (in.up) {
+            StepSheetCat(-1);
+        }
+        if (in.down) {
+            StepSheetCat(1);
+        }
+        if (in.a || in.right) {
+            sheet_on_cats = false;
+            sheet_cursor = 0;
+        }
+        return {};
     }
     if (in.up && sheet_cursor > 0) {
         --sheet_cursor;
@@ -3725,10 +4033,17 @@ void App::UpdateSheet(const Input& in) {
     if (in.down && sheet_cursor < count - 1) {
         ++sheet_cursor;
     }
-    const int id = sheet_cursor < count ? rows[sheet_cursor].id : -1;
-    const Settings before = game_cfg;
+    const Row* row = sheet_cursor < count ? &rows[sheet_cursor] : nullptr;
+    const int id = row ? row->id : -1;
+    if (in.a && id == kSheetGo) {
+        return SheetStart();
+    }
     if (in.left) {
-        ChangeSheet(id, -1, false);
+        if (row && row->arrows) {
+            ChangeSheet(id, -1, false);
+        } else {
+            sheet_on_cats = true; // (a row that changes with A alone: left goes to the categories)
+        }
     }
     if (in.right) {
         ChangeSheet(id, 1, false);
@@ -3736,24 +4051,20 @@ void App::UpdateSheet(const Input& in) {
     if (in.a) {
         ChangeSheet(id, 1, true);
     }
-    if (in.x && !sheet_layered) {
-        if (const Game* game = Selected(); game && (game->form == Game::Form::Nup || NupDup(*game))) {
-            BeginHealthCheck();
+    if (mode != Mode::Sheet) {
+        return {};
+    }
+    if (Value(before, "start") != Value(game_cfg, "start")) {
+        LookAtPatches(); // (kaiHEN's own patches are listed for a start through LayeredFS only)
+    }
+    // (what a start through LayeredFS would do, asked again when the way, the title, the saves or the stand-in changed)
+    for (const char* key : {"start", "donor", "save", "selfsave", "standin", "sdsaves", "self"}) {
+        if (Value(before, key) != Value(game_cfg, key)) {
+            RefreshPreview();
+            break;
         }
     }
-    if (!sheet_layered || mode != Mode::Sheet) {
-        return;
-    }
-    if (in.plus) {
-        PrestartStart();
-        return;
-    }
-    // (what the start would do, asked again when the title, the saves or the stand-in changed)
-    if (Value(before, "donor") != Value(game_cfg, "donor") || Value(before, "save") != Value(game_cfg, "save") ||
-        Value(before, "selfsave") != Value(game_cfg, "selfsave") || Value(before, "standin") != Value(game_cfg, "standin") ||
-        Value(before, "sdsaves") != Value(game_cfg, "sdsaves")) {
-        RefreshPreview();
-    }
+    return {};
 }
 
 void App::BeginHealthCheck() {
@@ -4629,6 +4940,9 @@ void App::Draw(Canvas& c) {
         DrawTransfer(c);
     } else {
         DrawShelfScreen(c);
+        if (mode == Mode::Zoom || (mode == Mode::Sheet && sheet_back == Mode::Zoom)) {
+            DrawZoom(c);
+        }
         switch (mode) {
         case Mode::Sheet:
             DrawSheet(c);
@@ -4878,47 +5192,7 @@ void App::DrawShelfScreen(Canvas& c) {
         // stall the menu; what isn't ready yet shows as a case with the game's name.
         int budget = 2;
         std::vector<std::shared_ptr<const Covers::Art>> held; // (kept until the frame is drawn)
-        const auto get = [&](int index) {
-            ShelfItem item;
-            Game& game = games[index];
-            if (covers_shown) {
-                if (auto art = Covers::Get(game, budget)) {
-                    item.cover = &art->image;
-                    item.full_wrap = art->full_wrap;
-                    held.push_back(std::move(art));
-                }
-            }
-            LoadIcon(game, budget);
-            if (!game.icon.empty()) {
-                item.icon = &game.icon;
-                item.icon_size = game.icon_size;
-            }
-            if (!item.cover && (game.icon_tried || game.id.empty())) {
-                item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
-            }
-            item.title = game.title;
-            item.publisher = game.publisher;
-            item.badge = game.version;
-            if (!game.version.empty()) {
-                item.back_text.push_back("v" + game.version);
-            }
-            if (!game.note.empty()) {
-                item.back_text.push_back(game.note);
-            }
-            if (!game.id.empty()) {
-                item.back_text.push_back(game.id);
-                if (!game.slot.empty()) {
-                    item.back_text.push_back("Slot: " + game.slot);
-                }
-            }
-            item.back_text.push_back(game.file);
-            // (a file cut in parts, for a card that takes none of 4 GB or more: the size is of them all)
-            item.back_text.push_back(HumanSize(game.size) + (game.parts.size() > 1 ? " (" + std::to_string(game.parts.size()) + " parts)" : ""));
-            if (!game.error.empty()) {
-                item.back_text.push_back("Error: " + game.error);
-            }
-            return item;
-        };
+        const auto get = [&](int index) { return ItemFor(games[index], budget, held); };
         // (the menu's own drawing of a built-in style when it draws in software; else the style's layout.js)
         const bool native = NativeStyle() != ShelfStyle::Count && !gpu_now && !force_scripts && !pointer_on;
         if (native || !DrawStyleShelf(c, shelf, get)) {
@@ -5160,6 +5434,277 @@ void App::DrawShelfScreen(Canvas& c) {
         AddButtonHit(26.0f + 2 * radius + 22, static_cast<float>(bar_y - radius), 26.0f + 4 * radius + 22, static_cast<float>(bar_y + radius), "ZL");
         AddButtonHit(static_cast<float>(W - 26 - 2 * radius), static_cast<float>(bar_y - radius), static_cast<float>(W - 26),
                      static_cast<float>(bar_y + radius), "+");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A game brought forward (a style that goes from side to side, as WiiFlow's): its case large, and Start and Options
+
+ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held) {
+    ShelfItem item;
+    if (covers_shown) {
+        if (auto art = Covers::Get(game, budget)) {
+            item.cover = &art->image;
+            item.full_wrap = art->full_wrap;
+            held.push_back(std::move(art));
+        }
+    }
+    LoadIcon(game, budget);
+    if (!game.icon.empty()) {
+        item.icon = &game.icon;
+        item.icon_size = game.icon_size;
+    }
+    if (!item.cover && (game.icon_tried || game.id.empty())) {
+        item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
+    }
+    item.title = game.title;
+    item.publisher = game.publisher;
+    item.badge = game.version;
+    if (!game.version.empty()) {
+        item.back_text.push_back("v" + game.version);
+    }
+    if (!game.note.empty()) {
+        item.back_text.push_back(game.note);
+    }
+    if (!game.id.empty()) {
+        item.back_text.push_back(game.id);
+        if (!game.slot.empty()) {
+            item.back_text.push_back("Slot: " + game.slot);
+        }
+    }
+    item.back_text.push_back(game.file);
+    // (a file cut in parts, for a card that takes none of 4 GB or more: the size is of them all)
+    item.back_text.push_back(HumanSize(game.size) + (game.parts.size() > 1 ? " (" + std::to_string(game.parts.size()) + " parts)" : ""));
+    if (!game.error.empty()) {
+        item.back_text.push_back("Error: " + game.error);
+    }
+    return item;
+}
+
+bool App::ZoomStyle() const {
+    if (styles.empty() || Arranged()) {
+        return false;
+    }
+    const Style& s = styles[static_cast<std::size_t>(style)];
+    return s.select == "zoom" || (s.select.empty() && s.navigation == "line");
+}
+
+Request App::ChooseGame(Game& game) {
+    if (!game.IsGame() || !game.error.empty() || !ZoomStyle()) {
+        return StartGame(game); // (a folder opened, a program started, a game that can't be: said)
+    }
+    OpenZoom();
+    return {};
+}
+
+void App::OpenZoom() {
+    Game* game = Selected();
+    if (!game) {
+        return;
+    }
+    // (where its case is now: the place drawn for it on the last frame; none, the middle of the shelf, found as it is drawn)
+    const int chosen = selected + lap * static_cast<int>(games.size());
+    zoom_x0 = zoom_y0 = zoom_x1 = zoom_y1 = 0.0f;
+    for (const Hit& h : hits) {
+        if (h.place == chosen && h.action.empty()) {
+            zoom_x0 = h.x0, zoom_y0 = h.y0, zoom_x1 = h.x1, zoom_y1 = h.y1;
+        }
+    }
+    zoom = 0.0f;
+    zoom_out = false;
+    zoom_focus = 0;
+    zoom_flipped = false;
+    zoom_flip = 0.0f;
+    focus_buttons = false;
+    flipped = false;
+    // (what is on of its mods, said beside it)
+    std::string on;
+    for (const PatchFolder& p : PatchFolders(game->Folder() + "/exefs_patches", {}, true)) {
+        if (p.on > 0) {
+            on += (on.empty() ? "" : ", ") + (p.name.empty() ? std::string{"loose patches"} : p.name);
+        }
+    }
+    const bool mods_off = Value(ReadSettings(game->Folder() + "/game.cfg"), "mods") == "off";
+    zoom_mods = std::string{mods_off ? "Off" : "On"} + (on.empty() ? ", no patches on" : "; patches: " + on);
+    mode = Mode::Zoom;
+}
+
+Request App::UpdateZoom(const Input& in) {
+    Game* game = Selected();
+    if (!game) {
+        mode = Mode::Shelf;
+        return {};
+    }
+    if (zoom_out) {
+        return {}; // (going back to its place)
+    }
+    if (in.b) {
+        zoom_out = true;
+        return {};
+    }
+    if (in.left || in.up) {
+        zoom_focus = 0;
+    }
+    if (in.right || in.down) {
+        zoom_focus = 1;
+    }
+    if (in.x) {
+        zoom_flipped = !zoom_flipped;
+    }
+    if (in.y || (in.a && zoom_focus == 1)) {
+        OpenSheet(); // (its options; B there comes back here)
+        return {};
+    }
+    if (in.a) {
+        mode = Mode::Shelf;
+        zoom = 0.0f;
+        return StartGame(*game);
+    }
+    return {};
+}
+
+Request App::ZoomAt(int x, int y) {
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (x < it->x0 || x > it->x1 || y < it->y0 || y > it->y1 || it->action.rfind("zoom_", 0) != 0) {
+            continue;
+        }
+        Pressed(it->x0, it->y0, it->x1, it->y1);
+        Input press;
+        if (it->action == "zoom_flip") {
+            press.x = true;
+        } else {
+            zoom_focus = it->action == "zoom_options" ? 1 : 0;
+            press.a = true;
+        }
+        return UpdateZoom(press);
+    }
+    zoom_out = true; // (beside them: back to the shelf)
+    return {};
+}
+
+void App::DrawZoom(Canvas& c) {
+    Game* game = Selected();
+    if (!game) {
+        return;
+    }
+    const int W = c.Width(), H = c.Height();
+    const float t = zoom * zoom * (3.0f - 2.0f * zoom);
+    const bool own = mode == Mode::Zoom; // (else under the game's options, opened from here)
+    const u8 dim = static_cast<u8>(0xD8 * t);
+    c.FillRect(0, 0, W, H, g_theme_light ? MakeColor(0xF2, 0xF2, 0xF2, dim) : MakeColor(0x10, 0x11, 0x13, dim));
+
+    // the case: from its place on the shelf to the left of the screen, large, turning a little to and fro
+    float x0 = zoom_x0, y0 = zoom_y0, x1 = zoom_x1, y1 = zoom_y1;
+    if (x1 <= x0 || y1 <= y0) {
+        ShelfView v;
+        v.x = 0, v.y = 58, v.w = W, v.h = H - 58 - 164;
+        const float ch = ShelfCaseHeight(v);
+        const float cy = v.y + v.h * 0.47f;
+        x0 = W / 2.0f - ch * kCaseAspect / 2, x1 = W / 2.0f + ch * kCaseAspect / 2, y0 = cy - ch / 2, y1 = cy + ch / 2;
+    }
+    const float big = std::min(H * 0.72f, 540.0f);
+    BoxPose pose;
+    pose.cx = (x0 + x1) / 2 + (W * 0.30f - (x0 + x1) / 2) * t;
+    pose.cy = (y0 + y1) / 2 + (H * 0.47f - (y0 + y1) / 2) * t;
+    pose.h = (y1 - y0) + (big - (y1 - y0)) * t;
+    pose.yaw = 0.16f * std::sin(time * 0.8f) * t - 3.14159265f * zoom_flip;
+    pose.pitch = 0.035f * std::sin(time * 0.6f) * t;
+    int budget = 1;
+    std::vector<std::shared_ptr<const Covers::Art>> held;
+    const ShelfItem item = ItemFor(*game, budget, held);
+    {
+        // (drawn on the canvas, over the shelf whatever drew it: the GPU's drawing is under the canvas)
+        const Canvas* gpu_canvas = g_gpu_canvas;
+        g_gpu_canvas = nullptr;
+        if (g_shelf_cases) {
+            DrawCase3D(c, font, item, pose, kColShelfTop, true);
+        } else {
+            const float turn = std::abs(std::cos(3.14159265f * zoom_flip));
+            const float fw = pose.h * kCaseAspect * std::max(0.02f, turn);
+            const bool back = zoom_flip > 0.5f;
+            Quad q;
+            q.x0 = pose.cx - fw / 2, q.x1 = pose.cx + fw / 2;
+            q.top0 = q.top1 = pose.cy - pose.h / 2;
+            q.h0 = q.h1 = pose.h;
+            if (item.cover && !(back && !item.full_wrap)) {
+                const float u0 = item.full_wrap ? (back ? 0.0f : 1.0f - kWrapFace) : 0.0f;
+                const float u1 = item.full_wrap ? (back ? kWrapFace : 1.0f) : 1.0f;
+                BlitQuad(c, *item.cover, q, u0, u1, 0.0f, kColShelfTop, false, true);
+            } else if (back) {
+                DrawTextBack(c, font, item, static_cast<int>(q.x0), static_cast<int>(q.top0), static_cast<int>(fw), static_cast<int>(pose.h));
+            }
+        }
+        g_gpu_canvas = gpu_canvas;
+    }
+    const float half_w = pose.h * kCaseAspect / 2;
+    if (own) {
+        hits.push_back({pose.cx - half_w, pose.cy - pose.h / 2, pose.cx + half_w, pose.cy + pose.h / 2, -1, -1, "zoom_flip"});
+    }
+    if (t < 0.2f) {
+        return;
+    }
+
+    // beside it: what it is, how it starts, and the two buttons
+    const int px = static_cast<int>(W * 0.30f + big * kCaseAspect / 2 + 70 + (1.0f - t) * 140), pw = W - 60 - px;
+    // (on a card of its own, so the shelf behind doesn't show through the text)
+    c.FillRoundRect(px - 36, 96, W - 36 - (px - 36), H - 96 - 100, 18, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    int ty = 150;
+    std::vector<std::string> lines = WrapLines(font, game->title, 32, pw);
+    if (lines.size() > 3) {
+        lines.resize(3);
+        lines.back() = font.Truncate(lines.back() + "...", 32, pw);
+    }
+    for (const std::string& line : lines) {
+        font.Draw(c, px, ty, line, 32, kColText);
+        ty += 40;
+    }
+    std::string under = game->publisher;
+    if (!game->version.empty()) {
+        under += (under.empty() ? "" : "   ") + std::string{"v"} + game->version;
+    }
+    if (!under.empty()) {
+        font.Draw(c, px, ty, font.Truncate(under, 18, pw), 18, kColTextDim);
+        ty += 28;
+    }
+    if (!game->note.empty()) {
+        font.Draw(c, px, ty, font.Truncate(game->note, 16, pw), 16, kColTextDim);
+        ty += 24;
+    }
+    ty += 18;
+    const bool layered = StartsLayered(*game);
+    const std::pair<const char*, std::string> facts[] = {
+        {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
+        {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
+        {"Mods", zoom_mods},
+        {"Size", HumanSize(game->size)},
+    };
+    for (const auto& [label, value] : facts) {
+        font.Draw(c, px, ty, label, 16, kColTextDim);
+        font.Draw(c, px + 130, ty, font.Truncate(value, 17, pw - 130), 17, kColText);
+        ty += 28;
+    }
+
+    const int by = std::max(ty + 90, static_cast<int>(H * 0.70f)), radius = 50;
+    const struct {
+        Icon icon;
+        const char* label;
+        const char* action;
+    } buttons[] = {{Icon::Play, "Start", "zoom_start"}, {Icon::Gear, "Options", "zoom_options"}};
+    for (int k = 0; k < 2; ++k) {
+        const int bx = px + radius + 10 + k * 190;
+        const bool lit = own && zoom_focus == k;
+        if (lit) {
+            FillDisc(c, static_cast<float>(bx), static_cast<float>(by), radius + 7.0f, kColAccent);
+        }
+        DrawRoundButton(c, font, buttons[k].icon, bx, by, radius, Labels() && k == 1 ? "Y" : "", lit);
+        font.Draw(c, bx - font.Measure(buttons[k].label, 20) / 2, by + radius + 34, buttons[k].label, 20, lit ? kColAccent : kColText);
+        if (own) {
+            hits.push_back({static_cast<float>(bx - radius - 10), static_cast<float>(by - radius - 10), static_cast<float>(bx + radius + 10),
+                            static_cast<float>(by + radius + 44), -1, -1, buttons[k].action});
+        }
+    }
+    if (own) {
+        DrawHints(c, {{"A", zoom_focus == 0 ? "Start" : "Options"}, {"< >", "Choose"}, {"Y", "Options"}, {"X", "Flip"}, {"B", "Back"}}, 0);
     }
 }
 
@@ -5533,7 +6078,7 @@ Request App::DoAction(const std::string& action) {
     }
     Game* game = Selected();
     if (action == "play") {
-        return game ? StartGame(*game) : Request{};
+        return game ? ChooseGame(*game) : Request{};
     }
     if (action == "flip") {
         flipped = !flipped;
@@ -5544,13 +6089,9 @@ Request App::DoAction(const std::string& action) {
             OpenPlace(); // (a homebrew program or a folder: its views and folders)
         }
     } else if (action == "start_settings") {
-        // the screen before a start through LayeredFS, also when it was set not to be shown again
+        // the game's options on their Start page: how it starts, and its Start button
         if (!game || !game->IsGame()) {
             Notice("Start settings apply to games only");
-        } else if (!lfs.usable || !StartsLayered(*game)) {
-            Notice(lfs.usable ? "This game uses the game loader; press Y for game options"
-                              : "LayeredFS unavailable: " + lfs.why,
-                   !lfs.usable);
         } else {
             OpenPrestart();
         }
@@ -5650,7 +6191,7 @@ Request App::UpdatePointer(const Input& in) {
     }
     const int chosen = selected + lap * count;
     if (under->place == chosen || hover_selects) {
-        return StartGame(games[selected]); // (the one in front: started)
+        return ChooseGame(games[selected]); // (the one in front: brought forward, or started)
     }
     select(*under); // (one at a side: brought to the front)
     return {};
@@ -6235,7 +6776,7 @@ App::SoundState App::SoundNow() const {
     s.group = open_group;
     s.focus = focus_action + "@" + std::to_string(static_cast<int>(focus_cx)) + "," + std::to_string(static_cast<int>(focus_cy));
     s.focus_on = focus_buttons;
-    s.cursors = styles_cursor + 7L * views_cursor + 31L * place_cursor + 131L * sheet_cursor + 521L * advanced_cursor + 2053L * saves_cursor +
+    s.cursors = styles_cursor + 7L * views_cursor + 31L * place_cursor + 131L * sheet_cursor + 8191L * (sheet_cat + 1) * (sheet_on_cats ? -1 : 1) + 3L * zoom_focus + 521L * advanced_cursor + 2053L * saves_cursor +
                 8209L * settings_cursor + 32771L * picker_cursor + 131101L * pick_cursor + 524309L * dup_cursor;
     return s;
 }
@@ -6731,152 +7272,175 @@ void App::DrawSheet(Canvas& c) {
     }
     Dim(c);
     const int W = c.Width();
-    const int w = 860, x = (W - w) / 2, y = 26, h = 610;
+    const int x = 36, w = W - 72, y = 20, h = 628;
     c.FillRoundRect(x, y, w, h, 16, kColBg);
-    DrawGameHead(c, x, y, w, *game, sheet_layered ? "Start settings (LayeredFS)" : nullptr);
+    DrawGameHead(c, x, y, w, *game, nullptr);
 
-    const std::vector<Row> rows = SheetRows();
-    int top = y + 96 + 12;
-    const bool warn = HostNeedsWarning(host);
-    if (warn && !sheet_layered) {
-        top += DrawBanner(c, font, x + 28, top, w - 56, HostWarningTitle(host), HostWarningBody(host)) + 10;
-    }
-    if (sheet_layered) {
-        // the screen before the start: what it would do, its warnings first (nx2-layered's)
-        const auto kb = [](std::uint64_t b) { return std::to_string(b >> 10) + " KB"; };
-        std::string head, body;
-        if (!lfs.usable) {
-            head = "LayeredFS unavailable", body = lfs.why;
-        } else if (!preview.ok) {
-            head = "No compatible donor title", body = preview.why;
-        } else if (preview.standin_old == 2) {
-            head = "Outdated standin.nso on SD card";
-            body = "The /nx2-flow/standin.nso on your SD card closes Switch 2 games on launch. Copy standin.nso from this release's zip "
-                   "(separate from nx2-flow.nro), or set Service stand-in to Off.";
-        } else if (preview.small == 1) {
-            head = "Donor save size too small";
-            body = "Save data for " + preview.name + " (" + kb(preview.save) + ", journal " + kb(preview.journal) + ") is smaller than this game requires (" +
-                   kb(preview.need) + ", journal " + kb(preview.need_journal) + (preview.note == 1 ? ", based on SD card save" : "") +
-                   "): the game may close when it saves. Press Y to expand it (it asks first), + to start anyway, or choose another donor title.";
-        } else if (preview.small == 2) {
-            head = "Required save size unknown";
-            body = "No control metadata or SD save found. Saving into " + preview.name +
-                   (preview.save ? " (" + kb(preview.save) + ", journal " + kb(preview.journal) + ")" : std::string{}) +
-                   " may close the game with an error if it is too small. Press Y to expand (it asks first) to " + std::to_string(preview.need >> 20) + " MB (journal " +
-                   std::to_string(preview.need_journal >> 20) + " MB), + to start anyway, or choose another donor title.";
-        } else if (!preview.services.empty()) {
-            head = "Missing donor service permissions";
-            body = preview.name + " lacks permissions for: " + preview.services +
-                   ". Enable Service stand-in (first row), press + to start anyway, or choose another donor title.";
-        } else if (preview.bits_unknown) {
-            head = "Donor architecture unknown";
-            body = "Could not verify if " + preview.name +
-                   " is 32-bit. Starting a 32-bit game over a 64-bit donor will close with an error on launch (nothing is damaged).";
-        } else if (preview.standin_old) {
-            head = "Outdated standin.nso on SD card";
-            body = "Copy standin.nso from this release's zip to /nx2-flow/ (separate from nx2-flow.nro). This game can still start.";
+    // The categories, on the left: the one shown marked, ringed while the focus is on them
+    const std::vector<int> cats = SheetCats();
+    const int cx = x + 16, cw = 252, ch = 54;
+    int cy = y + 96 + 16;
+    for (const int cat : cats) {
+        const bool shown = cat == sheet_cat;
+        if (shown && sheet_on_cats) {
+            DrawFocusRing(c, cx, cy, cw, ch - 6, 10, time, kColSurfaceHi);
+        } else if (shown) {
+            c.FillRoundRect(cx, cy, cw, ch - 6, 10, kColSurface);
         }
-        if (!head.empty()) {
-            top += DrawBanner(c, font, x + 28, top, w - 56, head, body) + 10;
-        } else {
-            const std::string line = preview.self ? "Runs in place of: " + preview.name + " (own installed copy)"
-                                     : (preview.random ? "Runs in place of (random): " : "Runs in place of: ") + preview.name +
-                                           (game->kind == 4 || game->kind == 1
-                                                ? (preview.bits == 64 ? " (64-bit)" : preview.bits == 32 ? " (32-bit)" : "")
-                                                : "") +
-                                           (preview.card_out ? " (game card not inserted; start from HOME)" : "");
-            font.Draw(c, x + 34, top + 18, font.Truncate(line, 16, w - 68), 16, preview.self ? kColAccent : kColTextDim);
-            top += 32;
+        if (shown) {
+            c.FillRoundRect(cx + 8, cy + 12, 4, ch - 30, 2, kColAccent);
+        }
+        font.Draw(c, cx + 24, CenterBaseline(cy, ch - 6, 19), kCatNames[cat], 19, shown ? kColAccent : kColText);
+        cy += ch;
+    }
+    if (Labels()) {
+        const char* how = "L / R: category";
+        font.Draw(c, cx + 24, y + h - 22, how, 15, kColTextDim);
+    }
+    c.FillRect(cx + cw + 14, y + 96 + 16, 1, h - 96 - 32, kColLine);
+
+    // The rows of the category shown, on the right
+    const int rx = cx + cw + 30, rw = x + w - 28 - rx;
+    int top = y + 96 + 16;
+    const bool layered = StartsLayered(*game);
+    if (sheet_cat == kCatStart) {
+        if (HostNeedsWarning(host)) {
+            top += DrawBanner(c, font, rx, top, rw, HostWarningTitle(host), HostWarningBody(host)) + 10;
+        }
+        if (layered) {
+            // what a start through LayeredFS would do, its warnings first (nx2-layered's)
+            const auto kb = [](std::uint64_t b) { return std::to_string(b >> 10) + " KB"; };
+            std::string head, body;
+            if (!lfs.usable) {
+                head = "LayeredFS unavailable", body = lfs.why;
+            } else if (!preview.ok) {
+                head = "No compatible donor title", body = preview.why;
+            } else if (preview.standin_old == 2) {
+                head = "Outdated standin.nso on SD card";
+                body = "The /nx2-flow/standin.nso on your SD card closes Switch 2 games on launch. Copy standin.nso from this release's zip "
+                       "(separate from nx2-flow.nro), or set Service stand-in to Off.";
+            } else if (preview.small == 1) {
+                head = "Donor save size too small";
+                body = "Save data for " + preview.name + " (" + kb(preview.save) + ", journal " + kb(preview.journal) + ") is smaller than this game requires (" +
+                       kb(preview.need) + ", journal " + kb(preview.need_journal) + (preview.note == 1 ? ", based on SD card save" : "") +
+                       "): the game may close when it saves. Press X to expand it (it asks first), + to start anyway, or choose another donor title.";
+            } else if (preview.small == 2) {
+                head = "Required save size unknown";
+                body = "No control metadata or SD save found. Saving into " + preview.name +
+                       (preview.save ? " (" + kb(preview.save) + ", journal " + kb(preview.journal) + ")" : std::string{}) +
+                       " may close the game with an error if it is too small. Press X to expand (it asks first) to " + std::to_string(preview.need >> 20) + " MB (journal " +
+                       std::to_string(preview.need_journal >> 20) + " MB), + to start anyway, or choose another donor title.";
+            } else if (!preview.services.empty()) {
+                head = "Missing donor service permissions";
+                body = preview.name + " lacks permissions for: " + preview.services +
+                       ". Enable Service stand-in, press + to start anyway, or choose another donor title.";
+            } else if (preview.bits_unknown) {
+                head = "Donor architecture unknown";
+                body = "Could not verify if " + preview.name +
+                       " is 32-bit. Starting a 32-bit game over a 64-bit donor will close with an error on launch (nothing is damaged).";
+            } else if (preview.standin_old) {
+                head = "Outdated standin.nso on SD card";
+                body = "Copy standin.nso from this release's zip to /nx2-flow/ (separate from nx2-flow.nro). This game can still start.";
+            }
+            if (!head.empty()) {
+                top += DrawBanner(c, font, rx, top, rw, head, body) + 10;
+            } else {
+                const std::string line = preview.self ? "Runs in place of: " + preview.name + " (own installed copy)"
+                                         : (preview.random ? "Runs in place of (random): " : "Runs in place of: ") + preview.name +
+                                               (game->kind == 4 || game->kind == 1
+                                                    ? (preview.bits == 64 ? " (64-bit)" : preview.bits == 32 ? " (32-bit)" : "")
+                                                    : "") +
+                                               (preview.card_out ? " (game card not inserted; start from HOME)" : "");
+                font.Draw(c, rx + 6, top + 18, font.Truncate(line, 16, rw - 12), 16, preview.self ? kColAccent : kColTextDim);
+                top += 32;
+            }
+            if (lfs.usable && preview.ok && !preview.self && standin_on(Value(game_cfg, "standin"), game->kind ? game->kind : 1)) {
+                // (said where it is seen: the one thing to change when a game closes as it starts)
+                c.FillRoundRect(rx, top, rw, 32, 8, kColWarnBg);
+                font.Draw(c, rx + 14, top + 21,
+                          font.Truncate("If the game closes with an error on launch, set Service stand-in to Off and start again.", 15, rw - 28),
+                          15, kColWarnText);
+                top += 40;
+            }
         }
     }
-    if (sheet_layered && lfs.usable && preview.ok && !preview.self &&
-        standin_on(Value(game_cfg, "standin"), game->kind ? game->kind : 1)) {
-        // (said where it is seen: the one thing to change when a game closes as it starts)
-        c.FillRoundRect(x + 28, top, w - 56, 32, 8, kColWarnBg);
-        font.Draw(c, x + 42, top + 21,
-                  font.Truncate("If the game closes with an error on launch, set Service stand-in to Off and start again.", 15, w - 84),
-                  15, kColWarnText);
-        top += 40;
-    }
-    // (as many rows as fit above the help's two lines and the facts at the bottom; the rest scroll)
-    // (the screen before a start: its button stays at the bottom, out of the list, so that the rows show from the first one
-    // whatever warning is over them. It is still the last place the focus goes to: Down from the last row)
-    const bool button = sheet_layered && !rows.empty() && rows.back().primary;
+
+    const std::vector<Row> rows = SheetPage();
+    // (the Start page's button stays at the bottom, out of the list, so that the rows show from the first one whatever warning is
+    // over them. It is still the last place the focus goes to: Down from the last row)
+    const bool button = !rows.empty() && rows.back().primary;
     std::vector<Row> list = rows;
     if (button) {
         list.pop_back();
     }
+    const bool facts_shown = sheet_cat == kCatTrouble;
     const int button_y = y + h - 16 - kRowH;
-    const int bottom = button ? button_y - 6 : sheet_layered ? y + h - 14 : y + h - 124; // (no facts at the bottom before a start)
-    const int visible = std::max(3, (bottom - top - 58) / (kRowH + kRowGap));
-    const bool on_button = button && sheet_cursor >= static_cast<int>(list.size());
-    DrawRows(c, x + 28, top, w - 56, list, on_button ? -1 : sheet_cursor, visible);
+    const int bottom = button ? button_y - 6 : facts_shown ? y + h - 124 : y + h - 14;
+    const int visible = std::max(2, (bottom - top - 58) / (kRowH + kRowGap));
+    const int cursor = sheet_on_cats ? -1 : sheet_cursor;
+    const bool on_button = button && cursor >= static_cast<int>(list.size());
+    DrawRows(c, rx, top, rw, list, on_button ? -1 : cursor, visible);
     if (button) {
-        DrawRows(c, x + 28, button_y, w - 56, std::vector<Row>{rows.back()}, on_button ? 0 : -1, 1);
+        DrawRows(c, rx, button_y, rw, std::vector<Row>{rows.back()}, on_button ? 0 : -1, 1);
     }
-    const int shown = visible > 0 ? std::min(static_cast<int>(list.size()), visible) : static_cast<int>(list.size());
-    if (sheet_cursor < static_cast<int>(rows.size())) {
-        DrawHelp(c, x + 34, top + shown * (kRowH + kRowGap) + 12, w - 68, rows[sheet_cursor].help);
+    const int shown = std::min(static_cast<int>(list.size()), visible);
+    const int help_at = sheet_on_cats || sheet_cursor >= static_cast<int>(rows.size()) ? -1 : sheet_cursor;
+    if (help_at >= 0) {
+        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 12, rw - 12, rows[help_at].help);
+    }
+    if (facts_shown) {
+        // Where the game's things are on the card.
+        c.FillRect(rx, y + h - 124, rw, 1, kColLine);
+        const std::string folder = game->Folder();
+        const bool has_crash = Exists(folder + "/crash.txt");
+        const auto there = [&](const std::string& path, const char* yes, const char* no) {
+            return path + "   " + (Exists(path) ? yes : no);
+        };
+        const std::pair<const char*, std::string> facts[] = {
+            {"Folder", folder + "/"},
+            {"Log", there(folder + "/log.txt", "", "(none yet)")},
+            {"Crash report", there(folder + "/crash.txt", "(crash recorded - attach to bug reports)", "(none)")},
+            {"Saved data", there(SlotDir(*game, SlotInUse()), "", "(none yet)")},
+            {"File", game->path + "   " + HumanSize(game->size)},
+        };
+        int fy = y + h - 102;
+        for (int k = 0; k < 5; ++k) {
+            const auto& [label, value] = facts[k];
+            font.Draw(c, rx + 6, fy, label, 15, kColTextDim);
+            const u32 val_col = (k == 2 && has_crash) ? kColWarnText : kColText;
+            font.Draw(c, rx + 6 + 130, fy, font.TruncateFront(value, 15, rw - 12 - 130), 15, val_col);
+            fy += 22;
+        }
     }
 
-    const int id = sheet_cursor < static_cast<int>(rows.size()) ? rows[sheet_cursor].id : -1;
-    const bool arrows = sheet_cursor < static_cast<int>(rows.size()) && rows[sheet_cursor].arrows;
-    const bool opens = id == kSheetSaves || id == kSheetAdvanced || id == kSheetViewLog || id == kSheetPlace;
-    if (sheet_layered) {
-        if (id == kSheetGo) {
-            if (preview.ok && preview.small) {
-                DrawHints(c, {{"A", "Start Game"}, {"Y", "Expand save"}, {"B", "Back"}}, 0);
-            } else {
-                DrawHints(c, {{"A", "Start Game"}, {"B", "Back"}}, 0);
-            }
-            return;
-        }
-        std::vector<std::pair<const char*, const char*>> hints = {{"+", "Start Game"}};
-        if (opens) {
-            hints.push_back({"A", "Open"});
-        } else if (arrows) {
-            hints.push_back({"< >", "Change"});
-        }
-        if (preview.ok && preview.small) {
-            hints.push_back({"Y", "Expand save"});
-        }
-        hints.push_back({"B", "Back"});
+    std::vector<std::pair<const char*, const char*>> hints;
+    if (sheet_on_cats) {
+        hints = {{"A", "Open"}, {"+", "Start game"}, {"B", "Close"}};
         DrawHints(c, hints, 0);
         return;
     }
-    // Where the game's things are on the card.
-    c.FillRect(x + 28, y + h - 124, w - 56, 1, kColLine);
-    const std::string folder = game->Folder();
-    const bool has_crash = Exists(folder + "/crash.txt");
-    const auto there = [&](const std::string& path, const char* yes, const char* no) {
-        return path + "   " + (Exists(path) ? yes : no);
-    };
-    const std::pair<const char*, std::string> facts[] = {
-        {"Folder", folder + "/"},
-        {"Log", there(folder + "/log.txt", "", "(none yet)")},
-        {"Crash report", there(folder + "/crash.txt", "(crash recorded - attach to bug reports)", "(none)")},
-        {"Saved data", there(SlotDir(*game, SlotInUse()), "", "(none yet)")},
-        {"File", game->path + "   " + HumanSize(game->size)},
-    };
-    int fy = y + h - 102;
-    for (int k = 0; k < 5; ++k) {
-        const auto& [label, value] = facts[k];
-        font.Draw(c, x + 34, fy, label, 15, kColTextDim);
-        const u32 val_col = (k == 2 && has_crash) ? kColWarnText : kColText;
-        font.Draw(c, x + 34 + 130, fy, font.TruncateFront(value, 15, w - 68 - 130), 15, val_col);
-        fy += 22;
+    const int id = help_at >= 0 ? rows[help_at].id : -1;
+    const bool arrows = help_at >= 0 && rows[help_at].arrows;
+    const bool opens = id == kSheetAdvanced || id == kSheetViewLog || id == kSheetPlace || id == kSheetCheck;
+    if (id == kSheetGo) {
+        hints.push_back({"A", "Start game"});
+    } else {
+        if (opens) {
+            hints.push_back({"A", "Open"});
+        } else if (id == kSheetSaves) {
+            hints.push_back({"< >", "Slot"});
+            hints.push_back({"A", "Manage"});
+        } else if (arrows) {
+            hints.push_back({"< >", "Change"});
+        }
+        hints.push_back({"+", "Start game"});
     }
-    std::vector<std::pair<const char*, const char*>> hints;
-    if (opens) {
-        hints.push_back({"A", "Open"});
-    } else if (arrows) {
-        hints.push_back({"< >", "Change"});
+    if (sheet_cat == kCatStart && layered && preview.ok && preview.small) {
+        hints.push_back({"X", "Expand save"});
     }
-    if (game->form == Game::Form::Nup || NupDup(*game)) {
-        hints.push_back({"X", "Check file"});
-    }
-    hints.push_back({"B", "Back"});
-    DrawHints(c, hints);
+    hints.push_back({"L R", "Category"});
+    hints.push_back({"B", "Categories"});
+    DrawHints(c, hints, 0);
 }
 
 void App::DrawHealth(Canvas& c) {
@@ -7393,8 +7957,21 @@ bool App::SelectRow(std::string_view label) {
         return false;
     };
     switch (mode) {
-    case Mode::Sheet:
-        return pick(SheetRows(), sheet_cursor);
+    case Mode::Sheet: {
+        // (in any category: that one shown)
+        const int was_cat = sheet_cat;
+        for (const Row& row : SheetRows()) {
+            if (row.label == label || row.label.rfind(label, 0) == 0) {
+                sheet_cat = row.cat;
+                sheet_on_cats = false;
+                if (pick(SheetPage(), sheet_cursor)) {
+                    return true;
+                }
+            }
+        }
+        sheet_cat = was_cat;
+        return false;
+    }
     case Mode::Advanced:
         return pick(AdvancedRows(), advanced_cursor);
     case Mode::Saves:

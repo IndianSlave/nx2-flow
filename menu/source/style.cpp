@@ -448,6 +448,7 @@ bool ParseStyle(const std::string& text, Style& out) {
             const Reader n{ctx, nav};
             out.navigation = n.Str("type", "line");
             out.columns = std::max(1, static_cast<int>(n.Num("columns", 1)));
+            out.select = n.Str("select", "");
             JS_FreeValue(ctx, nav);
         } else {
             JS_FreeValue(ctx, nav);

@@ -7,11 +7,13 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "covers.h"
 #include "diagnostics.h"
 #include "extract.h"
 #include "library.h"
@@ -88,7 +90,7 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting };
+                      Place, PickFolder, Files, Cutting, Zoom };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -102,6 +104,7 @@ private:
         bool check{};  // Marked as the one in use.
         bool primary{}; // The action of its screen: a button in the accent colour, its label in the middle.
         int id{-1};    // Which row it is (a game's options: SheetRow), where some are left out.
+        int cat{};     // (a game's options: the category it is listed under, SheetCat)
     };
 
     void LoadSettings();
@@ -111,7 +114,9 @@ private:
     Game* Selected();
 
     Request UpdateShelf(const Input& in);
-    void UpdateSheet(const Input& in);
+    Request UpdateSheet(const Input& in);
+    /// The game started from its options (+, or the Start page's button).
+    Request SheetStart();
     void UpdateAdvanced(const Input& in);
     void UpdateSaves(const Input& in);
     void UpdateSettings(const Input& in);
@@ -216,7 +221,17 @@ private:
     void FinishCutting(const Parts::Progress& p);
     void DrawCutting(SwitchFrontend::Ui::Canvas& c);
 
-    void OpenSheet();
+    /// A game's options, on a category (SheetCat); `on_start`: the focus on its Start button.
+    void OpenSheet(int cat = 0, bool on_start = false);
+    /// The rows of the category shown, of all SheetRows().
+    std::vector<Row> SheetPage();
+    /// The categories that have rows, in their order (SheetCat).
+    std::vector<int> SheetCats();
+    void StepSheetCat(int dir);
+    /// The game's patch folders (its own exefs_patches/, and kaiHEN's for a start through LayeredFS), read again.
+    void LookAtPatches();
+    /// A patch folder turned on (the others of its group off) or off.
+    void SwitchPatch(bool kaihen, int index);
     void OpenLogViewer(bool crash);
     void OpenPicker();
     void PickerLook();
@@ -445,6 +460,12 @@ private:
 
     // A game's options, its advanced ones, and its slots of saved data.
     int sheet_cursor{};
+    int sheet_cat{};          // (the category shown)
+    bool sheet_on_cats{};     // (the focus on the list of categories, not on the rows)
+    Mode sheet_back{Mode::Shelf}; // (where B goes from them: the shelf, or the game's case brought forward)
+    std::vector<PatchFolder> patch_folders;  // (the game's own exefs_patches/)
+    std::vector<PatchFolder> kaihen_patches; // (kaiHEN's /kaihen/exefs_patches/, for a start through LayeredFS)
+    std::vector<std::string> build_ids;      // (the game's modules', when its exefs/ is on the card)
     int advanced_cursor{};
     Settings game_cfg;
     std::vector<std::string> mod_sets;
@@ -498,7 +519,7 @@ private:
     // menu.cfg's "whole": a game started through LayeredFS gets romfs.whole (its romfs.bin served as the whole RomFS, by a kaiHEN
     // fork) unless its game.cfg says otherwise. On unless it says "off" (nx2-layered's default too).
     bool whole_romfs{true};
-    // The screen before a start through LayeredFS (sheet_layered): what the start would do, asked again when a setting changes;
+    // What a start through LayeredFS would do (the options' Start page says it), asked again when a setting changes;
     // and whether it was passed (its Start pressed), so that the start goes on without it.
     Platform::LayeredPreview preview;
     bool prestart_passed{};
@@ -532,8 +553,24 @@ private:
     std::vector<bool> left_fits;            // Which of them can take the game: empty, or without the parts it has.
     int left_cursor{};
     int pick_cursor{};
-    // The game's options shown for its start through LayeredFS only (from the game card message).
-    bool sheet_layered{};
+    // A game chosen on a shelf that goes from side to side (a style whose A brings it forward, as WiiFlow's): its case drawn large,
+    // and two buttons, Start and Options (zoom_focus 0 and 1). zoom eases to 1, and back to 0 when it is put back (zoom_out).
+    bool ZoomStyle() const;
+    /// A on a game: brought forward, in a style that does it; else started.
+    Request ChooseGame(Game& game);
+    void OpenZoom();
+    Request UpdateZoom(const Input& in);
+    Request ZoomAt(int x, int y);
+    void DrawZoom(SwitchFrontend::Ui::Canvas& c);
+    float zoom{};
+    bool zoom_out{};
+    int zoom_focus{};
+    float zoom_flip{};
+    bool zoom_flipped{};
+    float zoom_x0{}, zoom_y0{}, zoom_x1{}, zoom_y1{}; // (where the case was on the shelf as it was chosen)
+    std::string zoom_mods;                            // (what is on of its mods, said beside it)
+    /// What the shelf shows of a game (its cover, its icon, its facts on its back); `held` keeps its cover until it is drawn.
+    SwitchFrontend::Ui::ShelfItem ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held);
     // The duplicates screen: each file, the game folder it repeats, whether it is marked.
     struct Dup {
         Game file;

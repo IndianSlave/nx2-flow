@@ -154,6 +154,12 @@ def main():
         open(os.path.join(folder, slot, 'progress.bin'), 'wb').write(slot.encode() * 4000)
         open(os.path.join(folder, slot, 'profile', 'settings.bin'), 'wb').write(b'pretend' * 100)
     open(os.path.join(folder, 'game.cfg'), 'w', newline='\n').write('save=second run\n')
+    # and its patches: a frame rate one on, two resolutions (one on: only one of them at a time), one turned off
+    build = '0123456789abcdef0123456789abcdef01234567'
+    for sub, name in (('60fps', build + '.ips'), ('1080p', build + '.ips'), ('1440p', build + '.ips.off'),
+                      ('no-blur', build + '.ips.off')):
+        os.makedirs(os.path.join(folder, 'exefs_patches', sub), exist_ok=True)
+        open(os.path.join(folder, 'exefs_patches', sub, name), 'wb').write(b'PATCH' + b'EOF')
     # pretend homebrew programs in /switch/, as the homebrew menu lists them: an NRO header, then its assets (icon, NACP)
     for k, (name, author, version) in enumerate([('Pocket Tracker', 'Ada Byte', '1.4.2'), ('Retro Arcade', 'Pixel Club', '0.9.0'),
                                                  ('Save Keeper', 'Dot Matrix', '2.1.0')]):

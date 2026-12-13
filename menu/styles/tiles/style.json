@@ -4,7 +4,8 @@
   "description": "Square tile strip over hero artwork.",
   "endless": false,
   "navigation": {
-    "type": "line"
+    "type": "line",
+    "select": "start"
   },
   "theme": "dark",
   "colors": {

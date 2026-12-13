@@ -169,6 +169,29 @@ std::vector<std::string> ModSets(const Game& game);
 std::vector<std::string> SaveSlots(const Game& game);
 /// Where a slot's data is, as a path of the card. "" and "default" are <game folder>/save.
 std::string SlotFolder(const Game& game, const std::string& slot);
+/// A folder of IPS patches for a game's modules (<exefs_patches>/<name>/, or the files straight in exefs_patches/: `name`
+/// empty), as a game's options switch it. A patch is a file named <build id>.ips or .ips32; one turned off has ".off" after
+/// that, since the game loader and kaiHEN take only names that end in .ips or .ips32 (a folder's own name doesn't matter
+/// to either: both read every folder in exefs_patches/).
+struct PatchFolder {
+    std::string name;
+    std::string path;      // (a path of the card)
+    int on{}, off{};       // (its patch files, on and off)
+    int matching{-1};      // (of them, those named for one of the game's modules; -1: the game's modules aren't known)
+    std::string group;     // (only one folder of a group is on at a time: its group.txt, else what its name tells ("frame
+                           // rate": "fps" in it; "resolution": 720p, 1080p, 1440p, 4k...); empty: none)
+};
+/// The patch folders of an exefs_patches folder, by name (with `loose`: the files straight in it first, when there are any).
+/// `build_ids`: the game's modules' build ids (hex, lower case), to count what is named for them; empty when not known.
+std::vector<PatchFolder> PatchFolders(const std::string& patches_dir, const std::vector<std::string>& build_ids, bool loose);
+/// Every patch file of a folder turned on or off (renamed: "X.ips" and "X.ips.off"). False, with why, when one couldn't be.
+bool SwitchPatches(const PatchFolder& folder, bool on, std::string& why);
+/// Whether a patch file's name is for a module of this build id (as the game loader and kaiHEN match them: its hex digits,
+/// the id's zeros at its end left out or not).
+bool PatchNameFits(const std::string& file, const std::string& build_id);
+/// The build ids of a game folder's modules (exefs/main, subsdk0-9, sdk), hex and lower case; empty when it has no exefs/.
+std::vector<std::string> GameBuildIds(const Game& game);
+
 /// A name as a slot may have it: letters, digits, spaces, "-", "_" and ".", at most 32 of
 /// them, and not "default". Empty when nothing usable is left of what was typed.
 std::string CleanSlotName(const std::string& typed);

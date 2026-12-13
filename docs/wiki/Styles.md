@@ -155,6 +155,7 @@ range are clamped.
 | `endless` | bool | `true`; `false` in grids | left and right wrap round from the last game to the first. Only when Settings > Endless shelf is on and there are 2+ games. When the key is left out, a style with `"navigation": {"type": "grid"}` or `"arrange"` gets `false` |
 | `navigation.type` | string | `"line"` | `"line"`: left and right move one game. `"grid"`: up and down move a row, left and right one game. `"vertical"`: up, down, left and right all move one game |
 | `navigation.columns` | number | `1` | games per row for `"grid"` (min 1); passed to the layout as `ctx.columns` |
+| `navigation.select` | string | `"zoom"` in a line; `"start"` otherwise | what **A** on a game does: `"zoom"` brings it forward, its case large with a Start and an Options button (as WiiFlow); `"start"` starts it at once. Never `"zoom"` in an arranged style. The built-in Front, Home, Showcase, Super and Tiles say `"start"` |
 | `arrange` | object | none | when present, the games sit on pages of places that the user arranges by hand (below). Replaces `navigation` |
 | `arrange.columns` | number | `4` | places across a page, 1..12 |
 | `arrange.rows` | number | `3` | places down a page, 1..8 |

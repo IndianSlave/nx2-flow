@@ -369,10 +369,38 @@ int main(int argc, char** argv) {
     run.Press({}, 240);
     run.Press(Key('R'), 2, 90);
     run.Shot("01-shelf");
-    // the screen before a start through LayeredFS (ZR), with what it says of the title's save; B back to the shelf
+    // A on a game: brought forward, as WiiFlow does, with its Start and Options buttons; halfway there, then there
+    run.Press(Key('a'), 6);
+    run.Shot("01a-zoom-moving");
+    run.Press({}, 60);
+    run.Shot("01a-zoom");
+    run.Press(Key('R'), 20);
+    run.Shot("01a-zoom-options-focused");
+    run.Press(Key('a'), 30); // (its options, over it; Y closes them, back to it)
+    run.Shot("01a-zoom-options-open");
+    run.Press(Key('y'), 30);
+    run.Press(Key('x'), 60);
+    run.Shot("01a-zoom-flipped");
+    run.Press(Key('b'), 60);
+    run.Shot("01a-zoom-back");
+    // the options on their Start page (ZR), with what a start through LayeredFS would do; Y back to the shelf
     run.Act("start_settings", 30);
     run.Shot("01b-start-settings");
-    run.Press(Key('b'), 30);
+    // a Switch game through the game loader: CPU cores on six, then all back as it was
+    run.ToRow("Start with", 10);
+    run.Press(Key('R'), 2, 10);
+    run.ToRow("CPU cores", 10);
+    run.Press(Key('R'), 10);
+    run.Shot("01c-options-performance");
+    run.Press(Key('R'), 10);
+    // its overlay's choices: the panel's opacity, one step and back
+    run.ToRow("Panel opacity", 10);
+    run.Press(Key('R'), 10);
+    run.Shot("01d-options-overlay");
+    run.Press(Key('L'), 10);
+    run.ToRow("Start with", 10);
+    run.Press(Key('L'), 2, 10);
+    run.Press(Key('y'), 30);
     // the endless shelf: left past the first game, the last ones come on that side; then back
     run.Press(Key('L'), 4, 30);
     run.Press({}, 60);
@@ -398,10 +426,21 @@ int main(int argc, char** argv) {
     run.Act("options");
     run.Shot("05-options");
     run.ToRow("Mods", 10);
+    run.Shot("05b-options-mods");
     run.Press(Key('a'));
     run.ToRow("Mod set", 10);
     run.Press(Key('R'));
     run.Shot("06-options-changed");
+    // a patch of a group turned on: the other of the group goes off (one resolution at a time)
+    run.ToRow("Patch: 1440p", 10);
+    run.Press(Key('a'), 20);
+    run.Shot("06b-options-patch-group");
+    run.Wait();
+    // B: the focus to the categories; down one, and in again
+    run.Press(Key('b'), 20);
+    run.Press(Key('D'), 20);
+    run.Shot("06c-options-categories");
+    run.Press(Key('a'), 20);
 
     // its slots of saved data
     run.ToRow("Saved data", 10);
@@ -437,6 +476,10 @@ int main(int argc, char** argv) {
     run.Wait();
     run.Press(Key('b'));
 
+    // set to Game loader so launch hands over the NUP (and the advanced options, the game loader's, are listed)
+    run.ToRow("Start", 10);
+    run.Press(Key('R'), 2, 10);
+    run.Shot("20a-options-game-loader");
     // the advanced options, behind their warning
     run.ToRow("Advanced", 10);
     run.Press(Key('a'), 30);
@@ -450,10 +493,10 @@ int main(int argc, char** argv) {
     run.Shot("19-advanced-set");
     run.Press(Key('b'));
     run.Shot("20-options-advanced-set");
-    run.ToRow("Start", 10); // set to Game loader so launch hands over the NUP
-    run.Press(Key('R'), 2, 10);
-    run.Press(Key('b'));
-    // what starting the game would hand over
+    run.Press(Key('y'));
+    // what starting the game would hand over: A brings it forward, A on Start
+    run.Press(Key('a'), 30);
+    run.Shot("20b-zoom-game-loader");
     run.Press(Key('a'), 1);
     std::printf("launch: kind %d, nup \"%s\", room \"%s\"\n", static_cast<int>(run.last.kind), run.last.nup.c_str(), run.last.room.c_str());
     // and back to automatic, with X
@@ -468,7 +511,8 @@ int main(int argc, char** argv) {
     run.Press(Key('x'), 30);
     run.Wait();
     run.Press(Key('b'));
-    run.Press(Key('b'));
+    run.Press(Key('y'));
+    run.Press(Key('a'), 30);
     run.Press(Key('a'), 1);
     std::printf("launch: kind %d, nup \"%s\", room \"%s\"\n", static_cast<int>(run.last.kind), run.last.nup.c_str(), run.last.room.c_str());
 
@@ -557,6 +601,7 @@ int main(int argc, char** argv) {
     run.Press(Key('L'), 8, 30);
     run.Press(Key('R'), 90);
     run.Shot("40-shelf-light");
+    run.Act("select:0400f00000001000", 60); // (set to the game loader above: its options have Advanced)
     run.Act("options");
     run.Shot("41-options-light");
     run.ToRow("Saved data", 10);
@@ -567,7 +612,7 @@ int main(int argc, char** argv) {
     run.Press(Key('a'), 30);
     run.Shot("43-advanced-warning-light");
     run.Press(Key('b'));
-    run.Press(Key('b'));
+    run.Press(Key('y'));
     run.Act("transfer");
     run.Shot("44-transfer-light");
     run.Press(Key('b'));
@@ -615,7 +660,7 @@ int main(int argc, char** argv) {
     run.Press(Key('x'), 30);
     run.Shot("46-health-ok");
     run.Press(Key('b'));
-    run.Press(Key('b'));
+    run.Press(Key('y'));
 
     // container health check: oversized zstd warning + pre-launch confirmation dialog
     const std::string warn_card = std::string{argv[1]} + "/health_warn";
@@ -701,7 +746,8 @@ int main(int argc, char** argv) {
     warn.Press(Key('x'), 30);
     warn.Shot("47-health-zstd-warning");
     warn.Press(Key('b'));
-    warn.Press(Key('b'));
+    warn.Press(Key('y'));
+    warn.Press(Key('a'), 30); // (brought forward, then Start)
     warn.Press(Key('a'), 30);
     warn.Shot("48-launch-warning");
 
@@ -713,6 +759,12 @@ int main(int argc, char** argv) {
     scripts.app.Start();
     scripts.Press({}, 60);
     scripts.Press(Key('R'), 2, 90);
+    // a game brought forward as its layout.js drew it: from the place it had
+    scripts.Press(Key('a'), 8);
+    scripts.Shot("50a-script-zoom-moving");
+    scripts.Press({}, 60);
+    scripts.Shot("50a-script-zoom");
+    scripts.Press(Key('b'), 60);
     for (int k = 0; k < 25; ++k) {
         char name[64];
         std::snprintf(name, sizeof name, "50-script-%02d", k);
