@@ -841,7 +841,7 @@ static void holder_init_watched(void *holder, void *event) {
 }
 static void link_watched(void *mw, void *holder) {
     real_link(mw, holder);
-    if (holder && holder == notif_holder) {
+    if (holder && holder == notif_holder && mw != notif_mw) {  // (linked anew on every wait: said once)
         notif_mw = mw;
         nx2_log("[overlay] the game's thread for the system's messages waits on %p: a console mode chosen in the menu reaches it\n", mw);
     }

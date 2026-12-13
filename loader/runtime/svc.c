@@ -864,10 +864,23 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     // (Known by its requests, not by the session's name, which isn't always the same (the 120 Hz build of 2026-12-12 looked for
     // "appletOE." and never saw it): the display opened first (OpenDisplay, type 117, three words: its name and a notification's
     // number), then 317 on the same session with the same name.)
-    static u32 vi2_opened_on;
-    static u64 vi2_opened_name;
-    if (nx2_compat && type == 117 && (rd32(m + 4) & 0x3FF) == 3 && starts(module, "compat")) vi2_opened_on = h, vi2_opened_name = rd64(m + 8);
-    const int vi2_rates = nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6 && h == vi2_opened_on && rd64(m + 8) == vi2_opened_name;
+    // (nnCompat sends requests of that shape to other services too: the last eight are kept, not one; with one, the display's
+    // was gone by the time of its 317, 2026-12-12)
+    static u32 vi2_opened_on[8], vi2_opened_next;
+    static u64 vi2_opened_name[8];
+    if (nx2_compat && type == 117 && (rd32(m + 4) & 0x3FF) == 3 && starts(module, "compat")) {
+        const u32 k = __atomic_fetch_add(&vi2_opened_next, 1, __ATOMIC_RELAXED) % 8;
+        vi2_opened_on[k] = h, vi2_opened_name[k] = rd64(m + 8);
+    }
+    int vi2_rates = 0;
+    if (nx2_compat && type == 317 && (rd32(m + 4) & 0x3FF) == 6) {
+        for (u32 k = 0; k < 8; k++)
+            if (vi2_opened_on[k] == h && vi2_opened_name[k] == rd64(m + 8)) vi2_rates = 1;
+        static u32 said317;
+        if (!vi2_rates && __atomic_fetch_add(&said317, 1, __ATOMIC_RELAXED) < 4)
+            nx2_log("[vi2] a request 317 of six words, not taken for the display's: %s (handle %x) from %s+%x: %x %x %x\n", who, (u64)h, module,
+                    off, rd64(m + 8), rd64(m + 16), rd64(m + 24));
+    }
     if (vi2_rates) {
         nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8), nx2_vi2_compat_allowed = rd64(m + 16);
         nx2_log("[vi2] nnCompat sets the display's refresh rates (session %x, display %x): allowed %x of %x\n", (u64)h, nx2_vi2_display,
