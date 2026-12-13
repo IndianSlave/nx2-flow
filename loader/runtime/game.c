@@ -107,12 +107,17 @@ static struct {
     u64 toc_size, ndirs, nfiles, children_at, pool_size;
     u32 npackages;
     const u8 *packages, *dirs, *files, *pool;
+    int nsp;  // (an NSP read in place, nsp.c: its table made in memory, its reads there)
 } nup;
 static u32 nup_lock;
+int nx2_nsp_named(const char *path);
+int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc, u64 *toc_size, u32 *npackages, u64 *size);
+u32 nx2_nsp_read(u64 at, void *to, u64 size);
 
 // so many of the file's bytes, from a place in it: 0, or the file system's word for what went wrong
 // (called from game threads and the unpacker thread concurrently: raw CMIF + atomic spinlock, never libounce's SessionMgr/mutexLock)
 static u32 nup_read(u64 at, void *to, u64 size) {
+    if (nup.nsp) return nx2_nsp_read(at, to, size);
     return nx2_fs_read_parts(nup.parts, nup.nparts, &nup_lock, at, to, size);
 }
 static Nx2Lz4bCache lz4b_cache;
@@ -197,6 +202,12 @@ static s64 nup_find(u32 dir, const char *name) {
 static int nup_open(const char *path) {
     FsFileSystem *sd = fsdevGetDeviceFileSystem("sdmc");
     nup.sd = sd;
+    // (a game's NSP, and its update's NSP beside it when there is one: read in place, opened with the console's keys)
+    if (nx2_nsp_named(path)) {
+        if (nx2_nsp_build(path, "sdmc:/switch/prod.keys", &nup.toc, &nup.toc_size, &nup.npackages, &nup.size)) return -1;
+        nup.nsp = 1;
+        goto table;
+    }
     static char inner[FS_MAX_PATH];
     // The file may be kept in parts (nupparts.h says which names are one game's): what is named is the whole file, the first
     // part, or a folder that holds the parts. (A folder the console itself takes for one file, as the ones it makes for a file
@@ -245,6 +256,7 @@ static int nup_open(const char *path) {
         nx2_log("[game] its table of contents (%u KB) can't be read\n", nup.toc_size >> 10);
         return -1;
     }
+table:;
     const u32 n = r32(nup.toc + 4);
     // (Each table in turn, held inside the table of contents, and then every entry of them: nup_toc.h. The sums alone let a table
     //  that says more than there is through: 0x18 * 2^61 is 0 again, and a place past the end is read.)
@@ -1471,6 +1483,7 @@ static void setting(const char *key, char *to, u64 room) {
 // console is read slower than one written on a computer. Pieces of three sizes, from places all over the file and from places
 // each a little after the last.
 static void read_test(void) {
+    if (nup.nsp) return;  // (an NSP's reads go through nsp.c)
     FILE *t = fopen(nx2_file("readtest"), "rb");
     if (!t) return;
     char other[256] = "";

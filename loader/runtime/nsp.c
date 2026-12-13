@@ -1,0 +1,930 @@
+// A Switch game's NSP, and its update's NSP beside it, read as the loader reads a NUP file (game.c): nothing is unpacked or written.
+//
+// game.c's NUP file is a table of contents and, for each file, where its bytes are. Here a table of that same kind is made in
+// memory from the NSPs, and each file's place is a place in one of a few "streams": 0 is memory of this file's own (each package's
+// facts), and each other stream is a section of an NCA as the game would see it:
+//   - decrypted (AES-CTR, with the NCA's key: from the NSP's ticket and prod.keys' titlekek, or from the NCA's key area);
+//   - for an update, its patch over the game's RomFS ("BKTR": where each stretch of the patched RomFS is, in the patch or in the
+//     game's own NCA, and the counter each stretch of the patch was encrypted with);
+//   - and, for a RomFS kept compressed (LZ4 in blocks, with a table that says where each block of the image is), uncompressed.
+// A place is (stream << 40) + an offset in it. game.c's nup_read comes here (nx2_nsp_read) for such a file.
+// The layouts are the ones nx2-recomp's tools/nsp.py reads on a computer (and nx2-flow's menu, menu/source/extract.cpp).
+// The keys are the console's, read from sdmc:/switch/prod.keys (where the menu has them); none is in this project, none is logged.
+//
+// With an update, the game's package keeps its program and facts and has no files of its own: the update's package has the program
+// and the whole of the files as the update leaves them (its RomFS is all of the game's, its patch reading the game's own NCA).
+//
+// nx2_nsp_read runs on the game's threads: no C library there but memcpy/memset; reads are one at a time (a lock of its own).
+// Everything else runs as the loader opens the game, before the game runs.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dirent.h>
+
+#ifdef NX2_NSP_PC
+#include "nsp_pc.h"  // (the computer's test: files, AES and the log, as the console has them)
+#else
+#include <switch.h>
+#include "fs_raw.h"
+#include "nupparts.h"
+void nx2_log(const char *fmt, ...);
+void *nx2_big_alloc(u64 size, int low);
+#endif
+#include "spinlock.h"
+#include "lz4b.h"
+
+#define NONE 0xFFFFFFFFu
+#define STREAM_SHIFT 40
+#define CHUNK (1u << 20)
+
+// ---------------------------------------------------------------- the files
+typedef struct {
+#ifdef NX2_NSP_PC
+    PcFile pc;
+#else
+    Nx2FsPart parts[NUP_PARTS_MAX];
+    u32 nparts;
+#endif
+    u64 size;
+    u32 lock;
+} NspFile;
+static NspFile files[2];  // (0 the game's, 1 its update's)
+static int nfiles_open;
+
+static void *stay(u64 size) {  // (memory kept for as long as the game runs)
+    void *p = nx2_big_alloc(size ? size : 16, 1);
+    if (p) memset(p, 0, size);
+    return p;
+}
+
+static int file_open(NspFile *f, const char *path) {
+#ifdef NX2_NSP_PC
+    if (pc_open(&f->pc, path)) return -1;
+    f->size = f->pc.size;
+    return 0;
+#else
+    static NupPart found[NUP_PARTS_MAX];
+    static char inner[FS_MAX_PATH];
+    int count = nup_parts_find(path, found, NUP_PARTS_MAX);
+    if (count < 1) count = 1, snprintf(found[0].path, sizeof found[0].path, "%s", path);
+    FsFileSystem *sd = fsdevGetDeviceFileSystem("sdmc");
+    f->nparts = 0, f->size = 0;
+    for (int k = 0; k < count; k++) {
+        const char *colon = strchr(found[k].path, ':');
+        s64 size = 0;
+        if (snprintf(inner, sizeof inner, "%s", colon ? colon + 1 : found[k].path) >= (int)sizeof inner || !sd ||
+            fsFsOpenFile(sd, inner, FsOpenMode_Read, &f->parts[k].file))
+            return -1;
+        fsFileGetSize(&f->parts[k].file, &size);
+        f->parts[k].size = (u64)size, f->size += (u64)size, f->nparts++;
+    }
+    return 0;
+#endif
+}
+static void file_close(NspFile *f) {
+#ifdef NX2_NSP_PC
+    pc_close(&f->pc);
+#else
+    for (u32 k = 0; k < f->nparts; k++) fsFileClose(&f->parts[k].file);
+    f->nparts = 0;
+#endif
+}
+static u32 file_read(NspFile *f, u64 at, void *to, u64 size) {
+    if (at > f->size || size > f->size - at) return 0x2EE202u;
+#ifdef NX2_NSP_PC
+    return pc_read(&f->pc, at, to, size);
+#else
+    return nx2_fs_read_parts(f->parts, f->nparts, &f->lock, at, to, size);
+#endif
+}
+
+// ---------------------------------------------------------------- the keys
+static struct {
+    u8 header[32];
+    u8 kaek[32][16], titlekek[32][16];
+    u32 have_kaek, have_titlekek;  // (bit k: key k is there)
+    int have_header;
+} keys;
+
+static int hexval(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+static int hex_bytes(const char *s, u8 *out, int n) {
+    for (int k = 0; k < n; k++) {
+        while (*s == ' ' || *s == '\t') s++;
+        const int a = hexval(s[0]), b = a < 0 ? -1 : hexval(s[1]);
+        if (a < 0 || b < 0) return -1;
+        out[k] = (u8)(a << 4 | b), s += 2;
+    }
+    return 0;
+}
+static int keys_load(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        char *name = line, *end = eq;
+        while (*name == ' ' || *name == '\t') name++;
+        while (end > name && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        *end = 0;
+        for (char *c = name; *c; c++)
+            if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+        const char *v = eq + 1;
+        unsigned k = 0;
+        if (!strcmp(name, "header_key")) keys.have_header = !hex_bytes(v, keys.header, 32);
+        else if (sscanf(name, "key_area_key_application_%2x", &k) == 1 && k < 32 && !hex_bytes(v, keys.kaek[k], 16)) keys.have_kaek |= 1u << k;
+        else if (sscanf(name, "titlekek_%2x", &k) == 1 && k < 32 && !hex_bytes(v, keys.titlekek[k], 16)) keys.have_titlekek |= 1u << k;
+    }
+    fclose(f);
+    return keys.have_header ? 0 : -1;
+}
+
+// ---------------------------------------------------------------- PFS0 (an NSP, an ExeFS, a meta NCA's section)
+typedef struct {
+    char name[96];
+    u64 at, size;  // (at: from the PFS0's start)
+} PfsEntry;
+typedef u32 (*ReadFn)(void *ctx, u64 at, void *to, u64 size);
+static int pfs0_list(ReadFn rd, void *ctx, PfsEntry *out, int max) {
+    u8 head[16];
+    if (rd(ctx, 0, head, 16) || memcmp(head, "PFS0", 4)) return -1;
+    u32 n, strsize;
+    memcpy(&n, head + 4, 4), memcpy(&strsize, head + 8, 4);
+    if (n > 4096 || strsize > (1u << 20)) return -1;
+    const u64 tsize = (u64)n * 24 + strsize;
+    u8 *t = malloc(tsize + 1);
+    if (!t || rd(ctx, 16, t, tsize)) return free(t), -1;
+    t[tsize] = 0;
+    const u64 data = 16 + tsize;
+    int count = 0;
+    for (u32 k = 0; k < n && count < max; k++) {
+        u64 off, size;
+        u32 name;
+        memcpy(&off, t + k * 24, 8), memcpy(&size, t + k * 24 + 8, 8), memcpy(&name, t + k * 24 + 16, 4);
+        if (name >= strsize) continue;
+        snprintf(out[count].name, sizeof out[count].name, "%s", (const char *)t + (u64)n * 24 + name);
+        out[count].at = data + off, out[count].size = size, count++;
+    }
+    free(t);
+    return count;
+}
+static u32 rd_file(void *ctx, u64 at, void *to, u64 size) { return file_read((NspFile *)ctx, at, to, size); }
+
+// ---------------------------------------------------------------- NCAs and their sections
+typedef struct {
+    NspFile *file;
+    u64 base, size;  // (in its NSP)
+    u8 h[0xC00];     // (its header, decrypted)
+    u8 type, key_index;
+    u64 title;
+    u8 key[16];
+    int has_key;
+} Nca;
+
+typedef struct Sec {
+    Nca *nca;
+    u64 start, end, data_off, data_size;
+    u8 ctr[8], crypto, fs, index;
+    int sparse;
+    // an update's patch: where each stretch of the patched section is, and the counters of the patch's stretches
+    int patch;
+    struct Sec *under;
+    u64 *rv, *rp, psize;
+    u8 *rin;
+    u32 nreloc;
+    u64 *co;
+    u32 *cg, ncount;
+    // kept compressed: where each block of the image is kept, and how
+    int packed;
+    u64 *pv, *pp, usize;
+    u8 *pk;
+    u32 *ps, npack;
+} Sec;
+
+static u8 *scratch, *zin, *zout;  // (CHUNK + 32; the largest block kept, and uncompressed)
+static u32 zin_size, zout_size;
+static const Sec *z_sec;  // (the block in zout: of which section, its number)
+static u32 z_k = NONE;
+static u32 read_lock;
+
+static int nca_open(Nca *n, NspFile *f, u64 base, u64 size, const u8 (*tickets)[32], int ntickets) {
+    memset(n, 0, sizeof *n);
+    n->file = f, n->base = base, n->size = size;
+    u8 raw[0xC00];
+    if (size < 0xC00 || file_read(f, base, raw, 0xC00)) return -1;
+    Aes128XtsContext x;
+    aes128XtsContextCreate(&x, keys.header, keys.header + 16, false);
+    for (int s = 0; s < 6; s++) {
+        aes128XtsContextResetSector(&x, (u64)s, true);
+        aes128XtsDecrypt(&x, n->h + s * 0x200, raw + s * 0x200, 0x200);
+    }
+    if (memcmp(n->h + 0x200, "NCA3", 4)) return -2;
+    n->type = n->h[0x205];
+    memcpy(&n->title, n->h + 0x210, 8);
+    const u8 gen = n->h[0x206] > n->h[0x220] ? n->h[0x206] : n->h[0x220];
+    n->key_index = gen ? (u8)(gen - 1) : 0;
+    const u8 *rights = n->h + 0x230;
+    int any = 0;
+    for (int k = 0; k < 16; k++) any |= rights[k];
+    Aes128Context ecb;
+    if (any) {
+        for (int t = 0; t < ntickets; t++)
+            if (!memcmp(tickets[t], rights, 16) && n->key_index < 32 && (keys.have_titlekek >> n->key_index & 1)) {
+                aes128ContextCreate(&ecb, keys.titlekek[n->key_index], false);
+                aes128DecryptBlock(&ecb, n->key, tickets[t] + 16);
+                n->has_key = 1;
+            }
+    } else if (n->key_index < 32 && (keys.have_kaek >> n->key_index & 1)) {
+        aes128ContextCreate(&ecb, keys.kaek[n->key_index], false);
+        aes128DecryptBlock(&ecb, n->key, n->h + 0x320);
+        n->has_key = 1;
+    }
+    return 0;
+}
+
+static int sec_open(Sec *s, Nca *n, int i) {
+    memset(s, 0, sizeof *s);
+    s->nca = n;
+    u32 start, end;
+    memcpy(&start, n->h + 0x240 + i * 0x10, 4), memcpy(&end, n->h + 0x244 + i * 0x10, 4);
+    if (!end) return -1;
+    const u8 *fh = n->h + 0x400 + i * 0x200;
+    s->start = (u64)start * 0x200, s->end = (u64)end * 0x200, s->fs = fh[2], s->crypto = fh[4], s->index = (u8)i;
+    for (int k = 0; k < 8; k++) s->ctr[k] = fh[0x147 - k];  // (stored little-endian; the counter's upper half, big-endian)
+    if (fh[3] == 2) memcpy(&s->data_off, fh + 0x40, 8), memcpy(&s->data_size, fh + 0x48, 8);
+    else if (fh[3] == 3 && !memcmp(fh + 8, "IVFC", 4)) memcpy(&s->data_off, fh + 8 + 0x10 + 5 * 0x18, 8), memcpy(&s->data_size, fh + 8 + 0x10 + 5 * 0x18 + 8, 8);
+    else return -1;
+    for (int k = 0x148; k < 0x178; k++) s->sparse |= fh[k];
+    s->patch = !memcmp(fh + 0x110, "BKTR", 4) && !memcmp(fh + 0x130, "BKTR", 4);
+    u64 psize;
+    memcpy(&psize, fh + 0x180, 8);
+    s->packed = !memcmp(fh + 0x188, "BKTR", 4) && psize;
+    return 0;
+}
+
+// n bytes at pos in the section (from its start), decrypted; gen: the counter's generation in place of the section's (patches)
+static int sec_raw(const Sec *s, u64 pos, u8 *out, u64 n, int use_gen, u32 gen) {
+    while (n) {
+        const u64 abs = s->start + pos, a0 = abs & ~15ull, skip = abs - a0;
+        u64 take = n < CHUNK - skip ? n : CHUNK - skip;
+        const u64 len = (skip + take + 15) & ~15ull;
+        if (file_read(s->nca->file, s->nca->base + a0, scratch, len)) return -1;
+        if (s->crypto != 1) {
+            if (!s->nca->has_key) return -1;
+            u8 ctr[16];
+            memcpy(ctr, s->ctr, 8);
+            if (use_gen) ctr[4] = (u8)(gen >> 24), ctr[5] = (u8)(gen >> 16), ctr[6] = (u8)(gen >> 8), ctr[7] = (u8)gen;
+            const u64 block = a0 >> 4;
+            for (int k = 0; k < 8; k++) ctr[8 + k] = (u8)(block >> (56 - 8 * k));
+            Aes128CtrContext c;
+            aes128CtrContextCreate(&c, s->nca->key, ctr);
+            aes128CtrCrypt(&c, scratch, scratch, len);
+        }
+        memcpy(out, scratch + skip, take);
+        pos += take, out += take, n -= take;
+    }
+    return 0;
+}
+static u32 bisect(const u64 *a, u32 n, u64 v) {  // (the last at or before v; NONE: none)
+    u32 lo = 0, hi = n;
+    while (lo < hi) {
+        const u32 mid = lo + (hi - lo) / 2;
+        if (a[mid] <= v) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo ? lo - 1 : NONE;
+}
+static int sec_patched(const Sec *s, u64 pos, u8 *out, u64 n) {
+    while (n) {
+        const u32 k = bisect(s->rv, s->nreloc, pos);
+        if (k == NONE) return -1;
+        const u64 end = k + 1 < s->nreloc ? s->rv[k + 1] : s->psize;
+        if (end <= pos) return -1;
+        const u64 take = n < end - pos ? n : end - pos;
+        u64 src = s->rp[k] + (pos - s->rv[k]);
+        if (!s->rin[k]) {
+            if (!s->under || sec_raw(s->under, src, out, take, 0, 0)) return -1;
+        } else
+            for (u64 left = take, o = 0; left;) {
+                const u32 c = bisect(s->co, s->ncount, src);
+                if (c == NONE) return -1;
+                const u64 stop = c + 1 < s->ncount ? s->co[c + 1] : src + left;
+                const u64 part = left < stop - src ? left : stop - src;
+                if (!part || sec_raw(s, src, out + o, part, 1, s->cg[c])) return -1;
+                src += part, o += part, left -= part;
+            }
+        pos += take, out += take, n -= take;
+    }
+    return 0;
+}
+// n bytes at off in the section's data (its PFS0, or its RomFS image as it is kept)
+static int sec_data(const Sec *s, u64 off, u8 *out, u64 n) {
+    return s->patch ? sec_patched(s, s->data_off + off, out, n) : sec_raw(s, s->data_off + off, out, n, 0, 0);
+}
+// n bytes at off in the section's data as the game sees it: uncompressed
+static int sec_logical(const Sec *s, u64 off, u8 *out, u64 n) {
+    if (!s->packed) return sec_data(s, off, out, n);
+    while (n) {
+        const u32 k = bisect(s->pv, s->npack, off);
+        if (k == NONE) return -1;
+        const u64 length = (k + 1 < s->npack ? s->pv[k + 1] : s->usize) - s->pv[k], inside = off - s->pv[k];
+        if (inside >= length) return -1;
+        const u64 take = n < length - inside ? n : length - inside;
+        if (s->pk[k] == 0) {
+            if (sec_data(s, s->pp[k] + inside, out, take)) return -1;
+        } else if (s->pk[k] == 1) {
+            memset(out, 0, take);
+        } else if (s->pk[k] == 3) {
+            if (z_sec != s || z_k != k) {
+                if (s->ps[k] > zin_size || length > zout_size) return -1;
+                z_sec = NULL;
+                if (sec_data(s, s->pp[k], zin, s->ps[k]) || nx2_lz4_decompress_safe(zin, s->ps[k], zout, (size_t)length)) return -1;
+                z_sec = s, z_k = k;
+            }
+            memcpy(out, zout + inside, take);
+        } else
+            return -1;
+        off += take, out += take, n -= take;
+    }
+    return 0;
+}
+static u32 rd_sec_data(void *ctx, u64 at, void *to, u64 size) { return sec_data((const Sec *)ctx, at, to, size) ? 1 : 0; }
+
+// a table of buckets (BKTR): its entries, each `esize` bytes, handed one by one
+typedef void (*EntryFn)(void *ctx, u32 k, const u8 *e);
+static int buckets(const u8 *t, u64 tsize, u32 esize, u32 *count, EntryFn fn, void *ctx, u64 *total) {
+    if (tsize < 0x4000) return -1;
+    u32 nb;
+    memcpy(&nb, t + 4, 4), memcpy(total, t + 8, 8);
+    u32 k = 0;
+    for (u32 b = 0; b < nb; b++) {
+        const u64 at = 0x4000ull * (b + 1);
+        if (at + 0x10 > tsize) return -1;
+        u32 ne;
+        memcpy(&ne, t + at + 4, 4);
+        if (at + 0x10 + (u64)ne * esize > tsize) return -1;
+        for (u32 e = 0; e < ne; e++, k++)
+            if (fn) fn(ctx, k, t + at + 0x10 + (u64)e * esize);
+    }
+    *count = k;
+    return 0;
+}
+static void reloc_entry(void *ctx, u32 k, const u8 *e) {
+    Sec *s = ctx;
+    memcpy(&s->rv[k], e, 8), memcpy(&s->rp[k], e + 8, 8);
+    u32 in;
+    memcpy(&in, e + 16, 4);
+    s->rin[k] = in ? 1 : 0;
+}
+static void counter_entry(void *ctx, u32 k, const u8 *e) {
+    Sec *s = ctx;
+    memcpy(&s->co[k], e, 8), memcpy(&s->cg[k], e + 12, 4);
+}
+static void packed_entry(void *ctx, u32 k, const u8 *e) {
+    Sec *s = ctx;
+    memcpy(&s->pv[k], e, 8), memcpy(&s->pp[k], e + 8, 8);
+    s->pk[k] = e[16];
+    memcpy(&s->ps[k], e + 20, 4);
+}
+// The patch's two tables (where, and the counters) and the compression table, read into memory
+static int sec_load(Sec *s) {
+    const u8 *fh = s->nca->h + 0x400 + s->index * 0x200;
+    u64 total = 0;
+    if (s->patch) {
+        u64 ro, rs, so, ss;
+        memcpy(&ro, fh + 0x100, 8), memcpy(&rs, fh + 0x108, 8), memcpy(&so, fh + 0x120, 8), memcpy(&ss, fh + 0x128, 8);
+        if (rs > (64u << 20) || ss > (64u << 20)) return -1;
+        u8 *t = malloc(rs > ss ? rs : ss);
+        if (!t || sec_raw(s, ro, t, rs, 0, 0) || buckets(t, rs, 0x14, &s->nreloc, NULL, NULL, &total)) return free(t), -1;
+        s->rv = stay(8ull * s->nreloc), s->rp = stay(8ull * s->nreloc), s->rin = stay(s->nreloc);
+        if (!s->rv || !s->rp || !s->rin) return free(t), -1;
+        buckets(t, rs, 0x14, &s->nreloc, reloc_entry, s, &s->psize);
+        u32 nc = 0;
+        if (sec_raw(s, so, t, ss, 0, 0) || buckets(t, ss, 0x10, &nc, NULL, NULL, &total)) return free(t), -1;
+        s->co = stay(8ull * (nc + 1)), s->cg = stay(4ull * (nc + 1));
+        if (!s->co || !s->cg) return free(t), -1;
+        buckets(t, ss, 0x10, &nc, counter_entry, s, &total);
+        // (the tables themselves: the section's own counter; after every stretch of the patch, where they are)
+        s->co[nc] = ro, s->cg[nc] = (u32)s->ctr[4] << 24 | (u32)s->ctr[5] << 16 | (u32)s->ctr[6] << 8 | s->ctr[7];
+        s->ncount = nc + 1;
+        for (u32 k = 1; k < s->ncount; k++)  // (kept in order of place, for the search)
+            for (u32 j = k; j && s->co[j - 1] > s->co[j]; j--) {
+                const u64 a = s->co[j];
+                const u32 g = s->cg[j];
+                s->co[j] = s->co[j - 1], s->cg[j] = s->cg[j - 1], s->co[j - 1] = a, s->cg[j - 1] = g;
+            }
+        free(t);
+    }
+    if (s->packed) {
+        u64 po, ps;
+        memcpy(&po, fh + 0x178, 8), memcpy(&ps, fh + 0x180, 8);
+        if (ps > (256u << 20)) return -1;
+        u8 *t = malloc(ps);
+        if (!t || sec_data(s, po, t, ps) || buckets(t, ps, 0x18, &s->npack, NULL, NULL, &total)) return free(t), -1;
+        s->pv = stay(8ull * s->npack), s->pp = stay(8ull * s->npack), s->pk = stay(s->npack), s->ps = stay(4ull * s->npack);
+        if (!s->pv || !s->pp || !s->pk || !s->ps) return free(t), -1;
+        buckets(t, ps, 0x18, &s->npack, packed_entry, s, &s->usize);
+        free(t);
+        // (entries in order of their place in the image, as the table has them; the largest block kept, and uncompressed)
+        for (u32 k = 0; k < s->npack; k++) {
+            if (k && s->pv[k] < s->pv[k - 1]) return -1;
+            const u64 length = (k + 1 < s->npack ? s->pv[k + 1] : s->usize) - s->pv[k];
+            if (s->pk[k] == 3) {
+                if (s->ps[k] > zin_size) zin_size = s->ps[k];
+                if (length > zout_size) zout_size = (u32)length;
+            }
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- an NSP opened: its program, control and meta NCAs
+typedef struct {
+    Nca program, control, meta;
+    int has_program, has_control, has_meta;
+    Sec exefs, romfs;
+    int has_exefs, has_romfs;
+    u64 title;
+    u32 version;
+} Opened;
+
+static int nsp_open(NspFile *f, Opened *o, u64 want_meta_title) {
+    memset(o, 0, sizeof *o);
+    static PfsEntry list[64];
+    const int n = pfs0_list(rd_file, f, list, 64);
+    if (n <= 0) return -1;
+    static u8 tickets[16][32];
+    int ntickets = 0;
+    for (int k = 0; k < n && ntickets < 16; k++) {
+        const size_t len = strlen(list[k].name);
+        if (len < 4 || strcmp(list[k].name + len - 4, ".tik") || list[k].size < 0x2C0) continue;
+        u8 t[0x2C0];
+        u32 sig;
+        if (file_read(f, list[k].at, t, sizeof t)) continue;
+        memcpy(&sig, t, 4);
+        if (sig != 0x10004 || t[0x281] != 0) continue;  // (an RSA-2048 signature, and a common title key: not one tied to a console)
+        memcpy(tickets[ntickets], t + 0x2A0, 16), memcpy(tickets[ntickets] + 16, t + 0x180, 16), ntickets++;
+    }
+    for (int k = 0; k < n; k++) {
+        const size_t len = strlen(list[k].name);
+        if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
+        Nca nca;
+        const int rc = nca_open(&nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets);
+        if (rc == -2) {
+            nx2_log("[nsp] %s: its header doesn't read as an NCA3 (prod.keys' header_key isn't this console's?)\n", list[k].name);
+            return -1;
+        }
+        if (rc) continue;
+        if (nca.type == 0 && (!o->has_program || nca.size > o->program.size)) o->program = nca, o->has_program = 1;
+        else if (nca.type == 2 && !o->has_control) o->control = nca, o->has_control = 1;
+        else if (nca.type == 1 && (!want_meta_title || nca.title == want_meta_title)) o->meta = nca, o->has_meta = 1;
+    }
+    if (o->has_meta) {  // (its version: the cnmt's, in the meta NCA's PFS0)
+        Sec m;
+        PfsEntry in[4];
+        if (!sec_open(&m, &o->meta, 0) && o->meta.has_key) {
+            const int c = pfs0_list(rd_sec_data, &m, in, 4);
+            for (int k = 0; k < c; k++) {
+                const size_t len = strlen(in[k].name);
+                u8 head[12];
+                if (len > 5 && !strcmp(in[k].name + len - 5, ".cnmt") && !sec_data(&m, in[k].at, head, 12))
+                    memcpy(&o->title, head, 8), memcpy(&o->version, head + 8, 4);
+            }
+        }
+    }
+    return o->has_program ? 0 : -1;
+}
+static int nsp_sections(Opened *o) {
+    Nca *p = &o->program;
+    if (!p->has_key) {
+        nx2_log("[nsp] the program's key couldn't be had (keygen %u: prod.keys lacks its titlekek or key_area_key, or the ticket isn't there)\n",
+                (u64)p->key_index + 1);
+        return -1;
+    }
+    for (int i = 0; i < 4; i++) {
+        Sec s;
+        if (sec_open(&s, p, i)) continue;
+        if (s.sparse) {
+            nx2_log("[nsp] section %u of the program is sparse: not read here\n", (u64)i);
+            continue;
+        }
+        if (s.fs == 1 && !o->has_exefs) {
+            PfsEntry in[16];
+            const int c = pfs0_list(rd_sec_data, &s, in, 16);
+            for (int k = 0; k < c; k++)
+                if (!strcmp(in[k].name, "main")) o->exefs = s, o->has_exefs = 1;
+        } else if (s.fs == 0 && !o->has_romfs) {
+            o->romfs = s, o->has_romfs = 1;
+        }
+    }
+    return o->has_exefs ? 0 : -1;
+}
+
+// ---------------------------------------------------------------- the table of contents, made
+static struct {
+    u8 *pool;
+    u64 pool_len, pool_cap;
+    struct {
+        u32 name_off, name_len, first, count;
+    } *dirs;
+    u32 ndirs, dirs_cap;
+    struct {
+        u32 name_off, name_len;
+        u64 size, at;
+    } *files;
+    u32 nfiles, files_cap;
+    u32 *children;  // (a folder's number, or NONE ^ a file's: told apart as the table is written)
+    u32 nchildren, children_cap;
+} t;
+static int grow(void **p, u32 *cap, u32 need, u32 each) {
+    if (need <= *cap) return 0;
+    u32 c = *cap ? *cap : 256;
+    while (c < need) c *= 2;
+    void *q = realloc(*p, (size_t)c * each);
+    if (!q) return -1;
+    *p = q, *cap = c;
+    return 0;
+}
+static u32 name_put(const void *s, u32 n) {
+    if (t.pool_len + n > t.pool_cap) {
+        u64 c = t.pool_cap ? t.pool_cap : 65536;
+        while (c < t.pool_len + n) c *= 2;
+        u8 *q = realloc(t.pool, c);
+        if (!q) return NONE;
+        t.pool = q, t.pool_cap = c;
+    }
+    memcpy(t.pool + t.pool_len, s, n);
+    t.pool_len += n;
+    return (u32)(t.pool_len - n);
+}
+static u32 dir_new(const void *name, u32 len) {
+    if (grow((void **)&t.dirs, &t.dirs_cap, t.ndirs + 1, sizeof *t.dirs)) return NONE;
+    const u32 off = name_put(name, len);
+    if (off == NONE) return NONE;
+    t.dirs[t.ndirs].name_off = off, t.dirs[t.ndirs].name_len = len, t.dirs[t.ndirs].first = t.dirs[t.ndirs].count = 0;
+    return t.ndirs++;
+}
+static int child_add(u32 node) {
+    if (grow((void **)&t.children, &t.children_cap, t.nchildren + 1, 4)) return -1;
+    t.children[t.nchildren++] = node;
+    return 0;
+}
+static int file_new(const void *name, u32 len, u64 size, u64 at) {
+    if (grow((void **)&t.files, &t.files_cap, t.nfiles + 1, sizeof *t.files)) return -1;
+    const u32 off = name_put(name, len);
+    if (off == NONE) return -1;
+    t.files[t.nfiles].name_off = off, t.files[t.nfiles].name_len = len, t.files[t.nfiles].size = size, t.files[t.nfiles].at = at;
+    return child_add(NONE ^ t.nfiles++);
+}
+
+static Sec *streams[8];
+static u32 nstreams = 1;
+static u8 *facts;  // (stream 0: each package's facts, one after another)
+static u64 facts_len;
+
+static u64 stream_of(Sec *s) {
+    if (nstreams >= 8) return 0;
+    Sec *kept = stay(sizeof *kept);
+    if (!kept) return 0;
+    *kept = *s;
+    streams[nstreams] = kept;
+    return (u64)nstreams++ << STREAM_SHIFT;
+}
+
+typedef struct {
+    u32 dir;    // (the table's folder)
+    u32 entry;  // (the RomFS's folder: its place in its folder table)
+} Pending;
+
+// A package's folders: <root>/exefs with the program's files, <root>/romfs with the RomFS's (none: romfs NONE)
+static int package_tree(const char *root_name, Opened *o, Sec *romfs, u32 *root, u32 *exefs, u32 *romfs_dir) {
+    *root = dir_new(root_name, (u32)strlen(root_name));
+    *exefs = dir_new("exefs", 5);
+    *romfs_dir = romfs ? dir_new("romfs", 5) : NONE;
+    if (*root == NONE || *exefs == NONE || (romfs && *romfs_dir == NONE)) return -1;
+    t.dirs[*root].first = t.nchildren;
+    if (child_add(*exefs) || (romfs && child_add(*romfs_dir))) return -1;
+    t.dirs[*root].count = t.nchildren - t.dirs[*root].first;
+    // the program
+    const u64 ex = stream_of(&o->exefs);
+    if (!ex) return -1;
+    PfsEntry in[16];
+    const int c = pfs0_list(rd_sec_data, streams[ex >> STREAM_SHIFT], in, 16);
+    t.dirs[*exefs].first = t.nchildren;
+    for (int k = 0; k < c; k++)
+        if (file_new(in[k].name, (u32)strlen(in[k].name), in[k].size, ex + in[k].at)) return -1;
+    t.dirs[*exefs].count = t.nchildren - t.dirs[*exefs].first;
+    if (!romfs) return 0;
+    // the files: the RomFS's folders, each one's children together, in the order they are met
+    const u64 rs = stream_of(romfs);
+    if (!rs) return -1;
+    const Sec *s = streams[rs >> STREAM_SHIFT];
+    u64 h[10];
+    if (sec_logical(s, 0, (u8 *)h, 0x50)) return -1;
+    const u64 dirs_at = h[3], dirs_size = h[4], files_at = h[7], files_size = h[8], data_at = h[9];
+    if (dirs_size > (64u << 20) || files_size > (64u << 20)) return -1;
+    u8 *dt = malloc(dirs_size + 1), *ft = malloc(files_size + 1);
+    Pending *queue = NULL;
+    u32 qcap = 0, qn = 0, qi = 0;
+    int bad = !dt || !ft || sec_logical(s, dirs_at, dt, dirs_size) || sec_logical(s, files_at, ft, files_size);
+    if (!bad && !grow((void **)&queue, &qcap, 1, sizeof *queue)) queue[qn++] = (Pending){*romfs_dir, 0};
+    else bad = 1;
+    while (!bad && qi < qn) {
+        const Pending p = queue[qi++];
+        if ((u64)p.entry + 24 > dirs_size) {
+            bad = 1;
+            break;
+        }
+        u32 e[6];
+        memcpy(e, dt + p.entry, 24);  // (parent, sibling, child, first file, hash link, name's length)
+        t.dirs[p.dir].first = t.nchildren;
+        for (u32 c2 = e[2], guard = 0; c2 != NONE && !bad; guard++) {
+            u32 ce[6];
+            if ((u64)c2 + 24 > dirs_size || guard > 1000000) {
+                bad = 1;
+                break;
+            }
+            memcpy(ce, dt + c2, 24);
+            if ((u64)c2 + 24 + ce[5] > dirs_size) {
+                bad = 1;
+                break;
+            }
+            const u32 d = dir_new(dt + c2 + 24, ce[5]);
+            if (d == NONE || child_add(d) || grow((void **)&queue, &qcap, qn + 1, sizeof *queue)) {
+                bad = 1;
+                break;
+            }
+            queue[qn++] = (Pending){d, c2};
+            c2 = ce[1];
+        }
+        for (u32 f = e[3], guard = 0; f != NONE && !bad; guard++) {
+            if ((u64)f + 32 > files_size || guard > 10000000) {
+                bad = 1;
+                break;
+            }
+            u32 sibling, nlen;
+            u64 off, size;
+            memcpy(&sibling, ft + f + 4, 4), memcpy(&off, ft + f + 8, 8), memcpy(&size, ft + f + 16, 8), memcpy(&nlen, ft + f + 28, 4);
+            if ((u64)f + 32 + nlen > files_size || file_new(ft + f + 32, nlen, size, rs + data_at + off)) {
+                bad = 1;
+                break;
+            }
+            f = sibling;
+        }
+        t.dirs[p.dir].count = t.nchildren - t.dirs[p.dir].first;
+    }
+    free(dt), free(ft), free(queue);
+    return bad ? -1 : 0;
+}
+
+// a package's facts (as tools/nup.py numbers them from 1): NPDM, NACP, icon, display version, title, publisher, build id, dump name
+static int fact_put(u16 kind, const void *v, u32 n) {
+    if (!n) return 0;
+    u8 *q = realloc(facts, facts_len + 8 + n);
+    if (!q) return -1;
+    facts = q;
+    u8 *e = facts + facts_len;
+    e[0] = (u8)kind, e[1] = (u8)(kind >> 8), e[2] = e[3] = 0;
+    memcpy(e + 4, &n, 4), memcpy(e + 8, v, n);
+    facts_len += 8 + n;
+    return 0;
+}
+static int control_files(Nca *c, u8 **nacp, u32 *nacp_size, u8 **icon, u32 *icon_size) {
+    *nacp = *icon = NULL, *nacp_size = *icon_size = 0;
+    Sec s;
+    int i = 0;
+    for (; i < 4; i++)
+        if (!sec_open(&s, c, i) && s.fs == 0) break;
+    if (i == 4 || !c->has_key || s.data_size > (16u << 20)) return -1;
+    u8 *img = malloc(s.data_size);
+    if (!img || sec_data(&s, 0, img, s.data_size)) return free(img), -1;
+    u64 h[10];
+    memcpy(h, img, 0x50);
+    const u64 dirs_at = h[3], files_at = h[7], files_size = h[8], data_at = h[9];
+    u32 first;
+    if (dirs_at + 24 > s.data_size || files_at + files_size > s.data_size) return free(img), -1;
+    memcpy(&first, img + dirs_at + 12, 4);
+    int pick_icon = 0;
+    for (u32 f = first, guard = 0; f != NONE && f + 32 <= files_size && guard < 4096; guard++) {
+        const u8 *e = img + files_at + f;
+        u32 sibling, nlen;
+        u64 off, size;
+        memcpy(&sibling, e + 4, 4), memcpy(&off, e + 8, 8), memcpy(&size, e + 16, 8), memcpy(&nlen, e + 28, 4);
+        char name[64] = {0};
+        memcpy(name, e + 32, nlen < 63 ? nlen : 63);
+        if (data_at + off + size <= s.data_size && size < (1u << 24)) {
+            const int is_nacp = !strcmp(name, "control.nacp"), is_icon = !strncmp(name, "icon_", 5),
+                      english = !strcmp(name, "icon_AmericanEnglish.dat");
+            if (is_nacp && !*nacp && (*nacp = malloc(size))) memcpy(*nacp, img + data_at + off, size), *nacp_size = (u32)size;
+            if (is_icon && (!*icon || (english && !pick_icon))) {
+                free(*icon);
+                if ((*icon = malloc(size))) memcpy(*icon, img + data_at + off, size), *icon_size = (u32)size, pick_icon = english;
+            }
+        }
+        f = sibling;
+    }
+    free(img);
+    return 0;
+}
+static int package_facts(Opened *o, const char *dump_name, u64 *at, u32 *size) {
+    *at = facts_len;
+    u8 npdm[4096];
+    u32 npdm_size = 0;
+    PfsEntry in[16];
+    const int c = pfs0_list(rd_sec_data, &o->exefs, in, 16);
+    u8 build_id[32] = {0};
+    for (int k = 0; k < c; k++) {
+        if (!strcmp(in[k].name, "main.npdm") && in[k].size <= sizeof npdm && !sec_data(&o->exefs, in[k].at, npdm, in[k].size)) npdm_size = (u32)in[k].size;
+        if (!strcmp(in[k].name, "main") && in[k].size >= 0x60) sec_data(&o->exefs, in[k].at + 0x40, build_id, 32);
+    }
+    u8 *nacp = NULL, *icon = NULL;
+    u32 nacp_size = 0, icon_size = 0;
+    if (o->has_control) control_files(&o->control, &nacp, &nacp_size, &icon, &icon_size);
+    char version[17] = {0}, title[0x201] = {0}, publisher[0x101] = {0};
+    if (nacp && nacp_size >= 0x3070) {
+        memcpy(version, nacp + 0x3060, 16);
+        for (int lang = 0; lang < 16 && !title[0]; lang++)
+            memcpy(title, nacp + lang * 0x300, 0x200), memcpy(publisher, nacp + lang * 0x300 + 0x200, 0x100);
+    }
+    int bad = fact_put(1, npdm, npdm_size) || fact_put(2, nacp, nacp_size) || fact_put(3, icon, icon_size) || fact_put(4, version, (u32)strlen(version)) ||
+              fact_put(5, title, (u32)strlen(title)) || fact_put(6, publisher, (u32)strlen(publisher)) || fact_put(7, build_id, 32) ||
+              fact_put(8, dump_name, (u32)strlen(dump_name));
+    free(nacp), free(icon);
+    *size = (u32)(facts_len - *at);
+    return bad ? -1 : 0;
+}
+
+// ---------------------------------------------------------------- the update: an NSP beside the game's whose meta is the game's id + 0x800
+static const char *base_name(const char *p) {
+    const char *s = strrchr(p, '/');
+    return s ? s + 1 : p;
+}
+static int named_nsp(const char *p) {  // ("Game.nsp", or a part of one: "Game.nsp.001")
+    const char *b = base_name(p);
+    for (const char *c = b; *c; c++)
+        if (c[0] == '.' && (c[1] | 32) == 'n' && (c[2] | 32) == 's' && (c[3] | 32) == 'p' && (c[4] == 0 || c[4] == '.')) return 1;
+    return 0;
+}
+int nx2_nsp_named(const char *path) { return named_nsp(path); }
+
+static int find_update(const char *game, u64 title, char *out, size_t room, Opened *upd) {
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", game);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return -1;
+    *slash = 0;
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    u32 best = 0;
+    int found = 0;
+    const u64 want = (title & ~0xFFFull) | 0x800;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!named_nsp(e->d_name) || !strcmp(e->d_name, base_name(game))) continue;
+        const char *dot = strrchr(e->d_name, '.');
+        if (dot && strcmp(dot, ".001") && dot[1] >= '0' && dot[1] <= '9') continue;  // (of parts: only the first)
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        NspFile f;
+        memset(&f, 0, sizeof f);
+        if (file_open(&f, path)) continue;
+        Opened o;
+        const int ok = !nsp_open(&f, &o, want) && o.has_meta && o.title == want;
+        file_close(&f);
+        if (ok && (!found || o.version > best)) {
+            best = o.version, found = 1;
+            snprintf(out, room, "%s", path);
+            *upd = o;
+        }
+    }
+    closedir(d);
+    return found ? 0 : -1;
+}
+
+// ---------------------------------------------------------------- the whole: made as the game is opened
+static Opened game, update;
+static int with_update;
+
+int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
+    if (keys_load(keys_path)) {
+        nx2_log("[nsp] %s can't be read, or has no header_key: an NSP is opened with the console's keys\n", keys_path);
+        return -1;
+    }
+    nx2_log("[nsp] keys from %s: application key areas %x, title key keys %x\n", keys_path, (u64)keys.have_kaek, (u64)keys.have_titlekek);
+    scratch = stay(CHUNK + 64);  // (every read of an NCA goes through it)
+    if (!scratch) return -1;
+    if (file_open(&files[0], path)) {
+        nx2_log("[nsp] %s can't be opened\n", path);
+        return -1;
+    }
+    nfiles_open = 1;
+    if (nsp_open(&files[0], &game, 0) || nsp_sections(&game)) {
+        nx2_log("[nsp] %s: no program that can be read in it\n", path);
+        return -1;
+    }
+    if (game.has_meta && (game.title & 0xFFF) == 0x800) {
+        nx2_log("[nsp] %s is an update: the game's own NSP is what is opened (the update is found beside it)\n", path);
+        return -1;
+    }
+    const u64 title = game.has_meta ? game.title : game.program.title;
+    nx2_log("[nsp] the game %x, version %u: program NCA of %u MB, keygen %u%s\n", title, (u64)game.version, game.program.size >> 20,
+            (u64)game.program.key_index + 1, game.has_romfs && game.romfs.packed ? ", its files kept compressed" : "");
+    char upath[1024];
+    Opened u;
+    if (!find_update(path, title, upath, sizeof upath, &u)) {
+        if (file_open(&files[1], upath) || nsp_open(&files[1], &update, (title & ~0xFFFull) | 0x800) || nsp_sections(&update) || !update.has_romfs ||
+            !update.romfs.patch) {
+            nx2_log("[nsp] the update %s couldn't be read: the game is opened without it\n", upath);
+        } else {
+            nfiles_open = 2, with_update = 1;
+            nx2_log("[nsp] its update: %s, version %u\n", upath, (u64)update.version);
+        }
+    }
+    // the sections' tables
+    if (game.has_romfs && sec_load(&game.romfs)) {
+        nx2_log("[nsp] the game's RomFS tables couldn't be read\n");
+        return -1;
+    }
+    if (with_update) {
+        // (the patch reads the game's own RomFS section, as it is kept: kept for as long as the streams are)
+        Sec *under = stay(sizeof *under);
+        if (!under || !game.has_romfs) return -1;
+        *under = game.romfs;
+        update.romfs.under = under;
+        if (sec_load(&update.romfs)) {
+            nx2_log("[nsp] the update's tables couldn't be read\n");
+            return -1;
+        }
+    }
+    zin = stay(zin_size + 16), zout = stay(zout_size + 16);
+    if (!zin || !zout) return -1;
+    // the table: the game's package (its files only when there is no update), then the update's
+    u32 roots[2][3];
+    u64 meta_at[2];
+    u32 meta_size[2];
+    if (package_tree("base", &game, with_update || !game.has_romfs ? NULL : &game.romfs, &roots[0][0], &roots[0][1], &roots[0][2]) ||
+        package_facts(&game, base_name(path), &meta_at[0], &meta_size[0])) {
+        nx2_log("[nsp] the game's files couldn't be listed\n");
+        return -1;
+    }
+    if (with_update) {
+        if (package_tree("update", &update, &update.romfs, &roots[1][0], &roots[1][1], &roots[1][2]) ||
+            package_facts(&update, base_name(upath), &meta_at[1], &meta_size[1])) {
+            nx2_log("[nsp] the update's files couldn't be listed\n");
+            return -1;
+        }
+    }
+    const u32 np = with_update ? 2 : 1, nd = t.ndirs, nf = t.nfiles, nc = t.nchildren;
+    const u64 fixed = 0x30 + 0x40ull * np + 0x18ull * nd + 0x50ull * nf + 4ull * nc, pool_at = (fixed + 7) & ~7ull;
+    const u64 toc_size = (pool_at + t.pool_len + 15) & ~15ull;
+    u8 *toc = stay(toc_size);
+    if (!toc) return -1;
+    memcpy(toc, "TOC\x01", 4);
+    memcpy(toc + 4, &np, 4);
+    const u64 nd64 = nd, nf64 = nf;
+    memcpy(toc + 8, &nd64, 8), memcpy(toc + 16, &nf64, 8), memcpy(toc + 24, &pool_at, 8), memcpy(toc + 32, &t.pool_len, 8);
+    for (u32 k = 0; k < np; k++) {
+        u8 *p = toc + 0x30 + 0x40 * k;
+        const Opened *o = k ? &update : &game;
+        memcpy(p, &title, 8);
+        memcpy(p + 8, &roots[k][0], 4), memcpy(p + 12, &roots[k][1], 4), memcpy(p + 16, &roots[k][2], 4), memcpy(p + 20, &o->version, 4);
+        p[24] = (u8)k;
+        memcpy(p + 0x20, &meta_at[k], 8), memcpy(p + 0x28, &meta_size[k], 4);
+    }
+    u8 *d = toc + 0x30 + 0x40ull * np;
+    for (u32 k = 0; k < nd; k++, d += 0x18) memcpy(d, &t.dirs[k], 16);
+    for (u32 k = 0; k < nf; k++, d += 0x50) {
+        memcpy(d, &t.files[k].name_off, 4), memcpy(d + 4, &t.files[k].name_len, 4);
+        memcpy(d + 8, &t.files[k].size, 8), memcpy(d + 16, &t.files[k].at, 8), memcpy(d + 24, &t.files[k].size, 8);
+    }
+    for (u32 k = 0; k < nc; k++, d += 4) {
+        const u32 v = t.children[k] & 0x80000000u ? nd + (NONE ^ t.children[k]) : t.children[k];
+        memcpy(d, &v, 4);
+    }
+    memcpy(toc + pool_at, t.pool, t.pool_len);
+    u8 *kept_facts = stay(facts_len);
+    if (!kept_facts) return -1;
+    memcpy(kept_facts, facts, facts_len);
+    free(facts), facts = kept_facts;
+    free(t.pool), free(t.dirs), free(t.files), free(t.children);
+    memset(&t, 0, sizeof t);
+    *toc_out = toc, *toc_size_out = toc_size, *npackages = np, *size_out = (u64)nstreams << STREAM_SHIFT;
+    nx2_log("[nsp] read in place: %u folders, %u files in %u package(s); %u streams; blocks of up to %u KB kept, %u KB uncompressed\n", (u64)nd, (u64)nf,
+            (u64)np, (u64)nstreams - 1, (u64)zin_size >> 10, (u64)zout_size >> 10);
+    return 0;
+}
+
+// so many bytes from a place: 0, or not 0 (from a game's thread: no C library here)
+u32 nx2_nsp_read(u64 at, void *to, u64 size) {
+    const u64 id = at >> STREAM_SHIFT, off = at & ((1ull << STREAM_SHIFT) - 1);
+    if (!id) {
+        if (off > facts_len || size > facts_len - off) return 0x2EE202u;
+        memcpy(to, facts + off, size);
+        return 0;
+    }
+    if (id >= nstreams) return 0x2EE202u;
+    nx2_spin_lock(&read_lock);
+    const int rc = sec_logical(streams[id], off, to, size);
+    nx2_spin_unlock(&read_lock);
+    return rc ? 0x2EE202u : 0;
+}
