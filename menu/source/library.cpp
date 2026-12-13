@@ -457,6 +457,7 @@ Game ReadFolderGame(const std::string& card_path) {
     struct stat st;
     if (stat(OnCard(card_path + "/romfs.bin").c_str(), &st) == 0) {
         game.size = RomfsBytes(card_path + "/romfs.bin");
+        game.loader_folder = game.size && Exists(card_path + "/exefs/main");
         game.mtime = st.st_mtime;
         if (S_ISDIR(st.st_mode)) {
             game.note += " (romfs.bin in parts)";

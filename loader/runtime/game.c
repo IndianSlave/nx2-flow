@@ -112,6 +112,8 @@ static struct {
 static u32 nup_lock;
 int nx2_nsp_named(const char *path);
 int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc, u64 *toc_size, u32 *npackages, u64 *size);
+int nx2_folder_named(const char *path);
+int nx2_folder_build(const char *path, u8 **toc, u64 *toc_size, u32 *npackages, u64 *size);
 u32 nx2_nsp_read(u64 at, void *to, u64 size);
 
 // so many of the file's bytes, from a place in it: 0, or the file system's word for what went wrong
@@ -205,6 +207,12 @@ static int nup_open(const char *path) {
     // (a game's NSP, and its update's NSP beside it when there is one: read in place, opened with the console's keys)
     if (nx2_nsp_named(path)) {
         if (nx2_nsp_build(path, "sdmc:/switch/prod.keys", &nup.toc, &nup.toc_size, &nup.npackages, &nup.size)) return -1;
+        nup.nsp = 1;
+        goto table;
+    }
+    // (an unpacked game: a folder with exefs/ and romfs.bin, as made for LayeredFS; its files read as they are, through nsp.c)
+    if (nx2_folder_named(path)) {
+        if (nx2_folder_build(path, &nup.toc, &nup.toc_size, &nup.npackages, &nup.size)) return -1;
         nup.nsp = 1;
         goto table;
     }
@@ -1757,7 +1765,7 @@ int nx2_game_open(const char *path) {
         setting("compat", no, sizeof no);
         if (!nx2_compat && nup.nsp && (title >> 56) == 0x01 && strcmp(no, "off")) {
             nx2_compat = 1;
-            nx2_log("[game] a Switch game's NSP (%016x): run with the Switch 2's code for Switch games\n", title);
+            nx2_log("[game] a Switch game's NSP or unpacked folder (%016x): run with the Switch 2's code for Switch games\n", title);
         }
         if (nx2_compat && !strcmp(no, "off")) nx2_compat = 0, nx2_log("[game] game.cfg compat=off\n");
     }

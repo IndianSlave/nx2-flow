@@ -18,12 +18,16 @@
 // 12 bits the add-on's index, never 0). Each is a package of kind 2 with only a RomFS, as a NUP file's add-on content is; one NSP
 // may hold several. A patch of an add-on (its own update) isn't read: the add-on is given as first released.
 //
+// An unpacked game (a folder with exefs/ and romfs.bin, as nx2-flow's Unpack and nx2-layered make for LayeredFS) is read the same
+// way, as one package whose streams are its files on the card as they are (nx2_folder_build).
+//
 // nx2_nsp_read runs on the game's threads: no C library there but memcpy/memset; reads are one at a time (a lock of its own).
 // Everything else runs as the loader opens the game, before the game runs.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <sys/stat.h>
 
 #ifdef NX2_NSP_PC
 #include "nsp_pc.h"  // (the computer's test: files, AES and the log, as the console has them)
@@ -188,6 +192,7 @@ typedef struct {
 
 typedef struct Sec {
     Nca *nca;
+    NspFile *plain;  // (a file of the card read as it is: an unpacked game's romfs.bin or a file of its exefs; no NCA)
     u64 start, end, data_off, data_size;
     u8 ctr[8], crypto, fs, index;
     int sparse;
@@ -324,6 +329,7 @@ static int sec_patched(const Sec *s, u64 pos, u8 *out, u64 n) {
 }
 // n bytes at off in the section's data (its PFS0, or its RomFS image as it is kept)
 static int sec_data(const Sec *s, u64 off, u8 *out, u64 n) {
+    if (s->plain) return file_read(s->plain, off, out, n) ? -1 : 0;
     return s->patch ? sec_patched(s, s->data_off + off, out, n) : sec_raw(s, s->data_off + off, out, n, 0, 0);
 }
 // n bytes at off in the section's data as the game sees it: uncompressed
@@ -601,16 +607,24 @@ typedef struct {
     u32 entry;  // (the RomFS's folder: its place in its folder table)
 } Pending;
 
-// A package's folders: <root>/exefs with the program's files (none for add-on content: o NULL, exefs NONE), <root>/romfs with the
-// RomFS's (none: romfs NONE)
-static int package_tree(const char *root_name, Opened *o, Sec *romfs, u32 *root, u32 *exefs, u32 *romfs_dir) {
+static int exefs_folder(const char *dir);
+// A package's folders: <root>/exefs with the program's files (an NSP's, or those of a folder of the card: exdir; none for add-on
+// content: exefs NONE), <root>/romfs with the RomFS's (none: romfs NONE)
+static int package_tree(const char *root_name, Opened *o, const char *exdir, Sec *romfs, u32 *root, u32 *exefs, u32 *romfs_dir) {
+    const int program = o || exdir;
     *root = dir_new(root_name, (u32)strlen(root_name));
-    *exefs = o ? dir_new("exefs", 5) : NONE;
+    *exefs = program ? dir_new("exefs", 5) : NONE;
     *romfs_dir = romfs ? dir_new("romfs", 5) : NONE;
-    if (*root == NONE || (o && *exefs == NONE) || (romfs && *romfs_dir == NONE)) return -1;
+    if (*root == NONE || (program && *exefs == NONE) || (romfs && *romfs_dir == NONE)) return -1;
     t.dirs[*root].first = t.nchildren;
-    if ((o && child_add(*exefs)) || (romfs && child_add(*romfs_dir))) return -1;
+    if ((program && child_add(*exefs)) || (romfs && child_add(*romfs_dir))) return -1;
     t.dirs[*root].count = t.nchildren - t.dirs[*root].first;
+    if (exdir) {
+        t.dirs[*exefs].first = t.nchildren;
+        if (exefs_folder(exdir)) return -1;
+        t.dirs[*exefs].count = t.nchildren - t.dirs[*exefs].first;
+        goto files;
+    }
     if (!o) goto files;
     // the program
     const u64 ex = stream_of(&o->exefs);
@@ -902,6 +916,49 @@ static void find_addons(const char *game_path, u64 title) {
 }
 
 // ---------------------------------------------------------------- the whole: made as the game is opened
+// The table of contents (as nup_toc.h reads it) of the packages listed, their folders and files, and their facts kept
+static u32 told_dirs, told_files;
+static int toc_write(u32 np, const u64 *titles, const u32 *versions, const u8 *kinds, u32 (*roots)[3], const u64 *meta_at, const u32 *meta_size,
+                     u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
+    const u32 nd = t.ndirs, nf = t.nfiles, nc = t.nchildren;
+    const u64 fixed = 0x30 + 0x40ull * np + 0x18ull * nd + 0x50ull * nf + 4ull * nc, pool_at = (fixed + 7) & ~7ull;
+    const u64 toc_size = (pool_at + t.pool_len + 15) & ~15ull;
+    u8 *toc = stay(toc_size);
+    if (!toc) return -1;
+    memcpy(toc, "TOC\x01", 4);
+    memcpy(toc + 4, &np, 4);
+    const u64 nd64 = nd, nf64 = nf;
+    memcpy(toc + 8, &nd64, 8), memcpy(toc + 16, &nf64, 8), memcpy(toc + 24, &pool_at, 8), memcpy(toc + 32, &t.pool_len, 8);
+    for (u32 k = 0; k < np; k++) {
+        u8 *p = toc + 0x30 + 0x40 * k;
+        memcpy(p, &titles[k], 8);
+        memcpy(p + 8, &roots[k][0], 4), memcpy(p + 12, &roots[k][1], 4), memcpy(p + 16, &roots[k][2], 4);
+        memcpy(p + 20, &versions[k], 4);
+        p[24] = kinds[k];
+        memcpy(p + 0x20, &meta_at[k], 8), memcpy(p + 0x28, &meta_size[k], 4);
+    }
+    u8 *d = toc + 0x30 + 0x40ull * np;
+    for (u32 k = 0; k < nd; k++, d += 0x18) memcpy(d, &t.dirs[k], 16);
+    for (u32 k = 0; k < nf; k++, d += 0x50) {
+        memcpy(d, &t.files[k].name_off, 4), memcpy(d + 4, &t.files[k].name_len, 4);
+        memcpy(d + 8, &t.files[k].size, 8), memcpy(d + 16, &t.files[k].at, 8), memcpy(d + 24, &t.files[k].size, 8);
+    }
+    for (u32 k = 0; k < nc; k++, d += 4) {
+        const u32 v = t.children[k] & 0x80000000u ? nd + (NONE ^ t.children[k]) : t.children[k];
+        memcpy(d, &v, 4);
+    }
+    memcpy(toc + pool_at, t.pool, t.pool_len);
+    u8 *kept_facts = stay(facts_len);
+    if (!kept_facts) return -1;
+    memcpy(kept_facts, facts, facts_len);
+    free(facts), facts = kept_facts;
+    free(t.pool), free(t.dirs), free(t.files), free(t.children);
+    memset(&t, 0, sizeof t);
+    told_dirs = nd, told_files = nf;
+    *toc_out = toc, *toc_size_out = toc_size, *npackages = np, *size_out = (u64)nstreams << STREAM_SHIFT;
+    return 0;
+}
+
 static Opened game, update;
 static int with_update;
 
@@ -973,13 +1030,13 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
     u32 roots[2 + AOC_MAX][3];
     u64 meta_at[2 + AOC_MAX];
     u32 meta_size[2 + AOC_MAX];
-    if (package_tree("base", &game, with_update || !game.has_romfs ? NULL : &game.romfs, &roots[0][0], &roots[0][1], &roots[0][2]) ||
+    if (package_tree("base", &game, NULL, with_update || !game.has_romfs ? NULL : &game.romfs, &roots[0][0], &roots[0][1], &roots[0][2]) ||
         package_facts(&game, base_name(path), &meta_at[0], &meta_size[0])) {
         nx2_log("[nsp] the game's files couldn't be listed\n");
         return -1;
     }
     if (with_update) {
-        if (package_tree("update", &update, &update.romfs, &roots[1][0], &roots[1][1], &roots[1][2]) ||
+        if (package_tree("update", &update, NULL, &update.romfs, &roots[1][0], &roots[1][1], &roots[1][2]) ||
             package_facts(&update, base_name(upath), &meta_at[1], &meta_size[1])) {
             nx2_log("[nsp] the update's files couldn't be listed\n");
             return -1;
@@ -990,52 +1047,184 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
         char root_name[16];
         snprintf(root_name, sizeof root_name, "aoc%u", (unsigned)k);
         meta_at[first_aoc + k] = facts_len;
-        if (package_tree(root_name, NULL, &aocs[k].romfs, &roots[first_aoc + k][0], &roots[first_aoc + k][1], &roots[first_aoc + k][2]) ||
+        if (package_tree(root_name, NULL, NULL, &aocs[k].romfs, &roots[first_aoc + k][0], &roots[first_aoc + k][1], &roots[first_aoc + k][2]) ||
             fact_put(8, aocs[k].name, (u32)strlen(aocs[k].name))) {
             nx2_log("[nsp] add-on %x: its files couldn't be listed\n", aocs[k].title);
             return -1;
         }
         meta_size[first_aoc + k] = (u32)(facts_len - meta_at[first_aoc + k]);
     }
-    const u32 np = first_aoc + naocs, nd = t.ndirs, nf = t.nfiles, nc = t.nchildren;
-    const u64 fixed = 0x30 + 0x40ull * np + 0x18ull * nd + 0x50ull * nf + 4ull * nc, pool_at = (fixed + 7) & ~7ull;
-    const u64 toc_size = (pool_at + t.pool_len + 15) & ~15ull;
-    u8 *toc = stay(toc_size);
-    if (!toc) return -1;
-    memcpy(toc, "TOC\x01", 4);
-    memcpy(toc + 4, &np, 4);
-    const u64 nd64 = nd, nf64 = nf;
-    memcpy(toc + 8, &nd64, 8), memcpy(toc + 16, &nf64, 8), memcpy(toc + 24, &pool_at, 8), memcpy(toc + 32, &t.pool_len, 8);
+    const u32 np = first_aoc + naocs;
+    u64 titles[2 + AOC_MAX];
+    u32 versions[2 + AOC_MAX];
+    u8 kinds[2 + AOC_MAX];
     for (u32 k = 0; k < np; k++) {
-        u8 *p = toc + 0x30 + 0x40 * k;
-        const Opened *o = k ? &update : &game;
         const int aoc = k >= first_aoc;
-        memcpy(p, aoc ? &aocs[k - first_aoc].title : &title, 8);
-        memcpy(p + 8, &roots[k][0], 4), memcpy(p + 12, &roots[k][1], 4), memcpy(p + 16, &roots[k][2], 4);
-        memcpy(p + 20, aoc ? &aocs[k - first_aoc].version : &o->version, 4);
-        p[24] = (u8)(aoc ? 2 : k);
-        memcpy(p + 0x20, &meta_at[k], 8), memcpy(p + 0x28, &meta_size[k], 4);
+        titles[k] = aoc ? aocs[k - first_aoc].title : title;
+        versions[k] = aoc ? aocs[k - first_aoc].version : (k ? &update : &game)->version;
+        kinds[k] = (u8)(aoc ? 2 : k);
     }
-    u8 *d = toc + 0x30 + 0x40ull * np;
-    for (u32 k = 0; k < nd; k++, d += 0x18) memcpy(d, &t.dirs[k], 16);
-    for (u32 k = 0; k < nf; k++, d += 0x50) {
-        memcpy(d, &t.files[k].name_off, 4), memcpy(d + 4, &t.files[k].name_len, 4);
-        memcpy(d + 8, &t.files[k].size, 8), memcpy(d + 16, &t.files[k].at, 8), memcpy(d + 24, &t.files[k].size, 8);
+    if (toc_write(np, titles, versions, kinds, roots, meta_at, meta_size, toc_out, toc_size_out, npackages, size_out)) return -1;
+    nx2_log("[nsp] read in place: %u folders, %u files in %u package(s); %u streams; blocks of up to %u KB kept, %u KB uncompressed\n", (u64)told_dirs,
+            (u64)told_files, (u64)np, (u64)nstreams - 1, (u64)zin_size >> 10, (u64)zout_size >> 10);
+    return 0;
+}
+
+// ---------------------------------------------------------------- an unpacked game: a folder with exefs/ and romfs.bin
+// (nx2-flow's Unpack and nx2-layered make them for LayeredFS: exefs/ with the program's files, romfs.bin one file or a folder of
+// its parts. Read in place as a package of its own: no keys, nothing to decrypt.)
+static int card_path(char *out, size_t room, const char *path, const char *more) {
+    const int n = snprintf(out, room, "%s%s%s", strchr(path, ':') ? "" : "sdmc:", path, more ? more : "");
+    return n < 0 || (size_t)n >= room ? -1 : 0;
+}
+static int is_dir(const char *p) {
+    struct stat st;
+    return !stat(p, &st) && S_ISDIR(st.st_mode);
+}
+int nx2_folder_named(const char *path) {
+    char p[1024];
+    struct stat st;
+    return !card_path(p, sizeof p, path, NULL) && is_dir(p) && !card_path(p, sizeof p, path, "/exefs/main") && !stat(p, &st) &&
+           !S_ISDIR(st.st_mode);
+}
+// the files of a folder of the card as an exefs: the program's (no ending), and main.npdm; LayeredFS's .stub and .old left out
+static int exefs_folder(const char *dir) {
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int bad = 0;
+    for (struct dirent *e; !bad && (e = readdir(d));) {
+        const char *nm = e->d_name;
+        if (nm[0] == '.' || (strchr(nm, '.') && strcmp(nm, "main.npdm"))) continue;
+        char p[1024];
+        if (snprintf(p, sizeof p, "%s/%s", dir, nm) >= (int)sizeof p) continue;
+        if (is_dir(p)) continue;
+        if (nfiles_open >= (int)(sizeof files / sizeof *files)) {
+            nx2_log("[folder] more files in %s than the loader keeps open: %s left out\n", dir, nm);
+            continue;
+        }
+        NspFile *f = &files[nfiles_open];
+        if (file_open(f, p)) {
+            nx2_log("[folder] %s can't be opened\n", p);
+            bad = 1;
+            break;
+        }
+        if (!f->size) {
+            file_close(f);
+            continue;
+        }
+        nfiles_open++;
+        Sec s;
+        memset(&s, 0, sizeof s);
+        s.plain = f, s.end = s.data_size = f->size;
+        const u64 at = stream_of(&s);
+        if (!at || file_new(nm, (u32)strlen(nm), f->size, at)) bad = 1;
     }
-    for (u32 k = 0; k < nc; k++, d += 4) {
-        const u32 v = t.children[k] & 0x80000000u ? nd + (NONE ^ t.children[k]) : t.children[k];
-        memcpy(d, &v, 4);
+    closedir(d);
+    return bad ? -1 : 0;
+}
+static u8 *whole_file(const char *p, u32 most, u32 *size) {  // (a small file of the card, read whole: NULL when there is none)
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    u8 *b = malloc(most + 1);
+    const size_t n = b ? fread(b, 1, most, f) : 0;
+    fclose(f);
+    if (!b || !n) return free(b), NULL;
+    b[n] = 0, *size = (u32)n;
+    return b;
+}
+int nx2_folder_build(const char *path, u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
+    char root[900], p[1024];
+    if (card_path(root, sizeof root, path, NULL)) return -1;
+    for (size_t n = strlen(root); n > 6 && root[n - 1] == '/';) root[--n] = 0;
+    // the files: romfs.bin
+    snprintf(p, sizeof p, "%s/romfs.bin", root);
+    if (file_open(&files[0], p) || !files[0].size) {
+        snprintf(p, sizeof p, "%s/romfs", root);
+        nx2_log(is_dir(p) ? "[folder] %s has its files loose, in romfs/: the game loader reads them only as one romfs.bin\n"
+                          : "[folder] %s has no romfs.bin\n",
+                root);
+        return -1;
     }
-    memcpy(toc + pool_at, t.pool, t.pool_len);
-    u8 *kept_facts = stay(facts_len);
-    if (!kept_facts) return -1;
-    memcpy(kept_facts, facts, facts_len);
-    free(facts), facts = kept_facts;
-    free(t.pool), free(t.dirs), free(t.files), free(t.children);
-    memset(&t, 0, sizeof t);
-    *toc_out = toc, *toc_size_out = toc_size, *npackages = np, *size_out = (u64)nstreams << STREAM_SHIFT;
-    nx2_log("[nsp] read in place: %u folders, %u files in %u package(s); %u streams; blocks of up to %u KB kept, %u KB uncompressed\n", (u64)nd, (u64)nf,
-            (u64)np, (u64)nstreams - 1, (u64)zin_size >> 10, (u64)zout_size >> 10);
+    nfiles_open = 1;
+    Sec romfs;
+    memset(&romfs, 0, sizeof romfs);
+    romfs.plain = &files[0], romfs.end = romfs.data_size = files[0].size;
+    u8 h[0x50];
+    if (file_read(&files[0], 0, h, sizeof h) || ((u64 *)h)[0] != 0x50) {
+        nx2_log("[folder] %s/romfs.bin isn't a RomFS\n", root);
+        return -1;
+    }
+    // the title: main.npdm's, else nx2-flow's info.txt's (title_id=), else nx2-layered's direct.txt's (its first word); the
+    // game's name from info.txt or direct.txt; its control data when the folder has it
+    u32 npdm_size = 0, direct_size = 0, info_size = 0, nacp_size = 0;
+    snprintf(p, sizeof p, "%s/info.txt", root);
+    u8 *info = whole_file(p, 16384, &info_size);
+    snprintf(p, sizeof p, "%s/control.nacp", root);
+    u8 *nacp = whole_file(p, 0x4000, &nacp_size);
+    if (!nacp) {
+        snprintf(p, sizeof p, "%s/control/control.nacp", root);
+        nacp = whole_file(p, 0x4000, &nacp_size);
+    }
+    snprintf(p, sizeof p, "%s/exefs/main.npdm", root);
+    u8 *npdm = whole_file(p, 1u << 20, &npdm_size);
+    snprintf(p, sizeof p, "%s/direct.txt", root);
+    u8 *direct = whole_file(p, 4096, &direct_size);
+    u64 title = 0;
+    const char *from = "main.npdm";
+    if (npdm && npdm_size >= 0x80 && !memcmp(npdm, "META", 4)) {
+        u32 at;
+        memcpy(&at, npdm + 0x70, 4);
+        if ((u64)at + 0x18 <= npdm_size && !memcmp(npdm + at, "ACI0", 4)) memcpy(&title, npdm + at + 0x10, 8);
+    }
+    const char *name = "";
+    u32 name_len = 0;
+    for (char *q = (char *)info; q && *q;) {  // (key=value lines)
+        if (!title && !strncmp(q, "title_id=", 9)) title = strtoull(q + 9, NULL, 16), from = "info.txt";
+        if (!name_len && !strncmp(q, "title=", 6)) {
+            name = q + 6;
+            while (name[name_len] && name[name_len] != '\n' && name[name_len] != '\r') name_len++;
+        }
+        q = strchr(q, '\n');
+        q = q ? q + 1 : NULL;
+    }
+    if (direct) {
+        char *q = (char *)direct;
+        if (!title) title = strtoull(q, NULL, 16), from = "direct.txt";
+        // ("<title> <number> <name>" on its first line)
+        for (int word = 0; word < 2 && *q && *q != '\n'; word++) {
+            while (*q && *q != ' ' && *q != '\n') q++;
+            while (*q == ' ') q++;
+        }
+        if (!name_len) {
+            name = q;
+            while (q[name_len] && q[name_len] != '\n' && q[name_len] != '\r') name_len++;
+        }
+    }
+    if (!title) {
+        nx2_log("[folder] %s: no main.npdm in exefs/, no info.txt or direct.txt that says it: the game's title isn't known\n", root);
+        return -1;
+    }
+    snprintf(p, sizeof p, "%s/exefs", root);
+    u32 roots[1][3];
+    u64 meta_at[1] = {0};
+    u32 meta_size[1];
+    if (package_tree("base", NULL, p, &romfs, &roots[0][0], &roots[0][1], &roots[0][2])) {
+        nx2_log("[folder] %s: its files couldn't be listed\n", root);
+        return -1;
+    }
+    const char *base = strrchr(root, '/');
+    base = base ? base + 1 : root;
+    if ((npdm && fact_put(1, npdm, npdm_size)) || (nacp_size == 0x4000 && fact_put(2, nacp, nacp_size)) || fact_put(5, name, name_len) ||
+        fact_put(8, base, (u32)strlen(base)))
+        return -1;
+    meta_size[0] = (u32)facts_len;
+    free(npdm), free(direct), free(info), free(nacp);
+    const u64 titles[1] = {title};
+    const u32 versions[1] = {0};
+    const u8 kinds[1] = {0};
+    if (toc_write(1, titles, versions, kinds, roots, meta_at, meta_size, toc_out, toc_size_out, npackages, size_out)) return -1;
+    nx2_log("[folder] %s read in place: the game %x (from %s)%s, romfs.bin of %u MB; %u folders, %u files\n", root, title, from,
+            npdm_size ? "" : ", no main.npdm (LayeredFS's folder: the loader's own defaults)", files[0].size >> 20, (u64)told_dirs, (u64)told_files);
     return 0;
 }
 

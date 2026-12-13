@@ -1679,6 +1679,26 @@ void App::BeginDump(bool layered) {
 static bool NspByLoader(const Game& game) {
     return game.form == Game::Form::Nsp && game.kind == 1 && !game.card_dump;
 }
+// An unpacked game (a folder with exefs/main and romfs.bin, not a 32-bit game's): the game loader reads its files where they are.
+static bool FolderByLoader(const Game& game) {
+    return game.form == Game::Form::Folder && game.loader_folder && game.kind != 4;
+}
+// The same game's file listed with its folder that the game loader runs: its NUP file, else its NSP.
+static const Game* LoaderDup(const Game& game) {
+    if (const Game* nup = NupDup(game)) {
+        return nup;
+    }
+    for (const Game& d : game.dups) {
+        if (NspByLoader(d)) {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+// Whether the game loader can start a game: a NUP file, an NSP it reads, an unpacked folder, or a folder with one of those.
+static bool ByLoader(const Game& game) {
+    return game.form == Game::Form::Nup || LoaderDup(game) || NspByLoader(game) || FolderByLoader(game);
+}
 static const char* const kCompatFiles[] = {"/nx2-flow/compat/compat0.nso.zst", "/nx2-flow/compat/compat1.nso.zst", "/nx2-flow/compat/compat2.nso.zst"};
 
 // The overlay's risk in a game that maps its memory as it goes (a Switch 2 game's): told by the game's last log, the memory that
@@ -1726,7 +1746,7 @@ static std::string OverlayRisk(const Game& game) {
 }
 
 bool App::StartsLayered(const Game& game) const {
-    if (game.form != Game::Form::Nup && !NupDup(game) && !NspByLoader(game)) {
+    if (!ByLoader(game)) {
         return true;
     }
     const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
@@ -1748,8 +1768,8 @@ Request App::StartGame(Game& game) {
         return {};
     }
     if (game.form == Game::Form::Folder) {
-        // a game folder with its NUP file still here: the game loader runs the NUP where LayeredFS isn't to be used
-        if (const Game* nup = NupDup(game); nup && (!StartsLayered(game) || !lfs.usable)) {
+        // a game folder with its NUP or NSP file still here: the game loader runs that file where LayeredFS isn't to be used
+        if (const Game* nup = LoaderDup(game); nup && (!StartsLayered(game) || !lfs.usable)) {
             Game copy = *nup;
             return StartGame(copy);
         }
@@ -1763,8 +1783,7 @@ Request App::StartGame(Game& game) {
             }
             PutQuestion(Ask::DeleteDups, "Delete duplicate archive?",
                         "Unpacked files already exist in " + game.path + "/. Delete " + names + " (" + HumanSize(size) +
-                            ") to free space? Saves and settings are kept, but without a .nup file the game can no longer start "
-                            "with the game loader.",
+                            ") to free space? Saves and settings are kept, and the game loader can still start the unpacked folder.",
                         "Delete and start", "Back");
             ask_x = "Keep and start";
             return {};
@@ -1772,7 +1791,7 @@ Request App::StartGame(Game& game) {
     }
     if (StartsLayered(game)) {
         if (!lfs.usable) {
-            if (game.form != Game::Form::Nup && !NspByLoader(game)) {
+            if (game.form != Game::Form::Nup && !NspByLoader(game) && !FolderByLoader(game)) {
                 PutQuestion(Ask::Told, "LayeredFS required",
                             "This game requires kaiHEN LayeredFS (kaiHEN 20261128.1 or later). " + lfs.why, "OK", "Back",
                             true);
@@ -1801,6 +1820,18 @@ Request App::StartGame(Game& game) {
             if (!Exists(file)) {
                 Notice(std::string{"Switch compatibility modules missing: "} + file, true);
                 return {};
+            }
+        }
+        Finish();
+        return BuildLaunchRequest(game);
+    }
+    if (game.form == Game::Form::Folder) {  // (an unpacked game, its files read in place; a Switch game's needs the compat code)
+        if ((game.title_id >> 56) == 0x01) {
+            for (const char* file : kCompatFiles) {
+                if (!Exists(file)) {
+                    Notice(std::string{"Switch compatibility modules missing: "} + file, true);
+                    return {};
+                }
             }
         }
         Finish();
@@ -3195,7 +3226,7 @@ std::vector<App::Row> App::SheetRows() {
                     "Loads .nxh code hooks from the active mod folder's Code/ directory. They must be made for this game and this version of it.", true});
     rows.push_back({"Saved data", SlotInUse(), "Manage or switch save data slots."});
     // How it starts: through kaiHEN's LayeredFS (in place of a title installed on the console), or with the game loader
-    const bool only_layered = game->form != Game::Form::Nup && !NupDup(*game) && !NspByLoader(*game);
+    const bool only_layered = !ByLoader(*game);
     const std::string said = Value(game_cfg, "start");
     std::string start = only_layered      ? "LayeredFS"
                         : said.empty()    ? std::string{"Default ("} + (start_layered ? "LayeredFS)" : "Game loader)")
@@ -3207,6 +3238,13 @@ std::vector<App::Row> App::SheetRows() {
                                      ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp file (and its update beside it) with the "
                                        "game loader, through the Switch 2's compatibility modules in /nx2-flow/compat/. The game loader way is "
                                        "experimental."
+                                 : game->form == Game::Form::Folder && !LoaderDup(*game)
+                                     ? "Run via kaiHEN LayeredFS or with the game loader, which reads exefs/ and romfs.bin where they are (a "
+                                       "Switch game's through the Switch 2's compatibility modules in /nx2-flow/compat/). The game loader way "
+                                       "is experimental for unpacked games."
+                                 : game->form == Game::Form::Folder && LoaderDup(*game)->form == Game::Form::Nsp
+                                     ? "Run via kaiHEN LayeredFS, or with the game loader from the game's .nsp file beside this folder "
+                                       "(experimental)."
                                      : "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nup file with the game loader.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
@@ -3562,7 +3600,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         }
         break;
     case kSheetStart: {
-        if (game->form != Game::Form::Nup && !NupDup(*game) && !NspByLoader(*game)) {
+        if (!ByLoader(*game)) {
             break;
         }
         static const char* const choices[] = {"", "layered", "loader"};
