@@ -883,12 +883,24 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
             if (!c) end = 1;
             else if (end || !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) text_name = 0;
         }
-        if (text_name && !nx2_vi2_session) {
-            nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8);
+        // (Not every display it opens is the screen's: a game's compat code opened "cpyrght" first and "default" after (2026-12-13),
+        // and the overlay's 120 Hz and variable refresh sent to the first were taken and did nothing. The one named "default", in
+        // any case, is taken over any other; another only while none is known.)
+        static int vi2_is_default;
+        const int is_default = text_name && (nm[0] | 0x20) == 'd' && (nm[1] | 0x20) == 'e' && (nm[2] | 0x20) == 'f' && (nm[3] | 0x20) == 'a' &&
+                               (nm[4] | 0x20) == 'u' && (nm[5] | 0x20) == 'l' && (nm[6] | 0x20) == 't' && !nm[7];
+        if (text_name && !nx2_vi2_compat_said && (!nx2_vi2_session || (is_default && !vi2_is_default))) {
+            nx2_vi2_session = h, nx2_vi2_display = rd64(m + 8), vi2_is_default = is_default;
             char said[9] = {0};
             for (u32 j = 0; j < 8; j++) said[j] = (char)nm[j];
             nx2_log("[vi2] nnCompat opens the display \"%s\" (session %x, %s): the overlay's 120 Hz and variable refresh go there\n", said, (u64)h,
                     who);
+        } else if (text_name) {
+            char said[9] = {0};
+            for (u32 j = 0; j < 8; j++) said[j] = (char)nm[j];
+            static u32 said_other;
+            if (__atomic_fetch_add(&said_other, 1, __ATOMIC_RELAXED) < 4)
+                nx2_log("[vi2] nnCompat opens the display \"%s\" too (session %x, %s): not the one the overlay uses\n", said, (u64)h, who);
         }
     }
     int vi2_rates = 0;
