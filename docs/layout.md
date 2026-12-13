@@ -184,6 +184,17 @@ argv[0]   sdmc:/switch/nx2-flow/nx2-game.nro
 argv[1]   the NUP file, as a path of the card: sdmc:/nx2-flow/games/Some Game.nup
 argv[2..] menu=sdmc:/switch/nx2-flow/nx2-flow.nro      (optional: what to start again when the game is closed)
           room=<MB>                                    (optional: game.cfg's "room", which the loader must know before it can read files)
+          by=<menu name and version>                   (optional: for the log)
+```
+
+`argv[1]` may also be an NSP of a Switch game, or an unpacked folder (`exefs/` and `romfs.bin`). A game folder on a USB drive or
+on a PC is named as the drive or the PC has it, and the loader reads it itself (`loader/runtime/remote.c`):
+
+```
+argv[1]   usb:/<folder>  or  net:/<folder>              (the folder with romfs.bin, one file or a folder of parts 00, 01, ...)
+argv[2..] home=sdmc:/nx2-flow/usb/<name>              (its folder on the card: info.txt, control.nacp, and exefs/ when the drive has none)
+          pc=<address:port>                            (net: only; a private address)
+          usb_urb=<bytes>  usb_urbs=<count>            (usb: only; the read form the menu measured, 4096 and 4 when absent)
 ```
 
 Everything else the loader needs it reads from the NUP file and from the game's folder.
