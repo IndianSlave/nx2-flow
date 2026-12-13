@@ -660,7 +660,20 @@ static char *cat_mode(char *e) {
     return cat(e, nx2_handheld == 1 ? "Handheld" : nx2_handheld == 0 ? "Docked" : "Not known");
 }
 static u32 level(u32 pct) { return pct < 60 ? RGB(90, 220, 120) : pct < 85 ? RGB(250, 205, 60) : RGB(250, 95, 85); }
-static u32 fps_colour(u32 f) { return f >= 55 ? RGB(90, 220, 120) : f >= 35 ? RGB(250, 205, 60) : RGB(250, 95, 85); }
+// The frame rate's colour, against the most this game shows: green from 90 of each 100 of it, yellow from 60, red below. The most is
+// what its present interval allows (2: 30 a second on a 60 Hz screen), or what it reached lately when less (a game that holds itself
+// at 30 by its own clock): that falls a quarter of a picture a second each half second, so a game at 30 for a minute counts as one.
+static u32 fps_target = 60, fps_peak16 = 60 << 4;
+static void fps_target_update(u32 f) {
+    const u32 most = fps_unlock ? 120 : (screen_hz == 120 ? 120u : 60u) / (game_interval > 1 ? (u32)game_interval : 1u);
+    fps_peak16 = f << 4 > fps_peak16 ? f << 4 : fps_peak16 > 4 ? fps_peak16 - 4 : 0;
+    const u32 peak = fps_peak16 >> 4, seen = peak <= 33 ? 30 : peak <= 65 ? 60 : 120;
+    fps_target = seen < most ? seen : most;
+}
+static u32 fps_colour(u32 f) {
+    const u32 r = f * 100 / (fps_target ? fps_target : 60);
+    return r >= 90 ? RGB(90, 220, 120) : r >= 60 ? RGB(250, 205, 60) : RGB(250, 95, 85);
+}
 
 // The processor's clock: a chain of additions, each waiting for the one before (one a cycle), timed by the system's counter. The
 // shortest of three, so that a moment given to another thread doesn't count.
@@ -1200,6 +1213,7 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     const u64 ticks = now - fps.since;
     if (ticks >= freq / 2) {
         fps.last_figure = (u32)((fps.frames * freq + ticks / 2) / ticks);
+        fps_target_update(fps.last_figure);
         fps.frames = 0, fps.since = now;
     }
     gpu_frame_ends(queue);
