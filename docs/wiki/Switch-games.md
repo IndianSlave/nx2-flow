@@ -20,6 +20,9 @@ their file as it is, with an overlay over the game and options LayeredFS can't g
 | Unpacked folder (`exefs/` and `romfs.bin`) | In place, with the DLC in its `aoc/` folder. |
 | The same files in parts, for FAT32 | On the card: `Game.nsp.001`, `Game.nsp.002`... The [companion](Companion-app.md) cuts them as it sends them. On a USB drive: [a folder of parts](Games-from-a-USB-drive.md#files-on-the-drive-080). |
 
+What was tried on a console: nine games, from NSP and XCI files and from folders, over a Switch game and over a Switch 2 game, up to
+their first screens. It isn't a list of what works: most games are still to be tried.
+
 The same files work from a [USB drive](Games-from-a-USB-drive.md) and from a [PC](Games-from-a-PC.md).
 
 Nothing is unpacked, so a game takes the room of its file and nothing more.
@@ -45,25 +48,14 @@ The same game can be used both ways: its options and slots of saves belong to th
 
 ## The overlay
 
-Hold **+** and **-** for two seconds while you play. The game waits while the menu is open, and the buttons you press go only to
-the menu. It works with the buttons and with the touch screen: tap a row to choose it, drag to scroll, tap **OK** or **Back**.
-
-What you change there is kept in the game's options for the next time. It is on by default for Switch games. For Switch 2 games
-you can turn it on in **Options > Overlay**: it takes about 13 MB of the game's own memory, so a game with little to spare may
-stutter or close. Turn it off again if it does.
-
-Every row is explained in [Using the menu](Using-the-menu.md#performance-and-overlay).
+Hold **+** and **-** for two seconds while you play: frame rate, CPU, GPU and memory, and the options below without leaving the game.
+It is on by default for Switch games. How to use it, what each row does and what to do when it doesn't open:
+[The overlay](Overlay.md).
 
 ## Mods and patches
 
-They go in the game's folder, `/nx2-flow/<title id>/`, the same for both ways of starting:
-
-- **Files**: `modsets/<a name>/`, with the game's own folders inside (or a `romfs/` folder, as many mods come). Check the ones you
-  want in **Options > Mods**; several can be on.
-- **Patches to the code**: `exefs_patches/<a name>/`, with the `.ips` files inside. Each one is turned on or off by its name.
-
-The companion's [Mods page](Companion-app.md#mods) puts a mod where it belongs, from a folder or a `.zip`. Code modules (`subsdk9`,
-a new `main`) and cheats aren't read.
+They go in the game's folder, the same for both ways of starting: see [Mods and patches](Mods-and-patches.md). The companion's
+[Mods page](Companion-app.md#mods) puts them there for you.
 
 ## Performance options, and what to watch for
 

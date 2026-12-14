@@ -26,6 +26,7 @@ Two homebrew programs for a Switch 2, both in one folder of the card so that the
     saves/<slot>/                    its saved data, other slots: one folder each, named by the user
     lfs-save/<user>/                 its saved data when it runs through LayeredFS, one folder for each user of the console
     lfs-saves/<slot>/<user>/         the same, other slots (apart from the game loader's: the two are kept separately)
+    lfs-save/device/                 (in any slot, beside the users') the save a game keeps for the whole console
     layered-log.txt                  what the last start through LayeredFS did
     exefs_patches/                   (also copied to sdmc:/kaihen/exefs_patches/nx2-flow/ while it runs through LayeredFS)
     cache/<index>/                   its "cache storage", what a game keeps that it can make again: one folder for each
@@ -153,7 +154,8 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `mods` | `off`: nothing of the mod set is used, neither its files nor its code | on |
 | `modset` | the folder under `modsets/` to lay over the game | `mods/` |
 | `modson` | the folders of `modsets/` checked, a `\|` between their names; they are used together, in place of `modset`, through LayeredFS and, since 0.8.0, with the game loader. Where two have the same file, the one named later gives it; with the game loader the `Code/` of each is loaded | none |
-| `standin` | through LayeredFS: `off` leaves a service the title doesn't allow refused, as the console does | on |
+| `standin` | through LayeredFS: `off` leaves the stand-in module out: a service the title doesn't allow is refused, as the console does, the saves are swapped with the title's and the game sees the title's DLC | on |
+| `aoc` | through LayeredFS: `off`: the DLC in the game folder's `aoc/` isn't given to the game | given |
 | `sdsaves` | through LayeredFS: `off` swaps the slot's saves with the title's while the game runs, as before; on, the game reads and writes them straight on the card | on |
 | `hooks` | `off`: the mod set's code (`Code/*.nxh`, below) is not loaded; its files still are | on |
 | `save` | the slot of saved data to use: the name of a folder under `saves/` | `save/` (the slot "default") |

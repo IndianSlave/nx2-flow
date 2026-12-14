@@ -65,7 +65,7 @@ The first time a version with these switches starts, it asks which to turn on (o
 | Game language | System (default), or a language | The language games are told the console has, with the game loader. A game's options can say another. |
 | Whole RomFS | On, Off | On (default): writes a mark that a fork of kaiHEN reads, to serve the game's `romfs.bin` as its whole RomFS. A large game (many thousands of files) can then start. Stock kaiHEN ignores it. Recommended on, with the newest fork (from `20261208` it keeps `romfs.bin` open: smoother videos, faster starts). A game's options can say otherwise for one game. |
 | Loading screens | On, Off | Progress screens while LayeredFS files are prepared or put back. |
-| Overlay buttons | A | The buttons that open the game loader's overlay while a game runs. |
+| Overlay buttons | A | The buttons that open the game loader's [overlay](Overlay.md) while a game runs: up to eight combinations, each with its own time to hold. |
 
 ### Look
 

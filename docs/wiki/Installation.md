@@ -4,7 +4,8 @@
 
 - **A Switch 2 that runs kaiHEN.** kaiHEN is not part of nx2-flow. Set it up with kaiHEN's own pages:
   <https://ouncebrew.github.io/kaihensite/>.
-- **kaiHEN 20261128.1 or later** to start games through LayeredFS (the default way). With an older kaiHEN, or with its
+- **kaiHEN 20261128.1 or later** to start games through LayeredFS (the default way for Switch 2 games), 20261201 or later for their
+  saves to stay on the card. With an older kaiHEN, or with its
   LayeredFS turned off, games start with the game loader only (not the 32-bit Switch games). The menu says so when it opens.
 - **For the nx2 fork's kaiHEN files** (Whole RomFS with smoother videos and faster starts, games from a USB drive or a PC):
   [SeanHeuc/kaihen 20261208.1](https://github.com/SeanHeuc/kaihen/releases/tag/20261208.1) ([direct download](https://github.com/SeanHeuc/kaihen/releases/download/20261208.1/kaiHEN-20261208.1.zip)), installed whole, then `kaihen-nx2-fork-20261208.1.zip`
@@ -24,6 +25,7 @@
    ```
    /switch/nx2-flow/nx2-flow.nro      the menu (what the homebrew menu shows)
    /switch/nx2-flow/nx2-game.nro      the game loader (started by the menu, not by hand)
+   /nx2-flow/standin.nso              the service stand-in, for games started through LayeredFS
    ```
 
 3. Copy your games to `/nx2-flow/games/`. Folders inside it are looked into too (three levels deep).

@@ -75,7 +75,8 @@ pictures it already has: case wrap, cover, icon, background. Click a game to cho
 
 ![The Mods page](images/companion-mods.png)
 
-Everything a game can be given, in one place, for the game loader and for LayeredFS alike:
+Everything a game can be given, in one place, for the game loader and for LayeredFS alike
+([Mods and patches](Mods-and-patches.md) has where each goes by hand):
 
 - **Choose the game.** Its mods of files and its patches are listed, each with a switch. What you change counts from the game's
   next start; close the game first.
@@ -158,7 +159,7 @@ sent as `/nx2-flow/folders/<folder name>.png`. A folder renamed later needs its 
 ![Menu settings](images/companion-settings.png)
 
 The menu's settings (`menu.cfg`): style, endless shelf, covers, cases, theme, what draws the menu, the levels of sounds and
-music, the games folder and how games start. Keys the companion doesn't know are kept as they are. See [Settings](Settings.md).
+music, the games folder, and how Switch 2 games and Switch games start (each its own row since 0.7.0). Keys the companion doesn't know are kept as they are. See [Settings](Settings.md).
 
 ## Transfers
 
@@ -179,7 +180,7 @@ nothing behind.
 - **The card's type** is found by itself: the computer says it of a card put in it; for the console's card, nx2-flow's Transfer
   screen says it, and over FTP the companion reads `/nx2-flow/cache/card.txt`, which the menu writes each time it starts. Where
   nothing says it, you are asked when it matters.
-- **An NSP or XCI** is unpacked by the menu on the console, which needs your console's keys at `/switch/prod.keys`: the page
+- **An NSP or XCI** is read by nx2-flow on the console, which needs your console's keys at `/switch/prod.keys`: the page
   offers to send them there (see [your keys](#your-keys)).
 
 Needs a nx2-flow newer than 0.6.4: the card's type from the console, NSP and XCI files in parts, and game folders whose
@@ -234,7 +235,8 @@ steps.
 
 Makes the game folder that nx2-flow starts through kaiHEN's LayeredFS, as the menu makes it on the console (see
 [Unpacking NUP, NSP and XCI into game folders](Compatibility-and-LayeredFS.md#unpacking-nup-nsp-and-xci-into-game-folders)), so
-that the console doesn't have to. It is **for LayeredFS only**: the game loader runs NUP, NSP and XCI files as they are.
+that the console doesn't have to. It is **for LayeredFS**: the game loader runs NUP, NSP and XCI files as they are, so a 64-bit Switch
+game needs no unpacking with nx2-flow 0.8.0.
 
 1. Choose the game: a NUP file (whole, or its parts together), an NSP or an XCI.
 2. For an NSP or XCI, choose your own console's `prod.keys`. A NUP file needs no keys. An update's NSP can be added, and a dump
@@ -250,7 +252,9 @@ that the console doesn't have to. It is **for LayeredFS only**: the game loader 
 
 4. Press **Unpack**. The game is sent as it is unpacked, so it takes no room on the computer. **Stop** deletes what was sent.
 
-- The file you give is never changed or deleted (the menu deletes its own once it is unpacked). Added content isn't put in.
+- The file you give is never changed or deleted (the menu deletes its own once it is unpacked).
+- **DLC** (0.7.0): choose the DLC's NSP files too, and they go in the game folder's `aoc/`. nx2-flow 0.8.0 gives them to the game both
+  ways.
 - Files of 4 GB or more need an **exFAT** card in 0.4.1. From 0.5.0, a `romfs.bin` that large goes in parts on a FAT32 card.
 - A game folder that is already there is never written over: the new one gets the title id after its name.
 - A NUP file's contents are checked against the SHA-256 sums it has.

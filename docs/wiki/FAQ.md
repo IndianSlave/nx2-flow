@@ -38,7 +38,7 @@ also use your own copy on the PC, and can send it to your own card or console (i
 ### Why is my NUP (or NSP, XCI) file gone?
 
 The first time you start it through LayeredFS, the menu unpacks it into a game folder and deletes the file once the folder is
-whole. It asks first. To keep a NUP file as it is, set the game's options > **Start** to *With the game loader* before you
+whole. It asks first. To keep a NUP file as it is, set the game's options > **Start with** to *Game loader* before you
 start it: the loader reads NUP, NSP and XCI files as they are.
 
 ### The same game is on the card twice.
@@ -76,7 +76,7 @@ manager), then **Settings > Look for games again**. Its saves and settings stay 
    - Through LayeredFS: `/nx2-flow/<title id>/layered-log.txt`, and `/nx2-flow/layered-restore.txt`.
    - With the game loader: `/nx2-flow/<title id>/log.txt`, and `crash.txt` when a run ended badly. A game's options show them
      on the console (**View crash log** or **View last log**).
-3. Try another title in the game's **Start settings** (> **In place of**).
+3. Try another title in the game's options > **In place of** (LayeredFS), or the other way in **Start with**.
 4. Read [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md).
 
 ### What is "In place of"?
@@ -84,6 +84,20 @@ manager), then **Settings > Look for games again**. Its saves and settings stay 
 Through LayeredFS, the console starts a title that is installed on it, and kaiHEN gives it your game's code and files. That
 title is the one the game runs "in place of". It must be of the same kind as the game. See
 [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md).
+
+### How do I open the overlay?
+
+Hold **+** and **-** for two seconds in a game started with the game loader. If nothing happens, see
+[It doesn't open](Overlay.md#it-doesnt-open).
+
+### Where do mods go, and why does mine do nothing?
+
+See [Mods and patches](Mods-and-patches.md).
+
+### The Nintendo logo stays over the game, or a game closes at its start with 2002-6400.
+
+Through LayeredFS, with a `standin.nso` older than 0.8.0. Copy the one of the latest release's zip to `/nx2-flow/`, and leave
+**Service stand-in** and **Saves on the card** on.
 
 ### Can I choose how a game starts?
 
@@ -102,15 +116,17 @@ Switch game: see [Switch modules](Switch-modules.md).
 
 In the game's folder, `/nx2-flow/<title id>/`:
 
-- Through LayeredFS: `lfs-save/<user>/`, and `lfs-saves/<slot>/<user>/` for other slots.
+- Through LayeredFS: `lfs-save/<user>/`, and `lfs-saves/<slot>/<user>/` for other slots. In place of `<user>`, `device` is the
+  save some games keep for the whole console.
 - With the game loader: `save/`, and `saves/<slot>/` for other slots.
 
 The saves of the titles games ran in place of are kept once in `/nx2/.donor-saves/<title>/`.
 
 ### Are my saves safe?
 
-**Back up your saves before you use nx2-flow.** Through LayeredFS, the game saves into the title it runs in place of. The next
-time nx2-flow opens, the game's saves go back to its slot and the title's own are put back. So:
+**Back up your saves before you use nx2-flow.** By default, a game started through LayeredFS saves straight in its slot on the card,
+and the saves of the title it runs in place of aren't touched. A 32-bit game, or one with *Saves on the card* off, saves into that
+title instead: the next time nx2-flow opens, the game's saves go back to its slot and the title's own are put back. So:
 
 - Open nx2-flow again after playing.
 - Don't play the title the game ran in place of, as itself, before that.
@@ -137,9 +153,9 @@ it to *GPU* to try again. The change takes effect the next time nx2-flow opens. 
 A Joy-Con 2 slid on a table works as a mouse. The cursor hides after 8 seconds without moving, or when you use the D-pad. See
 [Using the menu](Using-the-menu.md#joy-con-2-as-a-mouse).
 
-### L and R don't change the style.
+### The style doesn't change.
 
-While a Joy-Con 2 is used as a mouse, its L, R, ZL and ZR are its clicks. Also, a style can be left out of L and R in
+A stick pressed in on the shelf changes the style; L and R go through the views. While a Joy-Con 2 is used as a mouse, its L, R, ZL and ZR are its clicks. Also, a style can be left out of L and R in
 **Settings > Style** (press **A** on the row, then left or right on a style). See [Styles](Styles.md).
 
 ### Covers don't download.

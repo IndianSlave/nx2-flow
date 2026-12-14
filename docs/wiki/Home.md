@@ -8,8 +8,12 @@
 > **Use backups of games you own, made by yourself.** No game, key or console file is part of this project, and none will
 > be given.
 
+> [!TIP]
+> **New in 0.8.0:** [Switch games](Switch-games.md) straight from their NSP, XCI or folder, with [an overlay](Overlay.md) over the
+> game. They need three files of your own console, once: [Switch modules](Switch-modules.md).
+
 > [!CAUTION]
-> **New in 0.7.0 (a pre-release), HIGHLY EXPERIMENTAL, at your own risk:** games played from a
+> **HIGHLY EXPERIMENTAL, at your own risk (since 0.7.0):** games played from a
 > [USB drive](Games-from-a-USB-drive.md) or from a [PC over the network](Games-from-a-PC.md), without copying them to
 > the SD card. With the game loader (0.8.0) nothing else is needed; LayeredFS needs the nx2 fork's
 > kaiHEN files, attached to the release. A PC needs the [companion](Companion-app.md).
@@ -23,7 +27,7 @@ WiiFlow, and starts them.
 
 ## What it does
 
-- Shows your games as covers or icons, in many styles (a shelf of cases, a grid, a list, and more). L and R change the style.
+- Shows your games as covers or icons, in many styles (a shelf of cases, a grid, a list, and more). A stick pressed in changes the style.
 - Plays sounds as you use it; a style of your own can bring its own sounds and music.
 - Keeps games in folders: in the arranged grid styles, make a folder in an empty place and drop games on it.
 - Starts a game through **kaiHEN's LayeredFS**: the game runs in place of a title installed on the console, with its own code
@@ -34,7 +38,7 @@ WiiFlow, and starts them.
 - Keeps each game's options: mods, slots of saved data, the title it runs in place of, and more.
 - Backs up the game card in the slot, to an XCI file or straight to a game folder.
 - Receives files from a computer over the local network.
-- Highly experimental, from 0.7.0: plays games kept on a [USB drive](Games-from-a-USB-drive.md), or on a
+- Experimental, from 0.7.0: plays games kept on a [USB drive](Games-from-a-USB-drive.md), or on a
   [PC that serves them over the network](Games-from-a-PC.md) with the [companion](Companion-app.md).
 - Plays [movies](Movies.md) of the SD card, in the styles with a Media section.
 - Shows homebrew programs too, in views of their own, and starts them.
@@ -66,8 +70,10 @@ WiiFlow, and starts them.
 |---|---|
 | [Installation](Installation.md) | Requirements, putting it on the card, updating, removing it. |
 | [Using the menu](Using-the-menu.md) | The shelf, the buttons, touch, the Joy-Con 2 pointer, starting a game, a game's options, slots of saved data. |
-| [Switch games](Switch-games.md) | Games of the first Switch with the game loader: files it reads, the overlay, the options and their risks. |
+| [Switch games](Switch-games.md) | Games of the first Switch with the game loader: files it reads, the options and their risks. |
 | [Switch modules](Switch-modules.md) | The three files of your own console those games need, and how nx2-flow takes them out. |
+| [The overlay](Overlay.md) | The menu and the performance panel over a game: opening it, reading it, every option, when it doesn't open. |
+| [Mods and patches](Mods-and-patches.md) | Where a mod goes, turning it on, and why one has no effect. |
 | [Movies](Movies.md) | Movies of the SD card, played in the menu. |
 | [Settings](Settings.md) | Every row of the Settings screen. |
 | [Views and folders](Views-and-folders.md) | What the shelf shows (games, homebrew, both) and folders of games. |
@@ -79,7 +85,7 @@ WiiFlow, and starts them.
 | [Style files guide](Style-files-guide.md) | Making your own style: file formats, picture and sound sizes, limits, a step-by-step tutorial and common mistakes. |
 | [Style layout.js](Style-layout-js.md) | The JavaScript that places the games in a style. |
 | [Style models](Style-models.md) | 3D models (boxes or OBJ files) in place of cases. |
-| [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md) | How a game runs in place of another title, and what can go wrong. |
+| [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md) | How a game runs in place of another title, the service stand-in, saves, and what can go wrong. |
 | [FAQ](FAQ.md) | Common questions and problems. |
 
 ## Help and reports

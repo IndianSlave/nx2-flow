@@ -13,7 +13,8 @@ can go wrong, and how to recover.
 | Reads | a NUP, NSP or XCI file (whole, or cut in parts), or a game folder | a **game folder** (`exefs/` and `romfs.bin` or `romfs/`) |
 | Games | Switch 2 games in NUP form, and [64-bit Switch games](Switch-games.md) | Switch 2 games, Switch 2 Editions, Switch games (64-bit and 32-bit) |
 | The game runs as | the title the homebrew menu was opened over (the "host") | an installed title (the "donor") |
-| Saves | in `/nx2-flow/<title id>/save/` or `saves/<slot>/` | swapped into the donor's saves while it runs; kept in `lfs-save/` and `lfs-saves/<slot>/` |
+| Saves | in `/nx2-flow/<title id>/save/` or `saves/<slot>/` | in `lfs-save/` or `lfs-saves/<slot>/`, straight on the card (a 32-bit game's are swapped into the donor's while it runs) |
+| Overlay and performance options | yes ([the overlay](Overlay.md)) | no |
 | Needs | the game loader on the card | kaiHEN 20261128.1 or later, with LayeredFS working |
 | Default for | Switch games (0.8.0) | Switch 2 games |
 
@@ -91,12 +92,13 @@ with parts on an exFAT card; **not tried on a FAT32 card yet**.
 3. The folder's `exefs/` and `romfs.bin` are **moved** (renamed, not copied) into `sdmc:/kaihen/contents/<donor's folder>/`. Mods
    the donor already had there are set aside. The game's mod set is **copied** in as `romfs/`, and its `exefs_patches/` copied
    to `sdmc:/kaihen/exefs_patches/nx2-flow/`.
-4. The donor's saves are copied to the card (the first time ever: `/nx2/.donor-saves/<title>/`; each start: `current/`), and
-   each user's save is given the game's own from the card.
+4. The stand-in module (`/nx2-flow/standin.nso`) is put beside the game's code, for a 64-bit game: it gives the game its saves and
+   its DLC from the card, among other things (below). Without it, the donor's saves are copied to the card and each user's save
+   is given the game's own.
 5. The menu asks the system to start the donor, and closes.
 
-The **next time nx2-flow opens**, it puts everything back before anything else: the game's files go home, the copies are deleted,
-the game's saves are copied to its slot, and the donor's own saves are restored. What a start did is in
+The **next time nx2-flow opens**, it puts everything back before anything else: the game's files go home, the copies are deleted
+and, if saves were swapped, the game's are copied to its slot and the donor's own restored. What a start did is in
 `/nx2-flow/<title id>/layered-log.txt`; what putting it back did, in `/nx2-flow/layered-restore.txt`. If something couldn't be
 put back, the menu says so and won't start another game through LayeredFS until it can.
 
@@ -199,8 +201,8 @@ size and the free room, and unpacks it:
 
 | on the card | what the menu does |
 |---|---|
-| NUP file | unpacks the game and its updates into a folder; **added content is not kept**; then deletes the NUP file |
-| NSP file (a Switch game) | unpacks it with its update's NSP when that is beside it (title id ending in 800); then deletes both |
+| NUP file | unpacks the game, its updates and its DLC (into `aoc/`) into a folder; then deletes the NUP file |
+| NSP file (a Switch game) | unpacks it with its update's NSP when that is beside it (title id ending in 800); then deletes both. **DLC isn't unpacked**: if the file has it, keep a copy |
 | game card dump (`.xci`) | the same (an update on the card is laid over the game); a card with several games asks which one, and is kept |
 | game folder | nothing: it is read where it is |
 
@@ -223,12 +225,21 @@ size and the free room, and unpacks it:
 
 ## Saves
 
-Under LayeredFS the game saves **into the donor's saves**, because the console knows it as the donor. nx2-flow swaps them
-around each run.
+The console knows the game as the donor, so on its own it would save into the donor's saves. nx2-flow avoids that where it can.
+
+| Game | Its saves while it runs |
+|---|---|
+| 64-bit, with **Service stand-in** and **Saves on the card** on (the default) | Read and written straight in its slot on the card. **The donor's saves aren't touched.** |
+| 32-bit, or with either of the two off | Swapped with the donor's saves, and swapped back the next time nx2-flow opens (below). |
 
 - **Slots.** Each slot holds one save per user of the console: `lfs-save/<user>/` (the default slot) and
-  `lfs-saves/<slot>/<user>/`. These are separate from the game loader's saves (`save/`, `saves/<slot>/`). The slots screen can
+  `lfs-saves/<slot>/<user>/`. Some games also keep one save for the whole console: it goes in the slot's `device/` folder.
+  These are separate from the game loader's saves (`save/`, `saves/<slot>/`). The slots screen can
   copy the game loader's saves of a game into the slot in use, for each user. An empty slot starts the game anew.
+- **On the card there is no journal**, as the console's own saves have: a game closed in the middle of a save can leave it half
+  written. Let it finish saving.
+- **What it needs:** the `standin.nso` of the release in `/nx2-flow/`, and kaiHEN 20261201 or later. It was tried with the nx2 fork's
+  kaiHEN files on the card.
 - **The swap.** Before the start, every user's donor save is copied to the card (`/nx2/.donor-saves/<title>/current/`). Only if
   every copy is whole is each donor save emptied and given the game's. If writing the game's in fails, the donor's own are put
   back at once. After the run (next time nx2-flow opens), the game's saves are copied to its slot and the donor's restored.
@@ -240,13 +251,30 @@ around each run.
 - **The game's save size.** It comes from the game's control data, or else from the installed copy's. If neither is there, it
   is estimated from the game's saves on the card (the largest user's of any slot: twice that, journal one and a half times). If
   there are none, it isn't known.
-- **Small-save warnings.** A game can't make the donor's save larger. If the donor's save is smaller than the game asks, or the
+- **Small-save warnings** (only when saves are swapped). A game can't make the donor's save larger. If the donor's save is smaller than the game asks, or the
   game's size isn't known, the menu warns before the start: the game may fail to save or close when it saves. You can start it
   anyway, choose another donor, or enlarge the donor's save.
 - **Enlarging the donor's save** makes every user's save of that title as large as the game asks (or 32 MB with a 16 MB
   journal when the size isn't known). Each save is copied to `/nx2/.donor-saves/<title>/before-enlarge/` first. **It can't be
   undone**: a save can't be made smaller again. If it is interrupted (power off, card out, error), that title's save can be
   damaged or lost, and in the worst case the console's save storage. It has been tried on few saves.
+
+## The service stand-in
+
+A small module nx2-flow puts beside the code of a 64-bit game started through LayeredFS (`standin.nso` in the release's zip; on by
+default, in the game's options > **Start**). The game runs with the donor's permissions, and the module covers what that lacks:
+
+- **A service the donor may not use** is answered with nothing, instead of closing the game.
+- **Saves** are read and written in the game's slot on the card: each user's, and the one some games keep for the whole console.
+  Without that one, such a game closes as it starts.
+- **DLC** is given from the game folder's `aoc/<its title id>/romfs.bin`.
+- **The console's startup logo** is taken off the picture, where the donor is a title that does that by itself and the game isn't.
+
+Not for 32-bit games, nor in place of the game's own copy, where nothing is missing. If a game closes with an error as it starts, try
+it with **Service stand-in** *Off*: then saves are swapped with the donor's.
+
+> [!IMPORTANT]
+> Copy the `standin.nso` of each release too, not only `nx2-flow.nro`. The menu says so when the one on the card is an older one.
 
 ## Services
 
@@ -283,7 +311,7 @@ With the game loader, the host's services are the ones that count (see its limit
 - A game of one kind in place of a title of another kind (a Switch game over a Switch 2 title, and so on).
 - With the game loader: 32-bit Switch games, a game with more modules than can be fitted in seven images, a Switch 2 game over a
   Switch host.
-- Added content of a NUP file unpacked for LayeredFS (it isn't kept).
+- DLC of an NSP or XCI that the menu unpacked for LayeredFS (it isn't kept; the companion's Unpack page can put it in).
 - Starting through LayeredFS with a kaiHEN older than 20261128.1, or with LayeredFS off.
 - With a game file unpacked on FAT32: a game whose files make one file of 4 GB or more.
 
@@ -295,7 +323,9 @@ With the game loader, the host's services are the ones that count (see its limit
 | "No title on this console fits this game" | no installed title of the game's kind | install or insert a game of that kind; start a game card once from HOME |
 | Game closes as soon as it starts (LayeredFS) | donor keeps less system resource than the game, or a 32/64-bit mismatch | turn Whole RomFS off (stock kaiHEN) so such donors are skipped; choose another donor |
 | Screen stays black after the start | the donor can't run the game (kind, bits, memory) | close it and recover (below); choose another donor |
-| Game closes when it saves | donor's save smaller than the game's | another donor with a large enough save, or enlarge (read the risks first) |
+| Game closes when it saves | saves are swapped, and the donor's is smaller than the game's | turn **Service stand-in** and **Saves on the card** on; for a 32-bit game, another donor with a large enough save, or enlarge (read the risks first) |
+| Game closes with an error as it starts (2002-6400 or 2002-1002) | it has a save for the whole console, and can't open it | turn **Service stand-in** and **Saves on the card** on, with the `standin.nso` of 0.8.0 or later |
+| The Nintendo logo stays over the game | an older `standin.nso` | copy the one of 0.8.0 or later |
 | Game closes when entering a name, or at an online feature | donor doesn't allow a service the game uses | choose a donor that allows it (the warning names the services) |
 | "Start it from HOME" | the donor's game card isn't in | follow the steps shown, or open nx2-flow again to undo |
 | "Not everything could be put back" | a file was in use or the card is full | read `/nx2-flow/layered-restore.txt`; free room; open nx2-flow again |
@@ -314,8 +344,8 @@ Logs: `/nx2-flow/<title id>/layered-log.txt` (LayeredFS start), `log.txt` and `c
 
 - **Back up your saves first.** Copy the saves of any title you will use as a donor, and of the games you will run, to a
   computer before you start. The menu's copies on the card are a safety net, not a backup.
-- **Don't play the donor as itself** before opening nx2-flow again: while a game is in its place, the donor's files and saves
-  are the game's.
+- **Don't play the donor as itself** before opening nx2-flow again: while a game is in its place, the donor's files are the game's,
+  and its saves too when they were swapped.
 - **Don't turn the console off, put it to sleep, or take the card out** while the menu is copying saves, putting things back,
   unpacking, or enlarging a save. Enlarging can't be undone.
 - **Keys stay yours.** The menu reads `/switch/prod.keys` on the console; the companion program reads your own copy on the
@@ -329,7 +359,7 @@ Logs: `/nx2-flow/<title id>/layered-log.txt` (LayeredFS start), `log.txt` and `c
 
 ### If a game crashes or the screen stays black
 
-Nothing is damaged by a game that closes with an error, but the donor's place stays taken and its saves stay swapped until
+Nothing is damaged by a game that closes with an error, but the donor's place stays taken (and its saves swapped, if they were) until
 nx2-flow is opened again. To recover:
 
 1. Close the error message (or the stuck title: HOME, then X).

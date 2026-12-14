@@ -140,7 +140,7 @@ way it starts follows from what the game is and from [Settings](Settings.md) > *
 1. Press **A** on **Start** (or **+** in its options).
 2. The menu puts the game in place of the title, and asks the console to start that title. nx2-flow closes.
 3. The game runs. When you close it and open nx2-flow again, everything is put back: the game's files, its saves to its
-   slot, and the title's own saves.
+   slot, and the title's own saves, if they were swapped (by default they aren't touched).
 
 If the same game is also on the card as a NUP, NSP or XCI file, the menu asks first whether to delete that file to keep room.
 **A** deletes it and starts. **X** keeps it and starts (and doesn't ask again). **B** goes back.
@@ -154,8 +154,8 @@ The first time, the menu asks **Unpack it for LayeredFS?**
 1. It says how much room the game folder takes. It needs that much free, besides the file.
 2. **A** (Unpack) starts. A bar shows how far it got, the speed, and the time left. **B** stops it (what was unpacked is
    deleted, the file stays).
-3. When the folder is whole, the file is deleted. For a NUP file, its added content goes with it. A dump of a card with
-   several games is kept.
+3. When the folder is whole, the file is deleted. A NUP file's DLC is unpacked too; **an NSP's or XCI's isn't**: keep a copy of the
+   file if it has any. A dump of a card with several games is kept.
 4. The new game folder is selected. Press **A** to start it.
 
 - An **NSP** or **XCI** needs your console's keys at `/switch/prod.keys`. Without them, the menu says so.
@@ -211,15 +211,15 @@ Rows that don't apply to the way the game starts are left out: change **Start wi
 | Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. |
 | In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
 | May replace its own copy | (LayeredFS) *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
-| Service stand-in | (LayeredFS) *Off* when the game closes with an error as it starts. |
+| Service stand-in | (LayeredFS) Covers what the title doesn't allow the game: services, its saves, its DLC. On by default. *Off* when the game closes with an error as it starts. See [The service stand-in](Compatibility-and-LayeredFS.md#the-service-stand-in). |
 | Whole RomFS | (LayeredFS) *As the menu says*, *On* or *Off*. See [Settings](Settings.md). |
 | Start game | Starts it. |
 
 ### Performance and Overlay
 
 Only for a game that starts with the game loader. Each row is a line of the game's `game.cfg`; the first choice of each is
-the default, which leaves the line out. The overlay's own menu (hold + and - for two seconds in the game) changes most of
-them while the game runs, and what is changed there is kept here too.
+the default, which leaves the line out. [The overlay](Overlay.md)'s own menu (hold + and - for two seconds in the game) changes most
+of them while the game runs, and what is changed there is kept here too.
 
 | Row | What it does |
 |---|---|
@@ -259,6 +259,8 @@ top left. Close the game from the HOME Menu and open it again; or put the choice
 
 ### Mods
 
+Where a mod goes on the card, and what to check when one has no effect: [Mods and patches](Mods-and-patches.md).
+
 | Row | What it does |
 |---|---|
 | Mods | *Off*: the game starts with its own files only. The mod set is kept. |
@@ -281,7 +283,7 @@ line names it (`none`: no kind). Patches don't follow the **Mods** row: each is 
 | Row | What it does |
 |---|---|
 | Saved data | The slot in use: Left and right change it, **A** opens the slots (below). In place of its own copy: *Saves (own copy)*, the console's saves (recommended) or a slot. |
-| Saves on the card | (LayeredFS) The game's saves read and written in its slot on the card, without touching the title's. |
+| Saves on the card | (LayeredFS) On by default: the game's saves are read and written in its slot on the card, without touching the title's. Needs the stand-in. *Off*: swapped with the title's while the game runs. |
 
 ### Troubleshooting
 
@@ -355,8 +357,9 @@ Where the slots are:
 The two ways keep their saves apart. Through LayeredFS, each user of the console has a save of their own.
 
 > [!IMPORTANT]
-> Back up your saves. Through LayeredFS the game saves into the title it runs in place of, and the menu swaps them back
-> the next time it opens. Don't play that title as itself before you open nx2-flow again.
+> Back up your saves. By default a game started through LayeredFS saves straight on the card. A 32-bit game, or one with *Saves on
+> the card* off, saves into the title it runs in place of, and the menu swaps them back the next time it opens. Either way, don't
+> play that title as itself before you open nx2-flow again.
 
 ## Receiving files from a computer
 
