@@ -223,7 +223,7 @@ of them while the game runs, and what is changed there is kept here too.
 
 | Row | What it does |
 |---|---|
-| Frame rate | *Game's own*, *Unlocked* (as fast as the screen shows frames: 60 on a 60 Hz screen), or *120 Hz (experimental)*: the screen is asked for 120 Hz too. **Warning:** many games count their time in frames and run too fast. |
+| Frame rate | *Game's own*, *Unlocked* (as fast as the screen shows frames: 60 on a 60 Hz screen), or *120 Hz (experimental)*: unlocked, and the screen is asked for 120 Hz too. [It doesn't make a game run at 120 fps](#120-hz-isnt-120-fps). **Warning:** many games count their time in frames and run too fast. |
 | CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
 | CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. If the game doesn't start or crashes, set it back to *Three*. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. **It changes only the picture** (the size and detail the game uses in that mode), **not the console's speeds**: the clocks stay as they are. *Docked* while in handheld gives a larger picture at the handheld speeds, so a heavy game may show fewer frames. For the speeds, see *Docked speeds in handheld*, the only option that changes them to the docked ones. |
@@ -245,6 +245,17 @@ For a start through LayeredFS, the top of the page says what the start will do: 
 which title the game runs in place of.
 
 ![The Start page](images/start-settings.png)
+
+#### 120 Hz isn't 120 fps
+
+**Hz** is how many times a second the screen refreshes. **fps** is how many pictures the game makes. *120 Hz (experimental)*, which
+the overlay calls *120 (experimental)*, asks the screen for the first and lifts the game's wait for the screen. It can't give the
+second:
+
+- A game that holds itself to 30, 40 or 60 fps, by its own limit or a patch's, stays there.
+- A game without one goes as far as the console can draw it, which is often well under 120.
+- The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60.
+- At a steady 60 fps it looks much the same as on a 60 Hz screen: each picture is shown twice.
 
 #### Changes that need a restart
 

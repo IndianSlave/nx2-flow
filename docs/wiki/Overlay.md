@@ -78,7 +78,7 @@ Performance > **Restore defaults**.
 
 | Row | What it does | Watch for |
 |---|---|---|
-| Frame rate | *Unlocked*: as fast as the screen shows frames. *120*: the screen is asked for 120 Hz. | Many games run too fast. No game shows more frames than the screen does. |
+| Frame rate | *Unlocked*: as fast as the screen shows frames. *120*: that, and the screen is asked for 120 Hz. | Many games run too fast. *120* is the screen's Hz, not the game's fps: [what it does](Using-the-menu.md#120-hz-isnt-120-fps). |
 | Console mode | The game is told it is docked or in handheld. | Only the picture changes, not the console's speeds. |
 | Variable refresh (VRR) | The screen follows the game's frame rate. | Most TVs don't have it; some screens flicker. |
 | CPU boost | The boost made for loading screens, all the time. | The GPU slows down: most games **lose** frames. |
