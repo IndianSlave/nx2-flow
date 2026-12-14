@@ -176,7 +176,7 @@ When the game closes, nx2-flow opens again.
 |---|---|
 | The title's save is smaller | The title the game runs in place of has a smaller save than the game asks. The game may close when it saves. **A** starts anyway, **X** enlarges the title's save (it asks again, in red: it can't be undone). |
 | The title doesn't allow some services | The game may close when it uses one. **A** starts anyway, **X** opens the game's options on their Start page to choose another title. |
-| Is that title a 32-bit game? | A 32-bit game needs a 32-bit title, and this console can't tell. It asks twice. |
+| Is that title a 32-bit game? | The menu couldn't read whether the title is 32-bit. If it is 64-bit, the game closes with an error as it starts. It asks twice. |
 | Start it from HOME | The title is on a game card that isn't in. Insert the card and start the title from the HOME menu. **X** opens the game's options on their Start page, to choose another title. |
 | Not everything could be put back | Shown when nx2-flow opens, if putting back a LayeredFS start failed. Read what it says. |
 

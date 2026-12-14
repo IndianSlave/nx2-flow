@@ -111,17 +111,18 @@ The console knows the running game as the donor. So:
   | game | donor it can use |
   |---|---|
   | native Switch 2 game | a native Switch 2 title |
-  | Switch 2 Edition | a Switch 2 Edition |
+  | Switch 2 Edition | a Switch 2 Edition first, else a 64-bit Switch title |
   | Switch game, 64-bit | a Switch title (no Switch 2 Edition), 64-bit |
-  | Switch game, 32-bit | a 32-bit Switch title with the same address space |
+  | Switch game, 32-bit | a 32-bit Switch title with the same address space first, else a 64-bit Switch title (kaiHEN 20261201 or later) |
 
 - **The game gets the donor's permissions and memory** (from the donor's `main.npdm`): its services, its system resource size.
   The menu reads each title's `main.npdm` through kaiHEN (a copy goes to `/nx2/.npdm/`). A title that keeps less system
   resource than the game asks for is not taken (unless Whole RomFS is on, below). A title that doesn't allow a service the game
   uses is warned of before the start.
-- **32-bit games.** The console often can't tell whether an installed title is 32-bit. A 32-bit game then runs in place of its
-  own installed copy, a title known to be 32-bit, or a title you choose by hand after two warnings. In place of a 64-bit title,
-  the console closes the game with an error as it starts.
+- **32-bit games.** With kaiHEN 20261201 or later they can also run in place of a 64-bit Switch title, as long as the menu could
+  read that title's `main.npdm`: it makes the title start as a 32-bit one. A title whose `main.npdm` can't be read may be chosen
+  by hand, after two warnings: if it is 64-bit, the game closes with an error as it starts. With an older kaiHEN, a 32-bit game
+  needs its own installed copy or a title known to be 32-bit.
 - **Which one.** A game's options (Y) > **In place of**:
   - *Automatic*: the title the homebrew menu was opened over when it fits, else another that can start now, the game's own
     installed copy last. A title whose save is large enough is preferred.
@@ -289,9 +290,10 @@ With the game loader, the host's services are the ones that count (see its limit
 
 - **Switch 2 games** (title ids beginning `04`): the loader (from NUP, with a Switch 2 host) or LayeredFS (over a native Switch 2
   donor).
-- **Switch 2 Editions**: LayeredFS over another Switch 2 Edition.
+- **Switch 2 Editions**: LayeredFS over another Switch 2 Edition, or over a 64-bit Switch title.
 - **Switch games** (`01`): the [game loader](Switch-games.md) for 64-bit ones (0.8.0), or
-  LayeredFS over a Switch title. 64-bit games need a 64-bit donor, 32-bit games a 32-bit donor with the same address space.
+  LayeredFS over a Switch title. 64-bit games need a 64-bit donor. 32-bit games take a 32-bit donor with the same address space
+  or, with kaiHEN 20261201 or later, a 64-bit one.
 - The homebrew menu itself opens over a Switch 2 game, a Switch 2 Edition or, with a recent kaiHEN (tried with 20261208.1), a
   Switch game.
 
@@ -307,8 +309,9 @@ With the game loader, the host's services are the ones that count (see its limit
 
 - A game that needs a service its donor (or host) doesn't allow, when it actually uses it.
 - A game whose system resource need is larger than every donor's, with stock kaiHEN.
-- A 32-bit game in place of a 64-bit title, or a 64-bit game in place of a 32-bit one.
-- A game of one kind in place of a title of another kind (a Switch game over a Switch 2 title, and so on).
+- A 64-bit game in place of a 32-bit title, or, with a kaiHEN older than 20261201, a 32-bit game in place of a 64-bit one.
+- Through LayeredFS, a game in place of a title of a kind that isn't in [the donor's table](#the-donor) (a Switch game over a Switch 2
+  title, and so on).
 - With the game loader: 32-bit Switch games, a game with more modules than can be fitted in seven images, a Switch 2 game over a
   Switch host.
 - DLC of an NSP or XCI that the menu unpacked for LayeredFS (it isn't kept; the companion's Unpack page can put it in).

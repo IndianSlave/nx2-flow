@@ -82,8 +82,8 @@ listed with the folder, as one game: starting it asks whether to delete that fil
 again: game.cfg's `keep_file=on`); where LayeredFS isn't to be used (a kaiHEN without it, or the game set to the game loader), its
 NUP file is what starts.
 
-A 32-bit game runs only in place of a 32-bit title with the same address space, and a Switch 2 Edition only in place of a
-Switch 2 Edition. Each title's main.npdm is read through kaiHEN's fsp-ldr clone (a copy kept in `/nx2/.npdm/<id>.npdm`): its
+A 32-bit game runs in place of a 32-bit title with the same address space, else (kaiHEN 20261201 or later) of a 64-bit one whose
+main.npdm could be read; a Switch 2 Edition in place of a Switch 2 Edition, else of a 64-bit Switch title. Each title's main.npdm is read through kaiHEN's fsp-ldr clone (a copy kept in `/nx2/.npdm/<id>.npdm`): its
 bits, its system resource size (a title that keeps less than the game's main.npdm asks isn't taken, unless Whole RomFS is on),
 and its ACI services (one the game uses that the title doesn't allow is warned of before the start).
 
