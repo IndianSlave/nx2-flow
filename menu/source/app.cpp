@@ -6067,7 +6067,8 @@ void App::DrawSources(Canvas& c) {
         top += DrawBanner(c, font, x + 28, top, w - 56, "The SD card is always read",
                           "nx2-flow lists the games of the card's games folder. It can also list games from a USB drive, or from "
                           "a PC on the same network that serves them with the nx2-flow companion. Turn on what you use; it can "
-                          "be changed later in Settings.") +
+                          "be changed later in Settings.",
+                          true) +
                14;
     }
     const std::vector<Row> rows = SourcesRows();

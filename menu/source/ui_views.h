@@ -1774,18 +1774,19 @@ inline void DrawDrawer(Canvas& c, Font& font, int x, int y, int h, std::string_v
     c.FillRect(x + kDrawerW - 1, y, 1, h, kColLine);
 }
 
-/// A notice across the top of a page. Returns its height.
+/// A notice across the top of a page: a warning, or (info) something only told. Returns its height.
 inline int DrawBanner(Canvas& c, Font& font, int x, int y, int w, std::string_view title,
-                      std::string_view text) {
+                      std::string_view text, bool info = false) {
+    const u32 bg = info ? kColInfoBg : kColWarnBg, fg = info ? kColInfoText : kColWarnText;
     const std::vector<std::string> lines = WrapLines(font, text, 16, w - 76);
     const int h = 40 + static_cast<int>(lines.size()) * 21 + 10;
-    c.FillRoundRect(x, y, w, h, 8, kColWarnBg);
-    c.FillRoundRect(x, y, 6, h, 3, kColWarnText);
-    DrawIcon(c, Icon::Warning, x + 34.0f, y + 26.0f, 24.0f, kColWarnText);
-    font.Draw(c, x + 58, y + 30, title, 18, kColWarnText);
+    c.FillRoundRect(x, y, w, h, 8, bg);
+    c.FillRoundRect(x, y, 6, h, 3, fg);
+    DrawIcon(c, info ? Icon::Info : Icon::Warning, x + 34.0f, y + 26.0f, 24.0f, fg);
+    font.Draw(c, x + 58, y + 30, title, 18, fg);
     int ty = y + 54;
     for (const std::string& line : lines) {
-        font.Draw(c, x + 58, ty, line, 16, kColWarnText);
+        font.Draw(c, x + 58, ty, line, 16, fg);
         ty += 21;
     }
     return h;

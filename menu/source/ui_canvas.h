@@ -63,6 +63,8 @@ inline u32 kColLine = 0;      // Hairlines between rows and sections.
 inline u32 kColFocus = 0;     // The focus ring.
 inline u32 kColWarnBg = 0;
 inline u32 kColWarnText = 0;
+inline u32 kColInfoBg = 0;    // A notice that only tells something: blue, not a warning.
+inline u32 kColInfoText = 0;
 inline u32 kColShelfTop = 0;  // Backdrop of the library, top to horizon...
 inline u32 kColShelfHorizon = 0;
 inline u32 kColFloorNear = 0; // ...and its floor, horizon to the bottom edge.
@@ -88,6 +90,8 @@ inline void ApplyTheme(bool light) {
         kColFocus = MakeColor(0x00, 0xBE, 0xDC);
         kColWarnBg = MakeColor(0xFF, 0xEE, 0xC2);
         kColWarnText = MakeColor(0x7A, 0x52, 0x00);
+        kColInfoBg = MakeColor(0xD6, 0xE9, 0xFC);
+        kColInfoText = MakeColor(0x0B, 0x48, 0x82);
         kColShelfTop = MakeColor(0xFC, 0xFC, 0xFC);
         kColShelfHorizon = MakeColor(0xDE, 0xDE, 0xDE);
         kColFloorNear = MakeColor(0xCF, 0xCF, 0xCF);
@@ -109,6 +113,8 @@ inline void ApplyTheme(bool light) {
         kColFocus = MakeColor(0x5C, 0xE6, 0xFF);
         kColWarnBg = MakeColor(0x4A, 0x3C, 0x14);
         kColWarnText = MakeColor(0xFF, 0xD7, 0x6E);
+        kColInfoBg = MakeColor(0x16, 0x38, 0x56);
+        kColInfoText = MakeColor(0xA6, 0xDA, 0xFF);
         kColShelfTop = MakeColor(0x16, 0x16, 0x16);
         kColShelfHorizon = MakeColor(0x3C, 0x3C, 0x3C);
         kColFloorNear = MakeColor(0x30, 0x30, 0x30);
