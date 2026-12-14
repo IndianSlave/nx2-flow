@@ -138,8 +138,9 @@ its slot and the title's own put back.
 | `transfer_queue` | how many such blocks may wait for the card before the network is held back (2 to 64; 8 when absent) |
 | `transfer_rcvbuf_kb` | the receiving socket's own buffer, in KB (64 to 2048; 256 when absent) |
 | `split` | MB: a file the receiver is sent that is larger than this is written in parts of this size (`Name.001`, `Name.002`, ...). Absent: a file is written whole, and in parts of just under 4 GB only where the card can't take it whole |
+| `overlay_keys` | the button combinations that open the game loader's overlay menu (Settings > Overlay buttons), separated by commas: each is button names joined by `+` (`a b x y l r zl zr plus minus up down left right lstick rstick`, two at least), `/`, and the seconds they are held first (0, at once, to 10). Up to 8. Absent or nothing understood: `plus+minus/2,l+up+rstick/0` |
 
-The loader reads none of these: they are the menu's.
+The loader reads only `overlay_keys` of these (a game's own game.cfg `overlay_keys` comes first): the rest are the menu's.
 
 ## game.cfg
 
@@ -159,8 +160,9 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `modules` | `whole`: no module is merged with another; `merge`: all that may be are. **Advanced**, by hand: the menu has no row for it | merged only when the game needs the places |
 | `dlc` | `off`: the add-on content the NUP file holds is not given to the game. By hand: the menu has no row for it | given |
 | `start` | `layered` or `loader`: how a NUP file or a Switch game's NSP starts (a game folder and a game card's dump start through LayeredFS only). An NSP with the game loader is read in place, with its update's NSP beside it, opened with `/switch/prod.keys` and run through the Switch 2's compatibility modules (`/nx2-flow/compat/compat0-2.nso.zst`): experimental | menu.cfg's |
-| `overlay` | `on` or `off`: the game loader's overlay (+ and - held two seconds: its menu; the performance panel). Off by default for Switch 2 games: not yet tried with them, and it takes about 13 MB of the game's memory | on for a Switch game, off for a Switch 2 game |
+| `overlay` | `on` or `off`: the game loader's overlay (its menu, opened by the buttons of `overlay_keys`, below and in menu.cfg; the performance panel). Off by default for Switch 2 games: not yet tried with them, and it takes about 13 MB of the game's memory | on for a Switch game, off for a Switch 2 game |
 | `cores` | `wide`: a Switch game (game loader) also runs on the Switch 2's cores 3 to 5; its main thread keeps core 0 to itself. Needs a loader that knows the key | three cores, as the game was made |
+| `overlay_keys` | this game's own combinations for the overlay's menu, as menu.cfg's `overlay_keys` | menu.cfg's |
 | `fps`, `show`, `panel`, `panelback`, `opacity`, `gputime`, `framerate`, `mode`, `vrr`, `boost` | the overlay's choices from the start: `fps=on`; `show=cpu,gpu,ram,res,mode`; `panel=fps\|compact\|full\|graphs`; `panelback=lines`; `opacity=75\|50\|25` (a see-through panel); `gputime=off`; `framerate=unlocked\|120`; `mode=handheld\|docked`; `vrr=on\|off`; `boost=always`. The game's options (Performance, Overlay) set them; the overlay's menu changes them while the game runs | as the game is |
 | `compat` | `off`: a Switch game's NSP started with the game loader is run without the compatibility modules | with them |
 | `donor` | the title it runs in place of through LayeredFS: `current` (the title the menu is opened over), `random`, or a title id | automatic |

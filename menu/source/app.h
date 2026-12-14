@@ -93,7 +93,7 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -124,6 +124,8 @@ private:
     void UpdateSaves(const Input& in);
     void UpdateSettings(const Input& in);
     void UpdatePicker(const Input& in);
+    void UpdateOverlayKeys(const Input& in);
+    void UpdateComboButtons(const Input& in);
     void UpdateTransfer(const Input& in, float dt);
     void UpdateLogViewer(const Input& in);
     void UpdateHealth(const Input& in);
@@ -237,6 +239,8 @@ private:
     void SwitchPatch(bool kaihen, int index);
     void OpenLogViewer(bool crash);
     void OpenPicker();
+    void OpenOverlayKeys();
+    std::vector<Row> OverlayKeysRows() const;
     void PickerLook();
     void OpenTransfer();
     void LeaveTransfer();
@@ -267,6 +271,8 @@ private:
     void DrawSaves(SwitchFrontend::Ui::Canvas& c);
     void DrawSettings(SwitchFrontend::Ui::Canvas& c);
     void DrawPicker(SwitchFrontend::Ui::Canvas& c);
+    void DrawOverlayKeys(SwitchFrontend::Ui::Canvas& c);
+    void DrawComboButtons(SwitchFrontend::Ui::Canvas& c);
     void DrawTransfer(SwitchFrontend::Ui::Canvas& c);
     void DrawLogViewer(SwitchFrontend::Ui::Canvas& c);
     void DrawHealth(SwitchFrontend::Ui::Canvas& c);
@@ -295,6 +301,17 @@ private:
     bool show_fps{};
     bool show_labels{true}; // (Settings: the pad's buttons named on the menu's)
     bool progress_screens{true}; // (Settings: what a put back or a start is doing, on screen while it works)
+    // (Settings > Overlay buttons, menu.cfg overlay_keys: the button combinations that open the game loader's overlay menu, each
+    // with how long it is held first, 0 to 10 seconds; docs/layout.md)
+    struct OverlayCombo {
+        std::uint32_t buttons{};
+        int wait{};
+    };
+    std::vector<OverlayCombo> overlay_combos;
+    int keys_cursor{};
+    int combo_editing{-1};  // (which one the buttons screen changes: overlay_combos.size() for a new one)
+    int combo_cursor{};
+    std::uint32_t combo_draft{};
     bool pre_started{};
     std::string KeyFor(const std::string& action);
     bool Labels();

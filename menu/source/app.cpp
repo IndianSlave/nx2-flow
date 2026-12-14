@@ -257,7 +257,98 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SettingRow { kSetFolder, kSetSource, kSetUsbSpeed, kSetPcHost, kSetStart, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
-                  kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress };
+                  kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
+                  kSetOverlayKeys };
+
+// The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
+// loader reads, loader/runtime/game.c), what they are called on screen, and the controller's bit for each.
+struct ComboButton {
+    const char* key;
+    const char* name;
+    std::uint32_t bit;
+};
+constexpr ComboButton kComboButtons[] = {
+    {"a", "A", 1u << 0},        {"b", "B", 1u << 1},           {"x", "X", 1u << 2},          {"y", "Y", 1u << 3},
+    {"l", "L", 1u << 6},        {"r", "R", 1u << 7},           {"zl", "ZL", 1u << 8},        {"zr", "ZR", 1u << 9},
+    {"plus", "Plus", 1u << 10}, {"minus", "Minus", 1u << 11},  {"up", "Up", 1u << 13},       {"down", "Down", 1u << 15},
+    {"left", "Left", 1u << 12}, {"right", "Right", 1u << 14},  {"lstick", "Left stick", 1u << 4}, {"rstick", "Right stick", 1u << 5},
+};
+std::string LowerCase(std::string s);  // (below)
+constexpr int kComboMax = 8;     // (the most the loader keeps)
+constexpr int kComboWaitMax = 10;  // (seconds)
+constexpr const char* kComboDefault = "plus+minus/2,l+up+rstick/0";
+
+static std::string ComboName(std::uint32_t buttons) {
+    std::string out;
+    for (const ComboButton& b : kComboButtons) {
+        if (buttons & b.bit) {
+            out += (out.empty() ? "" : " + ") + std::string{b.name};
+        }
+    }
+    return out.empty() ? std::string{"No buttons"} : out;
+}
+
+static std::string ComboWait(int wait) {
+    return wait <= 0 ? std::string{"At once"} : "Held " + std::to_string(wait) + " s";
+}
+
+// "plus+minus/2,l+up+rstick/0": what is not understood, has fewer than two buttons or is there twice is left out
+template <class Combo>
+static std::vector<Combo> ParseCombos(const std::string& text) {
+    std::vector<Combo> out;
+    std::size_t at = 0;
+    while (at <= text.size() && static_cast<int>(out.size()) < kComboMax) {
+        std::size_t end = text.find(',', at);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string one = text.substr(at, end - at);
+        at = end + 1;
+        const std::size_t slash = one.find('/');
+        const std::string names = one.substr(0, slash);
+        int wait = 0;
+        if (slash != std::string::npos) {
+            wait = std::clamp(std::atoi(one.c_str() + slash + 1), 0, kComboWaitMax);
+        }
+        std::uint32_t buttons = 0;
+        bool known = !names.empty();
+        std::size_t from = 0;
+        while (known && from <= names.size()) {
+            std::size_t plus = names.find('+', from);
+            if (plus == std::string::npos) {
+                plus = names.size();
+            }
+            const std::string name = LowerCase(names.substr(from, plus - from));
+            from = plus + 1;
+            known = false;
+            for (const ComboButton& b : kComboButtons) {
+                if (name == b.key) {
+                    buttons |= b.bit, known = true;
+                }
+            }
+        }
+        const bool twice = std::any_of(out.begin(), out.end(), [&](const Combo& c) { return c.buttons == buttons; });
+        if (known && __builtin_popcount(buttons) >= 2 && !twice) {
+            out.push_back({buttons, wait});
+        }
+    }
+    return out;
+}
+
+template <class Combo>
+static std::string CombosText(const std::vector<Combo>& combos) {
+    std::string out;
+    for (const Combo& c : combos) {
+        std::string names;
+        for (const ComboButton& b : kComboButtons) {
+            if (c.buttons & b.bit) {
+                names += (names.empty() ? "" : "+") + std::string{b.key};
+            }
+        }
+        out += (out.empty() ? "" : ",") + names + "/" + std::to_string(c.wait);
+    }
+    return out;
+}
 
 // What the two advanced numbers may be (docs/layout.md), and the steps the pad takes.
 constexpr int kMemoryLow = 2048, kMemoryHigh = 12288, kMemoryStep = 128, kMemoryConsole = 8992;
@@ -491,6 +582,10 @@ void App::LoadSettings() {
     endless = Value(cfg, "endless") != "off";
     show_labels = Value(cfg, "labels") != "off";
     progress_screens = Value(cfg, "progress") != "off";
+    overlay_combos = ParseCombos<OverlayCombo>(Value(cfg, "overlay_keys"));
+    if (overlay_combos.empty()) {
+        overlay_combos = ParseCombos<OverlayCombo>(kComboDefault);
+    }
     unpack_keep = Value(cfg, "unpack_keep") == "on";
     romfs_parts = Value(cfg, "romfs_parts") == "always";
     Extract::SetRomfsAlwaysInParts(romfs_parts);
@@ -523,6 +618,7 @@ void App::SaveSettings() {
     cfg["endless"] = endless ? "on" : "off";
     cfg["labels"] = show_labels ? "on" : "off";
     cfg["progress"] = progress_screens ? "on" : "off";
+    cfg["overlay_keys"] = CombosText(overlay_combos);
     cfg["unpack_keep"] = unpack_keep ? "on" : "off";
     cfg["romfs_parts"] = romfs_parts ? "always" : "auto";
     static const char* const kLevels[] = {"off", "low", "medium", "high"};
@@ -1303,6 +1399,12 @@ Request App::UpdateInner(const Input& in, float dt) {
         break;
     case Mode::Picker:
         UpdatePicker(in);
+        break;
+    case Mode::OverlayKeys:
+        UpdateOverlayKeys(in);
+        break;
+    case Mode::ComboButtons:
+        UpdateComboButtons(in);
         break;
     case Mode::Transfer:
         UpdateTransfer(in, dt);
@@ -4631,6 +4733,12 @@ std::vector<App::Row> App::SettingsRows() {
     rows.push_back({"Button labels", show_labels ? "On" : "Off", "Show controller button badges on on-screen controls.", true});
     rows.push_back({"Loading screens", progress_screens ? "On" : "Off",
                     "Show progress while preparing or restoring LayeredFS files.", true});
+    rows.push_back({"Overlay buttons",
+                    overlay_combos.size() == 1 ? ComboName(overlay_combos[0].buttons)
+                                               : std::to_string(overlay_combos.size()) + " combinations",
+                    "The buttons that open the game loader's overlay menu while a game runs, each held for a time of its own "
+                    "(none, or up to 10 seconds). For games started with the game loader. A to change them.",
+                    false});
     return rows;
 }
 
@@ -4786,6 +4894,11 @@ void App::ChangeSetting(int row, int dir, bool press) {
         ApplySound();
         break;
     }
+    case kSetOverlayKeys:
+        if (press) {
+            OpenOverlayKeys();
+        }
+        return;
     case kSetRescan:
         if (press && (source_usb || source_pc)) {
             if (!usb_scanning) {
@@ -4830,6 +4943,162 @@ void App::UpdateSettings(const Input& in) {
     if (in.a) {
         ChangeSetting(settings_cursor, 1, true);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings > Overlay buttons: the combinations that open the game loader's overlay menu
+
+void App::OpenOverlayKeys() {
+    keys_cursor = 0;
+    mode = Mode::OverlayKeys;
+}
+
+std::vector<App::Row> App::OverlayKeysRows() const {
+    std::vector<Row> rows;
+    for (const OverlayCombo& combo : overlay_combos) {
+        rows.push_back({ComboName(combo.buttons), ComboWait(combo.wait),
+                        "Left and right: how long the buttons are held before the menu opens (at once, or 1 to 10 seconds). "
+                        "A: its buttons. X: take it away.",
+                        true});
+    }
+    if (static_cast<int>(overlay_combos.size()) < kComboMax) {
+        rows.push_back({"Add a combination", "A", "Two buttons or more, held together.", false});
+    }
+    rows.push_back({"Back to the defaults", "A", "Plus + Minus held 2 seconds, and L + Up + Right stick at once.", false});
+    return rows;
+}
+
+void App::UpdateOverlayKeys(const Input& in) {
+    const int combos = static_cast<int>(overlay_combos.size());
+    const int count = static_cast<int>(OverlayKeysRows().size());
+    if (in.b) {
+        mode = Mode::Settings;
+        return;
+    }
+    if (in.up && keys_cursor > 0) {
+        --keys_cursor;
+    }
+    if (in.down && keys_cursor < count - 1) {
+        ++keys_cursor;
+    }
+    keys_cursor = std::clamp(keys_cursor, 0, count - 1);
+    if (keys_cursor < combos) {
+        OverlayCombo& combo = overlay_combos[keys_cursor];
+        if (in.left || in.right) {
+            const int was = combo.wait;
+            combo.wait = std::clamp(combo.wait + (in.left ? -1 : 1), 0, kComboWaitMax);
+            settings_changed = settings_changed || combo.wait != was;
+        }
+        if (in.a) {
+            combo_editing = keys_cursor;
+            combo_draft = combo.buttons;
+            combo_cursor = 0;
+            mode = Mode::ComboButtons;
+        } else if (in.x) {
+            if (combos <= 1) {
+                Notice("At least one combination is kept: without one the overlay menu couldn't be opened", true);
+            } else {
+                overlay_combos.erase(overlay_combos.begin() + keys_cursor);
+                keys_cursor = std::min(keys_cursor, static_cast<int>(OverlayKeysRows().size()) - 1);
+                settings_changed = true;
+            }
+        }
+        return;
+    }
+    if (!in.a) {
+        return;
+    }
+    if (keys_cursor == combos && combos < kComboMax) {
+        combo_editing = combos;
+        combo_draft = 0;
+        combo_cursor = 0;
+        mode = Mode::ComboButtons;
+    } else {
+        overlay_combos = ParseCombos<OverlayCombo>(kComboDefault);
+        keys_cursor = 0;
+        settings_changed = true;
+        Notice("The overlay's buttons are the defaults again");
+    }
+}
+
+void App::UpdateComboButtons(const Input& in) {
+    const int count = static_cast<int>(std::size(kComboButtons));
+    if (in.up && combo_cursor > 0) {
+        --combo_cursor;
+    }
+    if (in.down && combo_cursor < count - 1) {
+        ++combo_cursor;
+    }
+    if (in.a) {
+        combo_draft ^= kComboButtons[combo_cursor].bit;
+    }
+    if (!in.b && !in.plus) {
+        return;
+    }
+    mode = Mode::OverlayKeys;
+    const bool fresh = combo_editing >= static_cast<int>(overlay_combos.size());
+    if (__builtin_popcount(combo_draft) < 2) {
+        Notice(fresh ? "Not added: a combination needs two buttons or more" : "Not changed: a combination needs two buttons or more", true);
+        return;
+    }
+    for (int k = 0; k < static_cast<int>(overlay_combos.size()); ++k) {
+        if (k != combo_editing && overlay_combos[k].buttons == combo_draft) {
+            Notice("That combination is there already", true);
+            return;
+        }
+    }
+    if (fresh) {
+        overlay_combos.push_back({combo_draft, 0});
+        keys_cursor = static_cast<int>(overlay_combos.size()) - 1;
+    } else {
+        overlay_combos[combo_editing].buttons = combo_draft;
+    }
+    settings_changed = true;
+}
+
+void App::DrawOverlayKeys(Canvas& c) {
+    Dim(c);
+    const int W = c.Width();
+    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    font.Draw(c, x + 28, y + 46, "Overlay buttons", 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    const std::vector<Row> rows = OverlayKeysRows();
+    const int rows_y = y + 76;
+    const int cursor = std::clamp(keys_cursor, 0, static_cast<int>(rows.size()) - 1);
+    DrawRows(c, x + 28, rows_y, w - 56, rows, mode == Mode::OverlayKeys ? cursor : -1, kSettingsVisible);
+    const int shown = std::min(kSettingsVisible, static_cast<int>(rows.size()));
+    DrawHelp(c, x + 34, rows_y + shown * (kRowH + kRowGap) + 14, w - 68,
+             rows[cursor].help + " These open the overlay in every game started with the game loader; they take effect at the "
+                                 "next start.");
+    if (mode == Mode::OverlayKeys) {
+        if (cursor < static_cast<int>(overlay_combos.size())) {
+            DrawHints(c, {{"< >", "Time held"}, {"A", "Buttons"}, {"X", "Take away"}, {"B", "Back"}});
+        } else {
+            DrawHints(c, {{"A", "Select"}, {"B", "Back"}});
+        }
+    }
+}
+
+void App::DrawComboButtons(Canvas& c) {
+    Dim(c);
+    const int W = c.Width();
+    const int w = 760, x = (W - w) / 2, y = 30, h = 598;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    const bool fresh = combo_editing >= static_cast<int>(overlay_combos.size());
+    font.Draw(c, x + 28, y + 46, fresh ? "A new combination" : "The combination's buttons", 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    const std::string now = ComboName(combo_draft);
+    font.Draw(c, x + 28, y + 96, font.Truncate(now, 20, w - 56), 20, __builtin_popcount(combo_draft) >= 2 ? kColAccent : kColTextDim);
+    std::vector<Row> rows;
+    for (const ComboButton& b : kComboButtons) {
+        Row row{b.name, combo_draft & b.bit ? "In it" : "", "", false};
+        row.check = (combo_draft & b.bit) != 0;
+        rows.push_back(row);
+    }
+    DrawRows(c, x + 28, y + 116, w - 56, rows, combo_cursor, 7);
+    font.Draw(c, x + 34, y + h - 24, "Two buttons or more. They are held together, all at the same time.", 16, kColTextDim);
+    DrawHints(c, {{"A", "In or out"}, {"B", "Done"}});
 }
 
 void App::OpenPicker() {
@@ -4983,6 +5252,12 @@ void App::Draw(Canvas& c) {
             break;
         case Mode::Picker:
             DrawPicker(c);
+            break;
+        case Mode::OverlayKeys:
+            DrawOverlayKeys(c);
+            break;
+        case Mode::ComboButtons:
+            DrawComboButtons(c);
             break;
         case Mode::LogViewer:
             DrawLogViewer(c);
@@ -5452,7 +5727,8 @@ void App::DrawShelfScreen(Canvas& c) {
     // The bar's corners: the settings and the receiver on the left, the way out on the right.
     if (!look || look->show_corners) {
         DrawRoundButton(c, font, Icon::Gear, 26 + radius, bar_y, radius, "",
-                        mode == Mode::Settings || mode == Mode::Picker || Focused(26.0f + radius, static_cast<float>(bar_y)));
+                        mode == Mode::Settings || mode == Mode::Picker || mode == Mode::OverlayKeys || mode == Mode::ComboButtons ||
+                            Focused(26.0f + radius, static_cast<float>(bar_y)));
         DrawRoundButton(c, font, Icon::Link, 26 + radius + 2 * radius + 22, bar_y, radius, "", Focused(26.0f + 3 * radius + 22, static_cast<float>(bar_y)));
         DrawRoundButton(c, font, Icon::Power, W - 26 - radius, bar_y, radius, "", Focused(static_cast<float>(W - 26 - radius), static_cast<float>(bar_y)));
         AddButtonHit(26.0f, static_cast<float>(bar_y - radius), 26.0f + 2 * radius, static_cast<float>(bar_y + radius), "-");

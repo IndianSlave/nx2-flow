@@ -1899,7 +1899,7 @@ int nx2_game_open(const char *path) {
         }
     }
     {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
-        // (and the overlay as a whole, game.cfg overlay=off: its menu, Plus and Minus held two seconds, turns the counter on or off)
+        // (and the overlay as a whole, game.cfg overlay=off: its menu, opened by its buttons, turns the counter on or off)
         extern int nx2_fps_view, nx2_overlay;
         extern u8 *nx2_fps_storage;
         char said[8];
@@ -1908,6 +1908,26 @@ int nx2_game_open(const char *path) {
         setting("overlay", said, sizeof said);
         nx2_overlay = !strcmp(said, "on") ? 1 : !strcmp(said, "off") ? 0 : nx2_compat;
         if (nx2_overlay && !nx2_compat) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): not tried with such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
+        if (nx2_overlay) {  // (the buttons that open its menu: the game's own game.cfg overlay_keys, else the menu's, menu.cfg)
+            void nx2_overlay_keys(const char *text, const char *from);
+            char keys[200];
+            setting("overlay_keys", keys, sizeof keys);
+            const char *from = "game.cfg";
+            if (!keys[0]) {
+                from = "menu.cfg";
+                FILE *m = fopen("sdmc:/nx2-flow/menu.cfg", "r");
+                char line[256];
+                while (m && fgets(line, sizeof line, m))
+                    if (!strncmp(line, "overlay_keys=", 13)) {
+                        u64 n = strlen(line + 13);
+                        while (n && (line[12 + n] == '\n' || line[12 + n] == '\r' || line[12 + n] == ' ')) n--;
+                        if (n >= sizeof keys) n = sizeof keys - 1;
+                        memcpy(keys, line + 13, n), keys[n] = 0;
+                    }
+                if (m) fclose(m);
+            }
+            nx2_overlay_keys(keys, from);
+        }
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
         {  // (game.cfg framerate=unlocked or 120: the menu's frame rate, from the start)
@@ -1957,7 +1977,7 @@ int nx2_game_open(const char *path) {
         if (nx2_overlay) {  // (its pool of memory, whole pages, taken here: nvnwatch.c makes the overlay on a game's thread)
             nx2_fps_storage = nx2_big_alloc(NX2_OVERLAY_POOL, 1);
             if (!nx2_fps_storage) nx2_overlay = 0;
-            nx2_log("[overlay] %s%s\n", nx2_overlay ? "on (Plus and Minus held two seconds: its menu)" : "NO MEMORY for it: off",
+            nx2_log("[overlay] %s%s\n", nx2_overlay ? "on (its buttons open its menu)" : "NO MEMORY for it: off",
                     nx2_overlay && nx2_fps_view ? "; game.cfg says fps=on: the pictures a second are shown" : "");
         } else nx2_log("[overlay] off (game.cfg: overlay=off)\n");
     }

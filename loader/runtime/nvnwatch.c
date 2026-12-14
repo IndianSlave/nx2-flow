@@ -205,7 +205,7 @@ static void *loader_watched(const char *name) {
 // of a buffer to a texture: nothing of the game's state (its shaders, its targets) is touched.
 // - The pictures a second (game.cfg fps=on, or the menu): a small image at the top left of what the screen shows of the texture
 //   (the window's crop: a game that draws fewer pixels than the texture has shows only a part of it, scaled up).
-// - The menu (Plus and Minus held two seconds): the game is held in its call that shows a picture (its thread that draws waits
+// - The menu (its buttons, overlay_keys: Plus and Minus held two seconds, by default): the game is held in its call that shows a picture (its thread that draws waits
 //   there, and a game's other threads wait for that one), and the menu is shown full screen through the game's own window, with
 //   textures of that window taken in turn. The game sees nothing of the buttons pressed meanwhile: it isn't running.
 // - The frame rate (the menu): the game's frames shown as soon as they are ready (present interval 0), at most 120 a second.
@@ -216,6 +216,86 @@ extern u64 nx2_hid_shmem;  // (svc.c: the game's controllers' shared memory, as 
 // a second); 2 the same, and the game told of a 120 Hz screen (below: its waits for the display's vsync come twice as often).
 int fps_unlock;
 static int game_interval = 1;
+
+// The button combinations that open the menu (menu.cfg's overlay_keys, or the game's game.cfg: "plus+minus/2,l+up+rstick/0"),
+// each held for its own time first: 0 opens it at once. Read once on the loader's thread, before the game starts.
+#define OV_COMBOS 8
+static struct {
+    u64 buttons;
+    u64 wait_ticks;
+    u64 held_since;
+    int armed;  // (let go since it last opened the menu: a combo still held as the menu closes doesn't open it again)
+} ov_combo[OV_COMBOS];
+static int ov_combos;
+static u64 ov_opened_by;  // (the buttons of the combination that opened the menu: let go before the menu takes a press)
+static const struct {
+    const char *name;
+    u64 bit;
+} ov_names[] = {{"a", HidNpadButton_A},         {"b", HidNpadButton_B},         {"x", HidNpadButton_X},         {"y", HidNpadButton_Y},
+                {"l", HidNpadButton_L},         {"r", HidNpadButton_R},         {"zl", HidNpadButton_ZL},       {"zr", HidNpadButton_ZR},
+                {"plus", HidNpadButton_Plus},   {"minus", HidNpadButton_Minus}, {"up", HidNpadButton_Up},       {"down", HidNpadButton_Down},
+                {"left", HidNpadButton_Left},   {"right", HidNpadButton_Right}, {"lstick", HidNpadButton_StickL}, {"rstick", HidNpadButton_StickR}};
+static int ov_combos_read(const char *text) {
+    ov_combos = 0;
+    const char *p = text;
+    while (p && *p && ov_combos < OV_COMBOS) {
+        u64 buttons = 0;
+        int known = 1, wait = 0;
+        char name[16];
+        for (;;) {  // (names joined by "+")
+            u32 n = 0;
+            while (*p && *p != '+' && *p != '/' && *p != ',' && n < sizeof name - 1) name[n++] = (char)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p), p++;
+            name[n] = 0;
+            u64 bit = 0;
+            for (u32 k = 0; k < sizeof ov_names / sizeof ov_names[0]; k++)
+                if (!strcmp(name, ov_names[k].name)) bit = ov_names[k].bit;
+            if (!bit) known = 0;
+            buttons |= bit;
+            if (*p != '+') break;
+            p++;
+        }
+        if (*p == '/') {
+            p++;
+            while (*p >= '0' && *p <= '9') wait = wait * 10 + (*p++ - '0');
+        }
+        while (*p && *p != ',') p++, known = 0;  // (anything else in it: not understood)
+        if (*p == ',') p++;
+        if (wait > 10) wait = 10;
+        int twice = 0;
+        for (int k = 0; k < ov_combos; k++) twice |= ov_combo[k].buttons == buttons;
+        if (known && !twice && __builtin_popcountll(buttons) >= 2) {
+            ov_combo[ov_combos].buttons = buttons, ov_combo[ov_combos].wait_ticks = (u64)wait * armGetSystemTickFreq();
+            ov_combo[ov_combos].held_since = 0, ov_combo[ov_combos].armed = 1;
+            ov_combos++;
+        }
+    }
+    return ov_combos;
+}
+// (game.c: game.cfg's overlay_keys, else menu.cfg's, else the defaults; and what came of it, in the log)
+void nx2_overlay_keys(const char *text, const char *from) {
+    if (!text || !*text || !ov_combos_read(text)) {
+        from = text && *text ? "the defaults (nothing understood in it)" : "the defaults";
+        ov_combos_read("plus+minus/2,l+up+rstick/0");
+    }
+    char said[256];
+    u32 at = 0;
+    for (int k = 0; k < ov_combos && at < sizeof said - 40; k++) {
+        if (k) said[at++] = ',', said[at++] = ' ';
+        for (u32 j = 0, first = 1; j < sizeof ov_names / sizeof ov_names[0]; j++)
+            if (ov_combo[k].buttons & ov_names[j].bit) {
+                if (!first) said[at++] = '+';
+                for (const char *c = ov_names[j].name; *c && at < sizeof said - 24;) said[at++] = *c++;
+                first = 0;
+            }
+        const u32 secs = (u32)(ov_combo[k].wait_ticks / armGetSystemTickFreq());
+        said[at++] = ' ';
+        if (secs >= 10) said[at++] = (char)('0' + secs / 10);
+        if (secs) said[at++] = (char)('0' + secs % 10);
+        for (const char *c = secs ? " s" : "at once"; *c;) said[at++] = *c++;
+    }
+    said[at] = 0;
+    nx2_log("[overlay] its menu opens with: %s (%s)\n", said, from);
+}
 
 static struct {
     u64 builder, window;
@@ -1371,7 +1451,7 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     for (u32 n = 0; n < 60u * 60 * 30; n++) {  // (half an hour at most)
         const u64 b = ov_buttons(), pressed = b & ~prev;
         prev = b;
-        if (opening) opening = (b & (PLUS | MINUS)) != 0;  // (the buttons that opened it, let go first)
+        if (opening) opening = (b & (ov_opened_by ? ov_opened_by : PLUS | MINUS)) != 0;  // (the buttons that opened it, let go first)
         else if (closing) {
             if (!(b & ALL)) break;  // (and the ones that closed it: the game sees none of them)
         } else if (pressed) {
@@ -1506,12 +1586,20 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     if (!fps.state) fps_setup();
     if (fps.state != 1 || index >= 8) return;
     const u64 now = armGetSystemTick(), freq = armGetSystemTickFreq();
-    // the menu: Plus and Minus held two seconds
-    const u64 b = ov_buttons(), both = HidNpadButton_Plus | HidNpadButton_Minus;
-    if ((b & both) == both) {
-        if (!fps.held_since) fps.held_since = now;
-        else if (now - fps.held_since >= freq * 2) fps.want_menu = 1, fps.held_since = 0;
-    } else fps.held_since = 0;
+    // the menu: any of its combinations, held for its time (none: at once)
+    const u64 b = ov_buttons();
+    for (int k = 0; k < ov_combos; k++) {
+        if ((b & ov_combo[k].buttons) != ov_combo[k].buttons) {
+            ov_combo[k].held_since = 0, ov_combo[k].armed = 1;
+            continue;
+        }
+        if (!ov_combo[k].armed || fps.want_menu) continue;
+        if (!ov_combo[k].held_since) ov_combo[k].held_since = now;
+        if (now - ov_combo[k].held_since >= ov_combo[k].wait_ticks) {
+            fps.want_menu = 1, ov_opened_by = ov_combo[k].buttons;
+            ov_combo[k].armed = 0, ov_combo[k].held_since = 0;
+        }
+    }
     // the frame rate: the game's own present interval, or 0 (at most 120 a second, paced here)
     if (fps.interval && fps.interval_now != (fps_unlock != 0)) {
         fps.interval(window, fps_unlock ? 0 : (u64)game_interval, 0, 0, 0, 0);
