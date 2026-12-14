@@ -252,7 +252,8 @@ which title the game runs in place of.
 the overlay calls *120 (experimental)*, asks the screen for the first and lifts the game's wait for the screen. It can't give the
 second:
 
-- A game that holds itself to 30, 40 or 60 fps, by its own limit or a patch's, stays there.
+- A game that holds itself to 30, 40 or 60 fps by the clock, on its own or with a patch, stays there.
+- A game that counts the screen's refreshes instead is told of twice as many: it may make more frames, and run too fast.
 - A game without one goes as far as the console can draw it, which is often well under 120.
 - The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60.
 - At a steady 60 fps it looks much the same as on a 60 Hz screen: each picture is shown twice.
