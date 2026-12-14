@@ -1423,9 +1423,12 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     }
     Result rc;
     if (folder_of(donor) == folder_of(host)) {
-        rc = appletRestartProgram(NULL, 0);
-        say("the program restarted (the same title): %x\n", rc);
-        if (R_FAILED(rc)) rc = appletRequestLaunchApplication(donor, NULL), say("  asked to start it instead: %x\n", rc);
+        // (a fresh launch of the same title, as HOME gives it, rather than ExecuteProgram's restart: on a Switch 2 with
+        // firmware 23.0.1, native games restarted that way closed as they started, and the same files ran from HOME;
+        // 2026-12-14. Application id 0 is the current application)
+        rc = appletRequestLaunchApplication(0, NULL);
+        say("asked the system to start the same title again (a fresh launch): %x\n", rc);
+        if (R_FAILED(rc)) rc = appletRestartProgram(NULL, 0), say("  restarted it instead: %x\n", rc);
     } else {
         rc = appletRequestLaunchApplication(donor, NULL);
         say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
