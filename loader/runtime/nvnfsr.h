@@ -26,6 +26,7 @@ static struct {
     FnN bind, storage, dispatch, barrier;
     u32 cons;                // (how many sets of constants were written: each in the next place)
     struct { s32 v[4]; s32 w, h; int mode; u64 at; } con[2];
+    int on;                  // (1 at work on the picture now: the panel says so)
     int full[4];             // (the window of fps_wins whose whole texture is shown in place of the game's part)
 } fsr;
 
@@ -135,6 +136,7 @@ static void fsr_shows(int w, u64 window, int full, s32 tw, s32 th) {
 // A window's texture, before it is shown
 static void fsr_picture(int w, u64 queue, u64 window, u64 tex) {
     if (w >= 2 || !nx2_fsr_storage) return;
+    fsr.on = 0;
     if (!nx2_fsr && !fsr.full[w]) return;
     const s32 tw = (s32)fps.width(tex, 0, 0, 0, 0, 0), th = (s32)fps.height(tex, 0, 0, 0, 0, 0);
     if (!nx2_fsr) {
@@ -181,4 +183,5 @@ static void fsr_picture(int w, u64 queue, u64 window, u64 tex) {
     fps.submit(queue, 1, (u64)&h, 0, 0, 0);
     if (!first++) STEP("FSR's first picture handed over");
     fsr_shows(w, window, up, tw, th);
+    fsr.on = 1;
 }

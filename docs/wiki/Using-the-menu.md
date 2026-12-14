@@ -216,7 +216,7 @@ Rows that don't apply to the way the game starts are left out: change **Start wi
 
 Only for a game that starts with the game loader. Each row is a line of the game's `game.cfg`; the first choice of each is
 the default, which leaves the line out. The overlay's own menu (hold + and - for two seconds in the game) changes most of
-them while the game runs, for that run only.
+them while the game runs, and what is changed there is kept here too.
 
 | Row | What it does |
 |---|---|
@@ -224,15 +224,16 @@ them while the game runs, for that run only.
 | CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
 | CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. |
-| Handheld boost | In handheld, the game gets the speeds the console uses docked. *Docked speeds and picture*: the game also runs as on a TV, as the console's own *Handheld Mode Boost* does for Switch games (the picture needs the overlay on). *Docked speeds only*: it keeps its handheld picture size, for more frames. For Switch and Switch 2 games. It uses more battery and warms the console more; docked, it changes nothing. New: the panel's CPU and GPU lines should say *Docked speeds*. |
+| Handheld boost | In handheld **on a charger**, the game gets the speeds the console itself uses docked: a faster GPU and memory, a slightly slower CPU, and more heat. Without a charger it does nothing: on the battery the console cuts the CPU's speed to less than half for it. It also pauses at 75 degrees, and stops if the CPU slows down all the same. For the docked picture too, set *Console mode* to *Docked*. New: not yet tried much. |
 | FSR 1 | (Switch games) AMD's FidelityFX Super Resolution 1 on the finished picture. A game that shows 720p (handheld, or *Console mode: Handheld* on a TV) is made 1080p and sharpened; one that shows 1080p is sharpened only. *On*, or *On, sharper*. It costs some GPU. It keeps 16 MB ready so the overlay can switch it; *Off, no memory kept* gives them to the game. |
-| Compat memory | (Switch games) The memory kept for the Switch 2's own code that runs Switch games, mostly its graphics. *Automatic* keeps up to 3072 MB. *2048 MB* or *1536 MB* gives the rest to the game, which may help a heavy texture or model mod that runs out of memory; it doesn't raise the frame rate. **Warning:** with too little, graphics may break or the game may crash, even hours after the start. Save often, and go back to *Automatic* if it happens. It is set when the game starts, so the overlay can't change it. |
+| Compat memory | (Switch games) The memory kept for the Switch 2's own code that runs Switch games, mostly its graphics. *Automatic* keeps up to 3072 MB. *2048 MB* or *1536 MB* gives the rest to the game, which may help a heavy texture or model mod that runs out of memory; it doesn't raise the frame rate. **Warning:** with too little, graphics may break or the game may crash, even hours after the start. Save often, and go back to *Automatic* if it happens. It is set when the game starts: changed in the overlay, it waits for the next start. |
 | Variable refresh (VRR) | *Unchanged*, *On* or *Off*. |
 | Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games (not yet tried with them, and it takes about 13 MB of the game's memory). The rows below show only while it is on. |
 | Frame rate panel | The panel at the top left, shown from the start. |
+| Panel on the screen | *Hidden*: the panel stays off, and what it shows is kept. The overlay's *Performance panel* row is this one. |
 | Panel opacity | *Solid*, *75%*, *50%* or *25%*. |
 | Panel | How much it shows: *Frame rate only*, *Compact*, *Full* or *Graphs*. |
-| Panel shows CPU, GPU, memory, resolution, console mode | What it shows besides the frame rate. Memory: what the game has used since it started, of all it can use, and the percentage. |
+| Panel shows CPU, GPU, memory, resolution, console mode | What it shows besides the frame rate. Memory: what the game has used since it started, of all it can use, and the percentage. Resolution: the size the game draws its 3D at and the size of the picture it shows (*3D 1440x810 > 1920x1080*); the picture's alone when no 3D is being drawn. The size is looked for only while this is shown. *FSR 1* is shown while it is at work. |
 | Panel background | *One box*, or *A box under each line*. |
 | GPU frame time | *Not measured*: the GPU's time for each frame isn't timed. |
 
@@ -240,6 +241,17 @@ For a start through LayeredFS, the top of the page says what the start will do: 
 which title the game runs in place of.
 
 ![The Start page](images/start-settings.png)
+
+#### Changes that need a restart
+
+Two rows of the overlay's menu change what is only read as the game starts:
+
+- **Patches**: the folders of `exefs_patches` made for this version of the game, each on or off, with one frame rate and one
+  resolution patch at a time, as in the menu's own Mods page. The page says which ones wait for the next start.
+- **Compat memory**: as the row above.
+
+While any of them waits, the panel says *Restart to apply changes* in red. With the panel off, a small red box says it at the
+top left. Close the game from the HOME Menu and open it again; or put the choice back, and the notice goes.
 
 ### Mods
 

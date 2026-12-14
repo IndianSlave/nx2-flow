@@ -21,6 +21,8 @@
 #include <zstd.h>  // (third_party/zstd: Zstandard's own decoder)
 
 #include "nx2.h"
+#include "patches.h"
+#include "hhboost.h"
 #include "ips.h"       // (ExeFS .ips / .ips32 binary patches applied to unpacked NSO modules by Build ID)
 #include "fs_raw.h"
 #include "spinlock.h"
@@ -28,6 +30,7 @@
 #include "nupparts.h"  // (a NUP file kept in parts, for a card that takes no file of 4 GB)
 #include "nup_toc.h"   // (the table of contents held to its own size, before anything is read through it)
 #include "nup_title.h"
+#include "keep.h"
 void nx2_log(const char *fmt, ...);
 void nx2_log_flush(void);
 s64 nx2_zbic_to_zstd(const u8 *data, u64 size, u8 *out, u64 room);  // zbic.c
@@ -532,6 +535,7 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
     char bid_hex[65];
     nx2_ips_format_build_id(build_id, bid_hex);
     if (patches_dir && bid_hex[0]) {
+        nx2_patches_module(build_id);
         const Nx2IpsSegment segs[3] = {
             {mem[0], size[0]},
             {mem[1], size[1]},
@@ -1786,7 +1790,9 @@ int nx2_game_open(const char *path) {
     if (nx2_compat) {
         char mb[16];
         setting("compat_memory", mb, sizeof mb);
-        compat_block_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 0;  // (0: as the memory allows, when compat1 is unpacked)
+        compat_block_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 0;
+        nx2_compat_mb_was = nx2_compat_mb_want = (int)compat_block_mb;  // (the overlay's row)
+        // (0: as the memory allows, when compat1 is unpacked)
         if (compat_block_mb > 4094) compat_block_mb = 4094;  // (the most a 32-bit "mov wN" of 64 KB steps says, and the block's size is kept in 32 bits)
         if (compat_block_mb && compat_block_mb < 256) compat_block_mb = 256;
         setting("memory", mb, sizeof mb);
@@ -1809,6 +1815,7 @@ int nx2_game_open(const char *path) {
         }
         nx2_log("[game] the Switch 2's code for Switch games is loaded after main (<folder>/compat)\n");
     }
+    if (patches_dir[0]) nx2_patches_look(patches_dir);
     nx2_whole = (int)nx2_module_count;
     {  // (the loader service maps eight images for a program, this one's own among them: the modules that needn't be whole are
         // made into one image when the game needs the room; merge.c. game.cfg's "modules": "whole" or "merge", to say which)
@@ -1955,10 +1962,8 @@ int nx2_game_open(const char *path) {
             setting("mode", rate, sizeof rate);
             nx2_mode_forced = !strcmp(rate, "docked") ? 2 : !strcmp(rate, "handheld") ? 1 : 0;
             if (nx2_mode_forced) nx2_log("[overlay] game.cfg says mode=%s\n", rate);
-            // (handheldboost=on: in handheld the docked speeds, and the game told "docked"; speeds: the speeds alone. log.c)
-            extern int nx2_hhboost;
-            setting("handheldboost", rate, sizeof rate);
-            nx2_hhboost = !strcmp(rate, "on") ? 1 : !strcmp(rate, "speeds") ? 2 : 0;
+            setting("handheldboost", rate, sizeof rate);  // (the docked speeds in handheld, on a charger only: hhboost.c)
+            nx2_hhboost = !strcmp(rate, "on") || !strcmp(rate, "speeds");
             if (nx2_hhboost) nx2_log("[nx2] game.cfg says handheldboost=%s\n", rate);
             setting("vrr", rate, sizeof rate);
             nx2_vrr = !strcmp(rate, "on") ? 1 : !strcmp(rate, "off") ? 2 : 0;
@@ -1974,6 +1979,7 @@ int nx2_game_open(const char *path) {
             static const char *const items[5] = {"cpu", "gpu", "ram", "res", "mode"};
             for (int k = 0; k < 5; k++)
                 if (strstr(shown, items[k])) nx2_show |= 2 << k;
+            if (strstr(shown, "graphs")) nx2_show |= 64;
             if (nx2_show) nx2_log("[overlay] game.cfg says show=%s\n", shown);
             {  // (panel=fps, compact, full or graphs: the panel's mode; panelback=lines: a box under each line only)
                 extern int nx2_hud_back;
@@ -1989,6 +1995,9 @@ int nx2_game_open(const char *path) {
                 if (!strcmp(rate, "75") || !strcmp(rate, "50") || !strcmp(rate, "25"))
                     nx2_hud_alpha = (rate[0] - '0') * 10 + rate[1] - '0', nx2_log("[overlay] game.cfg says opacity=%s\n", rate);
             }
+            extern int nx2_renderres;  // (renderres=off: the size the 3D is drawn at isn't looked for)
+            setting("renderres", rate, sizeof rate);
+            if (!strcmp(rate, "off")) nx2_renderres = 0, nx2_log("[overlay] game.cfg says renderres=off\n");
             extern int nx2_gputime;  // (gputime=off: the graphics processor's time for each frame isn't measured)
             setting("gputime", rate, sizeof rate);
             if (!strcmp(rate, "off")) nx2_gputime = 0, nx2_log("[overlay] game.cfg says gputime=off\n");
@@ -2006,6 +2015,10 @@ int nx2_game_open(const char *path) {
                 if (strcmp(said, "none")) nx2_fsr_storage = nx2_big_alloc(NX2_FSR_POOL, 1);
                 nx2_log("[fsr] %s%s\n", nx2_fsr_storage ? "its memory is taken" : "no memory for it: not available", nx2_fsr ? "; on from the start (game.cfg)" : "");
             }
+            extern int nx2_panel;  // (panelshown=off: the panel hidden, what it shows kept)
+            setting("panelshown", said, sizeof said);
+            if (!strcmp(said, "off")) nx2_panel = 0, nx2_log("[overlay] game.cfg says panelshown=off\n");
+            nx2_keep_start();  // (what is changed in the overlay is written in game.cfg)
         } else nx2_log("[overlay] off (game.cfg: overlay=off)\n");
     }
     setting("modset", modset, sizeof modset);

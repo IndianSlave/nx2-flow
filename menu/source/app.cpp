@@ -69,9 +69,9 @@ constexpr CfgOption kCfgOptions[] = {
      true},
     {kCatPerf, "mode", "Console mode", 3, {"", "handheld", "docked"}, {"Console's", "Handheld", "Docked"},
      "What the game is told of the console's mode: handheld or docked, whatever the console is.", false},
-    {kCatPerf, "handheldboost", "Handheld boost", 3, {"", "on", "speeds"}, {"Off", "Docked speeds and picture", "Docked speeds only"},
-     "In handheld, the game gets the speeds the console uses docked. With the picture it also runs as on a TV (sharper); with the "
-     "speeds only it keeps its handheld picture (more frames). It uses more battery. Docked, it changes nothing.", false},
+    {kCatPerf, "handheldboost", "Handheld boost", 2, {"", "on"}, {"Off", "On a charger"},
+     "In handheld with a charger, the speeds the console uses docked: a faster GPU, more heat. On the battery it does nothing: "
+     "the console would slow the CPU down to half. New: try it from the overlay first.", false},
     {kCatPerf, "fsr", "FSR 1 (sharper picture)", 4, {"", "on", "sharper", "none"}, {"Off", "On", "On, sharper", "Off, no memory kept"},
      "AMD's FSR 1 on the finished picture: a game that shows 720p is made 1080p and sharpened, one at 1080p is sharpened only. "
      "It costs some GPU. The overlay switches it too; the last choice gives the game the 16 MB it keeps ready.", true},
@@ -82,6 +82,9 @@ constexpr CfgOption kCfgOptions[] = {
      "The screen's variable refresh while the game runs.", false},
     {kCatOverlay, "fps", "Frame rate panel", 2, {"", "on"}, {"Off", "On"},
      "Shows the panel with the frame rate at the top left from the start.", false},
+    {kCatOverlay, "panelshown", "Panel on the screen", 2, {"", "off"}, {"Shown", "Hidden"},
+     "Hidden: the panel stays off until the overlay's menu turns it on; what it shows is kept. The overlay's Performance panel row "
+     "is this one.", false},
     {kCatOverlay, "opacity", "Panel opacity", 4, {"", "75", "50", "25"}, {"Solid", "75%", "50%", "25%"},
      "How see-through the panel is.", false},
     {kCatOverlay, "panel", "Panel", 5, {"", "fps", "compact", "full", "graphs"}, {"Default", "Frame rate only", "Compact", "Full", "Graphs"},
