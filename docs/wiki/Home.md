@@ -11,8 +11,8 @@
 > [!CAUTION]
 > **New in 0.7.0 (a pre-release), HIGHLY EXPERIMENTAL, at your own risk:** games played from a
 > [USB drive](Games-from-a-USB-drive.md) or from a [PC over the network](Games-from-a-PC.md), without copying them to
-> the SD card. They need the nx2 fork's kaiHEN files, attached to the release, and for a PC the
-> [companion](Companion-app.md). Without them the menu works as before.
+> the SD card. With the game loader (0.8.0) nothing else is needed; LayeredFS needs the nx2 fork's
+> kaiHEN files, attached to the release. A PC needs the [companion](Companion-app.md).
 
 nx2-flow is a homebrew game menu for the Switch 2. It shows the games on your SD card as a shelf of covers, in the manner of
 WiiFlow, and starts them.
@@ -36,6 +36,7 @@ WiiFlow, and starts them.
 - Receives files from a computer over the local network.
 - Highly experimental, from 0.7.0: plays games kept on a [USB drive](Games-from-a-USB-drive.md), or on a
   [PC that serves them over the network](Games-from-a-PC.md) with the [companion](Companion-app.md).
+- Plays [movies](Movies.md) of the SD card, in the styles with a Media section.
 - Shows homebrew programs too, in views of their own, and starts them.
 - Works with the buttons, the touch screen, and a Joy-Con 2 used as a mouse.
 
@@ -67,6 +68,7 @@ WiiFlow, and starts them.
 | [Using the menu](Using-the-menu.md) | The shelf, the buttons, touch, the Joy-Con 2 pointer, starting a game, a game's options, slots of saved data. |
 | [Switch games](Switch-games.md) | Games of the first Switch with the game loader: files it reads, the overlay, the options and their risks. |
 | [Switch modules](Switch-modules.md) | The three files of your own console those games need, and how nx2-flow takes them out. |
+| [Movies](Movies.md) | Movies of the SD card, played in the menu. |
 | [Settings](Settings.md) | Every row of the Settings screen. |
 | [Views and folders](Views-and-folders.md) | What the shelf shows (games, homebrew, both) and folders of games. |
 | [Game card backup](Game-card-backup.md) | Backing up the card in the slot. |

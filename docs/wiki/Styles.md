@@ -463,7 +463,7 @@ object (or `true`, for the defaults):
 The pictures are made on the console the first time the section is shown (a second or so each), and kept in
 `/nx2-flow/cache/movies/`. In texts, `{items}` says `games` or `movies` (Front: `"{count} {items}"`).
 
-A on a movie plays it. Movies are decoded by the console's processor (the Switch 2's video decoder can't be reached from a
+A on a movie plays it (what it plays and how to use it: [Movies](Movies.md)). Movies are decoded by the console's processor (the Switch 2's video decoder can't be reached from a
 homebrew program); H.264 at 1080p plays in step with its sound. The player:
 
 | button | does |

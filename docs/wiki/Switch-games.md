@@ -18,7 +18,7 @@ their file as it is, with an overlay over the game and options LayeredFS can't g
 | NSP file | In place. Its update and its DLC can be in the same file, or as other NSP files in the same folder. |
 | XCI file (a game card's dump) | In place, with the update and DLC that are on the card, or beside it. A card with several games shows each one by itself. |
 | Unpacked folder (`exefs/` and `romfs.bin`) | In place, with the DLC in its `aoc/` folder. |
-| The same files in parts, for FAT32 cards and drives | `Game.nsp.001`, `Game.nsp.002`... The [companion](Companion-app.md) cuts them as it sends them. |
+| The same files in parts, for FAT32 | On the card: `Game.nsp.001`, `Game.nsp.002`... The [companion](Companion-app.md) cuts them as it sends them. On a USB drive: [a folder of parts](Games-from-a-USB-drive.md#files-on-the-drive-080). |
 
 The same files work from a [USB drive](Games-from-a-USB-drive.md) and from a [PC](Games-from-a-PC.md).
 
@@ -77,6 +77,7 @@ puts them all back.
 | Frame rate: *Unlocked* or *120 Hz* | Many games count their time in frames and run too fast. No game shows more frames than the screen does: *Unlocked* on a 60 Hz screen stays at 60. *120 Hz* needs a screen that takes it. |
 | CPU boost: *Always* | The GPU slows down for it. Most games lose frames. |
 | CPU cores: *Six* | If the game doesn't start or crashes, set it back to *Three*. |
+| Console mode: *Docked* in handheld | Only the picture changes, not the console's speeds. The larger picture may cost frames. |
 | Docked speeds in handheld | Only on a charger. Docked it changes nothing. |
 | Compat memory | Too little may break the graphics, or crash the game hours later. |
 

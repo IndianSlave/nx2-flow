@@ -1715,7 +1715,7 @@ static void menu_draw(void) {
     // what the chosen row does
     static const char *const about_main[ROWS_MAIN][2] = {
         {"Unlocked: no wait of the game's own, up to the screen's 60 Hz. 120: the", "screen is asked for 120 Hz too. Experimental: a game may run too fast."},
-        {"What the game is told: handheld uses its handheld picture size,", "docked its docked size (sharper on the handheld screen)."},
+        {"Changes only the picture the game makes (its size and detail), not the", "console's speeds. For those: Docked speeds in handheld."},
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Always on: a faster CPU, but the system slows the GPU down for it.", "Made for loading screens: most games lose frames while playing."},
         {"In handheld ON A CHARGER, the speeds the console uses docked: a faster", "GPU, more heat. Nothing on the battery (it'd be slower), nor docked."},

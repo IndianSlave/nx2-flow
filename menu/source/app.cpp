@@ -72,8 +72,9 @@ constexpr CfgOption kCfgOptions[] = {
      "2's cores 3 to 5. The overlay switches it too (More CPU cores)."
      "\x02If the game doesn't start, or crashes, with Six, set it back to Three.", true},
     {kCatPerf, "mode", "Console mode", 3, {"", "handheld", "docked"}, {"Console's", "Handheld", "Docked"},
-     "What the game is told of the console's mode, whatever the console is."
-     "\x02Docked while in handheld: the game draws more than the handheld speeds are made for. Expect fewer frames.", false},
+     "Changes only the picture the game makes (its size and detail), as it would in that mode. It doesn't change the console's "
+     "speeds: that is Docked speeds in handheld."
+     "\x02Docked while in handheld: a larger picture at the handheld speeds. Some games show fewer frames.", false},
     {kCatPerf, "handheldboost", "Docked speeds in handheld", 2, {"", "on"}, {"Off", "On a charger"},
      "In handheld on a charger, the speeds the console uses docked: a faster GPU. It does nothing docked or on the battery, and it "
      "isn't Nintendo's Handheld Mode Boost."
