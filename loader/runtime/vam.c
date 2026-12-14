@@ -29,6 +29,7 @@ static struct {
 } regions[VAM_MAX];
 static u32 count;     // regions in use, kept in the order of their addresses
 static u64 mapped;    // bytes the game has asked to be mapped, for the usage it may ask for
+u64 nx2_vam_mapped(void) { return __atomic_load_n(&mapped, __ATOMIC_RELAXED); }  // (the overlay's meters, svc.c)
 static int lock_word;
 
 static void lock(void) {

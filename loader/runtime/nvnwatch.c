@@ -330,7 +330,11 @@ static struct {
     s32 r[4];
 } crops[4];
 int nx2_mode_forced;  // 0 the console's own, 1 handheld, 2 docked
+extern int nx2_hhboost;  // (log.c: 1 the docked speeds in handheld and the game told "docked", 2 the speeds alone)
+// (what the game is told: 1 handheld, 2 docked, 0 the console's own. A mode chosen goes first; docked, the boost changes nothing)
+static int mode_told(void) { return nx2_mode_forced ? nx2_mode_forced : nx2_hhboost == 1 ? 2 : 0; }
 static s32 layer_crop[4];  // (the game's own layer crop, x y w h: 0 0 0 0 none seen)
+static int fsr_holds(u64 window);
 static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f) {
     u32 k = 0;
     while (k < 4 && crops[k].window && crops[k].window != window) k++;
@@ -340,6 +344,7 @@ static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f) {
         if (memcmp(crops[k].r, r, sizeof r) && says++ < 24) nx2_log("[overlay] the game crops its window %x to %ux%u from %u,%u\n", window, w, h, x, y);
         crops[k].window = window, memcpy(crops[k].r, r, sizeof r);
     }
+    if (fsr_holds(window)) return 0;  // (FSR's picture fills the texture: the game's crop is kept for when it is off)
     return real_set_crop(window, x, y, w, h, f);
 }
 static void fps_window_made(u64 window, u64 builder) {
@@ -554,7 +559,7 @@ static u64 ov_record_list(u64 tex, const s32 (*regions)[6], const u64 *offsets, 
 
 // What the screen shows of a window's texture: its crop, or all of it. (A texture's first row is the screen's bottom, or its top
 // when the game set the upper left as the origin.)
-static void ov_visible(u64 window, u64 tex, s32 v[4]) {
+static void ov_game_visible(u64 window, u64 tex, s32 v[4]) {
     const s32 tw = (s32)fps.width(tex, 0, 0, 0, 0, 0), th = (s32)fps.height(tex, 0, 0, 0, 0, 0);
     s32 r[4] = {0, 0, 0, 0};
     u32 k = 0;
@@ -570,7 +575,7 @@ static void ov_visible(u64 window, u64 tex, s32 v[4]) {
     const s32 *lc = layer_crop;
     const int layer = k == 4 && lc[2] > 0 && lc[3] > 0 && lc[0] >= 0 && lc[1] >= 0 && lc[0] + lc[2] <= tw && lc[1] + lc[3] <= th;
     if (layer) memcpy(v, lc, sizeof layer_crop);
-    const int handheld = nx2_mode_forced ? nx2_mode_forced == 1 : nx2_handheld == 1;
+    const int handheld = mode_told() ? mode_told() == 1 : nx2_handheld == 1;
     if (!layer && k == 4 && nx2_compat && handheld && v[0] == 0 && v[1] == 0 && v[2] == 1920 && v[3] == 1080) v[2] = 1280, v[3] = 720;
     static s32 said[4], says;
     if (memcmp(said, v, sizeof said) && says < 40) {
@@ -578,6 +583,15 @@ static void ov_visible(u64 window, u64 tex, s32 v[4]) {
         nx2_log("[overlay] the screen shows %ux%u of the texture (%ux%u) from %u,%u%s\n", (u64)v[2], (u64)v[3], (u64)tw, (u64)th, (u64)v[0],
                 (u64)v[1], whole ? "" : k < 4 ? " (the crop the game set)" : " (the window's crop)");
     }
+}
+
+#include "nvnfsr.h"
+// ... with FSR's larger picture in place of the game's: all of the texture
+static void ov_visible(u64 window, u64 tex, s32 v[4]) {
+    ov_game_visible(window, tex, v);
+    for (u32 w = 0; w < fps_wins_count; w++)
+        if (fps_wins[w].window == window && fsr.full[w])
+            v[0] = v[1] = 0, v[2] = (s32)fps.width(tex, 0, 0, 0, 0, 0), v[3] = (s32)fps.height(tex, 0, 0, 0, 0, 0);
 }
 
 // The game's controllers, read from its own shared memory with hid (read only): the buttons of every controller connected.
@@ -747,10 +761,12 @@ static struct {
     u32 mhz;              // (the processor's clock, measured: 0 not known)
     u32 perf;
     int gpu;  // (percent of the time the graphics processor worked on the game's frames: -1 not known)
-    u32 gmem_used, gmem_most, ram_used, ram_most;  // (MB)
-    u32 ram_heap, ram_compat;  // (of ram_used: the game's heap and the compat code's block, MB)
-} meters = {.gpu = -1};
+    u32 gmem_used, gmem_most;  // (MB)
+    u32 ram_used, ram_most;    // (the game's: what it has written to since it started, and what it has in all; MB)
+    int ram;                   // (percent of it: -1 not known)
+} meters = {.gpu = -1, .ram = -1};
 static volatile int menu_open;
+void nx2_game_memory(u64 *at, u64 *heap, u64 *more, u64 *told, int *probe);  // (svc.c)
 static volatile s32 vis_w, vis_h;  // (what the screen shows of the game's picture)
 enum { BANDS = 16 };
 static struct {
@@ -783,6 +799,12 @@ static char *cat_gb(char *e, u32 mb) {  // (one decimal)
     *e++ = '.';
     return cat(cat_u(e, (u64)(mb % 1024) * 10 / 1024), " GB");
 }
+static char *cat_ram(char *e) {  // ("2.1 of 4.9 GB")
+    if (meters.ram < 0) return cat_gb(cat(e, "of "), meters.ram_most);
+    e = cat_u(e, meters.ram_used / 1024);
+    *e++ = '.';
+    return cat_gb(cat(cat_u(e, (u64)(meters.ram_used % 1024) * 10 / 1024), " of "), meters.ram_most);
+}
 static char *cat_hex(char *e, u32 v) {
     char t[9];
     int n = 0;
@@ -799,6 +821,7 @@ static char *cat_perf(char *e, u32 p) {  // (0x3000x: bit 0 the docked speeds, b
 static char *cat_mode(char *e) {
     extern int nx2_handheld;
     if (nx2_mode_forced) return cat(e, nx2_mode_forced == 2 ? "Docked (chosen)" : "Handheld (chosen)");
+    if (nx2_handheld == 1 && nx2_hhboost) return cat(e, nx2_hhboost == 1 ? "Handheld, as docked" : "Handheld, boost");
     return cat(e, nx2_handheld == 1 ? "Handheld" : nx2_handheld == 0 ? "Docked" : "Not known");
 }
 static u32 level(u32 pct) { return pct < 60 ? RGB(90, 220, 120) : pct < 85 ? RGB(250, 205, 60) : RGB(250, 95, 85); }
@@ -829,6 +852,53 @@ static u32 cpu_mhz(void) {
         if (d && d < best) best = d;
     }
     return best == ~0ull ? 0 : (u32)(200000ull * armGetSystemTickFreq() / best / 1000000);
+}
+
+// How much of its memory the game uses. Most games take all they are given as they start and share it out themselves, so the kernel's
+// figure is always full. But the heap starts clear: each 64 KB of it found with something other than zero has been used. The look is
+// the kernel's own (WaitForAddress, "wait if this is zero", no time to wait): an address that can't be read is an answer, not a fault.
+// 512 looks each 30 ms, each time round at another word of each piece; a piece found used isn't looked at again, so what the game
+// gave back since still counts.
+enum { RAM_PIECE = 0x10000, RAM_PIECES = 1 << 18, RAM_LOOKS = 512 };
+static u32 ram_map[RAM_PIECES / 32], ram_found, ram_rounds;
+static void ram_look(void) {
+    static u64 base;
+    static u32 last, at_piece, rnd = 1;
+    u64 at, heap, more, told;
+    int probe;
+    nx2_game_memory(&at, &heap, &more, &told, &probe);
+    const u32 n = heap / RAM_PIECE < RAM_PIECES ? (u32)(heap / RAM_PIECE) : RAM_PIECES;
+    if (at != base || n < last) memset(ram_map, 0, sizeof ram_map), ram_found = ram_rounds = at_piece = 0;  // (another heap, or a smaller one)
+    base = at, last = n;
+    if (!n || !probe) return;
+    for (u32 looks = 0; looks < RAM_LOOKS; at_piece++) {
+        if (at_piece >= n) {
+            at_piece = 0, ram_rounds++;
+            break;
+        }
+        if (ram_map[at_piece / 32] >> (at_piece % 32) & 1) continue;
+        rnd = rnd * 1664525u + 1013904223u, looks++;
+        const Result rc = svcWaitForAddress((void *)(at + (u64)at_piece * RAM_PIECE + (rnd >> 18) * 4), ArbitrationType_WaitIfEqual, 0, 0);
+        if (rc == 0xFA01 || rc == 0xD401) ram_map[at_piece / 32] |= 1u << (at_piece % 32), ram_found++;  // (not zero, or lent to something)
+    }
+}
+static void ram_sample(void) {
+    u64 at, heap, more, told;
+    int probe;
+    nx2_game_memory(&at, &heap, &more, &told, &probe);
+    // (a game that has the kernel map its memory as it goes, with little or no heap: out of what it was told there is)
+    const u64 used = (u64)ram_found * RAM_PIECE + more;
+    u64 most = heap >= told / 4 ? heap + more : told;
+    if (most < used) most = used;
+    const int known = most && (heap ? probe && ram_rounds : more != 0);
+    meters.ram_used = (u32)(used >> 20), meters.ram_most = (u32)(most >> 20);
+    meters.ram = known ? (int)(used * 100 / most) : -1;
+    static int said = -10;
+    if (known && meters.ram >= said + 10) {
+        said = meters.ram - meters.ram % 10;
+        nx2_log("[overlay] the game has used %u MB of its %u MB of memory (%u%%): %u MB of heap, %u MB mapped besides, told of %u MB\n", (u64)meters.ram_used,
+                (u64)meters.ram_most, (u64)meters.ram, heap >> 20, more >> 20, told >> 20);
+    }
 }
 
 static void meters_sample(u64 elapsed, int publish) {
@@ -888,15 +958,7 @@ static void meters_sample(u64 elapsed, int publish) {
     u64 v = 0;
     svcGetInfo(&v, 32, CUR_PROCESS_HANDLE, 0), meters.gmem_used = (u32)(v >> 20);
     v = 0, svcGetInfo(&v, 31, CUR_PROCESS_HANDLE, 0), meters.gmem_most = (u32)(v >> 20);
-    v = 0, svcGetInfo(&v, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0), meters.ram_used = (u32)(v >> 20);
-    v = 0, svcGetInfo(&v, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0), meters.ram_most = (u32)(v >> 20);
-    {
-        extern u64 nx2_heap_now(void), nx2_compat_block;
-        extern int nx2_compat;
-        const u64 heap = nx2_heap_now(), block = nx2_compat ? nx2_compat_block : 0;
-        meters.ram_compat = heap >= block ? (u32)(block >> 20) : 0;
-        meters.ram_heap = (u32)((heap >= block ? heap - block : heap) >> 20);
-    }
+    ram_sample();
     meters.valid = 1;
     const u64 ms = armTicksToNs(longest) / 1000000, rms = armTicksToNs(drt) / 1000000;
     u64 mms = 0;
@@ -957,7 +1019,8 @@ static void hud_draw(void) {
     cat(cat_u(tc, meters.cpu), "%");
     if (meters.gpu >= 0) cat(cat_u(tg, (u64)meters.gpu), "%");
     else cat(tg, "-");
-    cat_gb(tr, meters.ram_used);
+    if (meters.ram >= 0) cat(cat_u(tr, (u64)meters.ram), "%");
+    else cat(tr, "-");
     float W = 300, H = 16;
     if (one_line) {  // (its width from what it says)
         W = 12 + ((items & 1) ? text_w(tf, 32) + 6 + text_w("fps", 20) + 16 : 0);
@@ -1045,8 +1108,8 @@ static void hud_draw(void) {
         }
         if (items & SHOW_RAM) {
             hud_text(&c, 12, y, 24, "RAM", C_TEXT);
-            hud_text(&c, 70, y, 24, tr, C_TEXT);
-            cat_gb(cat(tx, "game "), meters.ram_heap);
+            hud_text(&c, 70, y, 24, tr, meters.ram >= 0 ? level((u32)meters.ram) : C_DIM);
+            cat_ram(tx);
             hud_text(&c, 70 + text_w(tr, 24) + 16, y + 2, 22, tx, C_DIM);
             hud_line(y == 8 ? 0 : y, y + 30);
             y += 30;
@@ -1195,7 +1258,7 @@ static void meters_main(void *arg) {
     (void)arg;
     for (;;) {  // (a touch looked for each 30 ms, the meters each half second)
         svcSleepThread(30000000);
-        if (!menu_open) hud_touch();
+        if (!menu_open) hud_touch(), ram_look();
         nx2_overlay_tick();
     }
 }
@@ -1221,7 +1284,7 @@ void nx2_overlay_thread(void) {
 
 enum { MENU_ROWS = 11, MENU_SHOWN = 8 };
 // (two pages: the game's settings, and the panel's)
-enum { ROWS_MAIN = 8, ROWS_PANEL = 11, ROW_CORES = 4, ROW_PANEL_ON = 5, ROW_PANEL_PAGE = 6 };
+enum { ROWS_MAIN = 10, ROWS_PANEL = 11, ROW_CORES = 4, ROW_FSR = 5, ROW_HHBOOST = 6, ROW_PANEL_ON = 7, ROW_PANEL_PAGE = 8 };
 static const int opacities[4] = {100, 75, 50, 25};
 static void mode_chosen(void);
 static struct {
@@ -1291,20 +1354,16 @@ static void menu_meters(Canvas *c) {
     // the memory
     y += 38;
     text(c, x, y, 28, "RAM", C_TEXT, C_BACK);
-    cat_gb(cat(cat_gb(t, meters.ram_used), " of "), meters.ram_most);
-    text(c, x + 72, y + 2, 26, t, C_TEXT, C_BACK);
+    if (meters.ram >= 0) cat(cat_u(t, (u64)meters.ram), "%");
+    else cat(t, "not known");
+    text(c, x + 72, y, 28, t, meters.ram >= 0 ? level((u32)meters.ram) : C_DIM, C_BACK);
     y += 34;
-    // (a bar of three: the game's heap, the compat code's block, the rest; all of it is the program's from its start)
-    const float k = meters.ram_most ? w / meters.ram_most : 0;
-    const u32 rest = meters.ram_used > meters.ram_heap + meters.ram_compat ? meters.ram_used - meters.ram_heap - meters.ram_compat : 0;
     fill(c, x, y, w, 12, C_ROW);
-    fill(c, x, y, k * meters.ram_heap, 12, C_ACCENT);
-    fill(c, x + k * meters.ram_heap, y, k * meters.ram_compat, 12, RGB(170, 120, 230));
-    fill(c, x + k * (meters.ram_heap + meters.ram_compat), y, k * rest, 12, RGB(150, 150, 150));
+    if (meters.ram > 0) fill(c, x, y, w * meters.ram / 100.0f, 12, level((u32)meters.ram));
     y += 18;
-    char *e2 = cat_gb(cat(cat_gb(cat(t, "Game "), meters.ram_heap), ", compat "), meters.ram_compat);
-    cat_gb(cat(e2, ", rest "), rest);
-    text(c, x, y, 20, t, C_DIM, C_BACK);
+    if (meters.ram >= 0) cat(cat_ram(cat(t, "Used: ")), " for the game");
+    else cat(cat_gb(t, meters.ram_most), " for the game");
+    text(c, x, y, 22, t, C_DIM, C_BACK);
     // the picture and the mode
     y += 30;
     cat_u(cat(cat_u(cat(t, "Picture: "), (u64)vis_w), "x"), (u64)vis_h);
@@ -1331,9 +1390,9 @@ static void menu_draw(void) {
     if (menu.sel >= menu.top + MENU_SHOWN) menu.top = menu.sel - MENU_SHOWN + 1;
     if (menu.top > rows - MENU_SHOWN) menu.top = rows > MENU_SHOWN ? rows - MENU_SHOWN : 0;
     static const char *const main_labels[ROWS_MAIN] = {"Frame rate", "Console mode", "Variable refresh (VRR)", "CPU boost",
-                                                       "More CPU cores", "Performance panel", "Panel settings", "Back to the game"};
-    static const char *const panel_labels[ROWS_PANEL] = {"Panel mode", "Show: frame rate", "Show: CPU",    "Show: GPU",  "Show: RAM", "Show: resolution",
-                                                         "Show: console mode", "Show: graphs", "Background", "Opacity", "Back"};
+                                                       "More CPU cores", "FSR 1 (sharper picture)", "Handheld boost", "Performance panel", "Panel settings", "Back to the game"};
+    static const char *const panel_labels[ROWS_PANEL] = {"Opacity", "Panel mode", "Show: frame rate", "Show: CPU", "Show: GPU", "Show: RAM", "Show: resolution",
+                                                         "Show: console mode", "Show: graphs", "Background", "Back"};
     static const char *const panel_modes[5] = {"Frame rate", "Compact", "Full", "Graphs", "Custom"};
     static const char *const rates[3] = {"Game's own", "Unlocked", "120 (experimental)"};
     static const char *const modes[3] = {"The console's", "Handheld", "Docked"};
@@ -1348,17 +1407,21 @@ static void menu_draw(void) {
     for (int k = 0; k < MENU_ROWS; k++) sw[k] = -1, values[k] = "";
     if (!menu.page) {
         values[0] = rates[fps_unlock % 3], values[1] = modes[nx2_mode_forced % 3], values[2] = vrrs[nx2_vrr % 3];
-        values[3] = !real_boost ? "Not available" : nx2_boost ? "Always on" : "Game's own";
+        values[3] = !real_boost ? "Not available" : nx2_boost ? "Always on (slower GPU)" : "Game's own";
         if (nx2_wide_ok) sw[ROW_CORES] = nx2_wide != 0;
         else values[ROW_CORES] = "Not available";
+        static const char *const fsrs[3] = {"Off", "On", "On, sharper"};
+        values[ROW_FSR] = fsr_available() ? fsrs[nx2_fsr % 3] : "Not available";
+        static const char *const hhboosts[3] = {"Off", "Docked speeds and picture", "Docked speeds only"};
+        values[ROW_HHBOOST] = hhboosts[nx2_hhboost % 3];
         sw[ROW_PANEL_ON] = panel_items() != 0;
         values[ROW_PANEL_PAGE] = ">";
     } else {
-        values[0] = panel_modes[nx2_hud_mode >= 0 && nx2_hud_mode < 5 ? nx2_hud_mode : 4];
-        sw[1] = nx2_fps_view != 0;
-        for (int k = 0; k < 6; k++) sw[2 + k] = (nx2_show & (SHOW_CPU << k)) != 0;
-        values[8] = nx2_hud_back ? "Behind each line" : "One box";
-        values[9] = !fps.rb_ok ? "Solid (not possible)" : opac[op];
+        values[0] = !fps.rb_ok ? "Solid (not possible)" : opac[op];
+        values[1] = panel_modes[nx2_hud_mode >= 0 && nx2_hud_mode < 5 ? nx2_hud_mode : 4];
+        sw[2] = nx2_fps_view != 0;
+        for (int k = 0; k < 6; k++) sw[3 + k] = (nx2_show & (SHOW_CPU << k)) != 0;
+        values[9] = nx2_hud_back ? "Behind each line" : "One box";
     }
     for (int i = 0; i < MENU_SHOWN && menu.top + i < rows; i++) {
         const int k = menu.top + i;
@@ -1382,22 +1445,24 @@ static void menu_draw(void) {
         {"Unlocked: pictures shown when ready (120 at most). 120: the screen", "is asked for 120 Hz. Experimental: a game may run too fast."},
         {"What the game is told: handheld uses its handheld picture size,", "docked its docked size (sharper on the handheld screen)."},
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
-        {"Always on: the system's load boost (the processor faster) all the", "time, not only as the game loads. More battery and heat."},
+        {"Always on: a faster CPU, but the system slows the GPU down for it.", "Made for loading screens: most games lose frames while playing."},
         {"The game's threads also on cores 3 to 5, its main thread alone on", "core 0. For Switch games. game.cfg cores=wide: on from the start."},
+        {"AMD's FSR 1: a game that shows 720p is made 1080p, then sharpened;", "one at 1080p is sharpened only. For Switch games. Costs some GPU."},
+        {"In handheld, the console's docked speeds; with the picture, the game", "also runs as on a TV. Uses more battery. Docked: no change."},
         {"The panel at the top left of the screen, on or off. What it shows", "is kept: Panel settings."},
         {"What the panel shows, its look and how much of the game", "shows through it."},
         {"Closes this menu. Hold + and - for two seconds", "to open it again."}};
     static const char *const about_panel[ROWS_PANEL][2] = {
+        {"How much the panel's background hides the game. See-through: the", "game under it shows a frame late, and costs a little more."},
         {"Frame rate, Compact (one line), Full, Graphs (the last 30 seconds).", "A touch on the panel takes the next. Custom: the rows below."},
         {"The pictures a second, in the panel at the top left", "of the screen."},
         {"How busy the processor's cores are (each thread of the game's on the", "core it prefers), their clock and the console's speeds, in the panel."},
         {"How busy the graphics processor is with the game's frames, and its", "memory in use, in the panel. Measured only while this is on."},
-        {"The memory the program holds. The game takes its whole heap as it", "starts, so it looks full: what the game uses of it isn't known."},
+        {"The memory the game has used since it started, of all it can use, in", "the panel. What it used and gave back still counts."},
         {"The size of the picture the screen shows,", "in the panel."},
         {"Docked or handheld, as the game is told,", "in the panel."},
         {"Graphs of the frame rate, the CPU and the GPU", "over the last 30 seconds, in the panel."},
         {"Behind each line: the box only as wide as each line, so the panel", "covers less of the game."},
-        {"How much the panel's background hides the game. See-through: the", "game under it shows a frame late, and costs a little more."},
         {"Back to the game's settings.", ""}};
     // (a game that never asks for the load boost has nothing of it to keep on: said so where the row's help is)
     static const char *const no_boost[2] = {"Not available: this game never asks for the load boost (it has", "no call for it), so there is nothing to keep on."};
@@ -1471,7 +1536,14 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                     if (nx2_wide_ok) nx2_wide_switch(!nx2_wide);
                     else changed = 0;
                 }
-                else if (menu.sel == ROW_PANEL_ON) {  // (off: hidden, what it shows kept; on: as it was, or the frame rate when nothing was chosen)
+                else if (menu.sel == ROW_FSR) {
+                    if (fsr_available()) nx2_fsr = (nx2_fsr + (back ? 2 : 1)) % 3;
+                    else changed = 0;
+                } else if (menu.sel == ROW_HHBOOST) {
+                    const int told = mode_told();
+                    nx2_hhboost = (nx2_hhboost + (back ? 2 : 1)) % 3;
+                    if (mode_told() != told) mode_chosen();
+                } else if (menu.sel == ROW_PANEL_ON) {  // (off: hidden, what it shows kept; on: as it was, or the frame rate when nothing was chosen)
                     if (panel_items()) nx2_panel = 0;
                     else {
                         nx2_panel = 1;
@@ -1484,25 +1556,25 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 else changed = 0;
             } else if (pressed & (A | LEFT | RIGHT)) {  // (the panel's page: a choice there turns the panel on)
                 const int back = (pressed & LEFT) != 0;
-                if (menu.sel == 0) nx2_hud_set_mode(nx2_hud_mode >= 4 ? (back ? 3 : 0) : (nx2_hud_mode + (back ? 3 : 1)) % 4), nx2_panel = 1;
-                else if (menu.sel == 1) nx2_fps_view = !nx2_fps_view, nx2_hud_mode = 4, nx2_panel = 1;
-                else if (menu.sel >= 2 && menu.sel <= 7) nx2_show ^= 2 << (menu.sel - 2), nx2_hud_mode = 4, nx2_panel = 1;
-                else if (menu.sel == 8) nx2_hud_back = !nx2_hud_back;
-                else if (menu.sel == 9) {
+                if (menu.sel == 0) {
                     int op = 0;
                     while (op < 3 && opacities[op] > nx2_hud_alpha) op++;
                     nx2_hud_alpha = fps.rb_ok ? opacities[(op + (back ? 3 : 1)) % 4] : 100;
-                } else if (pressed & A) menu.page = 0, menu.sel = ROW_PANEL_PAGE, menu.top = 0;
+                } else if (menu.sel == 1) nx2_hud_set_mode(nx2_hud_mode >= 4 ? (back ? 3 : 0) : (nx2_hud_mode + (back ? 3 : 1)) % 4), nx2_panel = 1;
+                else if (menu.sel == 2) nx2_fps_view = !nx2_fps_view, nx2_hud_mode = 4, nx2_panel = 1;
+                else if (menu.sel >= 3 && menu.sel <= 8) nx2_show ^= 2 << (menu.sel - 3), nx2_hud_mode = 4, nx2_panel = 1;
+                else if (menu.sel == 9) nx2_hud_back = !nx2_hud_back;
+                else if (pressed & A) menu.page = 0, menu.sel = ROW_PANEL_PAGE, menu.top = 0;
                 else changed = 0;
             } else changed = 0;
             if (changed) {
                 // (the copy of the image before, done first: drawn over while the graphics processor still copied it, it flickered)
                 if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;
                 menu_draw();
-                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s\n",
+                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s, FSR %u, handheld boost %u\n",
                         (u64)menu.page, (u64)menu.sel, nx2_boost ? "always" : "the game's", nx2_panel ? "on" : "off", (u64)nx2_show, (u64)nx2_hud_mode, (u64)nx2_hud_back,
                         (u64)nx2_hud_alpha, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the screen asked for 120 Hz)" : fps_unlock ? "unlocked" : "the game's own",
-                        nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged", nx2_wide ? "wide" : "the game's");
+                        nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged", nx2_wide ? "wide" : "the game's", (u64)nx2_fsr, (u64)nx2_hhboost);
             }
         }
         if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;
@@ -1661,9 +1733,10 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         fps_target_update(fps.last_figure);
         fps.frames = 0, fps.since = now;
     }
-    gpu_frame_ends(queue);
     u32 w = 0;
     while (w < fps_wins_count && fps_wins[w].window != window) w++;
+    if (w < fps_wins_count && index < fps_wins[w].count) fsr_picture((int)w, queue, window, fps_wins[w].tex[index]);
+    gpu_frame_ends(queue);
     if (w == fps_wins_count || index >= fps_wins[w].count) {
         static int said;
         if (!said++) nx2_log("[overlay] the window shown (%x) isn't one whose textures were seen: no panel on it\n", window);
@@ -1784,11 +1857,10 @@ static u8 (*real_try_pop)(u32 *);
 static void *(*real_notif_event)(void);
 static void (*real_holder_init)(void *, void *), (*real_link)(void *, void *);
 static void *(*real_wait_any)(void *), *(*real_timed_wait_any)(void *, s64);
-static void (*real_layer_crop)(void *, int, int, int, int);
 static void *notif_event, *notif_holder, *notif_mw;
 static u32 notif_pending;  // (bit 0: message 30 to give, bit 1: 31)
-static int op_mode_watched(void) { return nx2_mode_forced ? nx2_mode_forced == 2 : real_op_mode(); }
-static int perf_mode_watched(void) { return nx2_mode_forced ? nx2_mode_forced == 2 : real_perf_mode(); }
+static int op_mode_watched(void) { return mode_told() ? mode_told() == 2 : real_op_mode(); }
+static int perf_mode_watched(void) { return mode_told() ? mode_told() == 2 : real_perf_mode(); }
 static u8 try_pop_watched(u32 *message) {
     const u32 p = __atomic_load_n(&notif_pending, __ATOMIC_ACQUIRE);
     for (u32 bit = 0; bit < 2; bit++)
@@ -1831,7 +1903,8 @@ static void boost_watched(int mode) {
     real_boost(boost_sent);
 }
 static void layer_crop_watched(void *layer, int x, int y, int w, int h) {
-    real_layer_crop(layer, x, y, w, h);
+    crop_layer = layer;
+    if (!fsr_holds(0)) real_layer_crop(layer, x, y, w, h);
     layer_crop[0] = x, layer_crop[1] = y, layer_crop[2] = w, layer_crop[3] = h;
     nx2_log("[overlay] the game crops its layer: %d,%d %dx%d\n", (s64)x, (s64)y, (s64)w, (s64)h);
 }

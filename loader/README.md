@@ -56,3 +56,4 @@ is given the first part, or the folder of nameless parts, and reads them as the 
 ## License
 
 MIT (see `LICENSE`). `third_party/zstd` is Zstandard's decoder, under its own license (BSD), in that folder.
+`third_party/fsr1` is AMD's FidelityFX Super Resolution 1 (MIT, in each file); `fsr/build.py` makes `runtime/fsr_code.h` from it.

@@ -542,7 +542,10 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
     }
     if (nx2_compat && !strcmp(name, "compat1")) {
         const char *how = "game.cfg's compat_memory";
-        if (!compat_block_mb) {  // (as large as the memory allows, above)
+        // (as large as the memory allows, above. Less when game.cfg says so; never more than fits, up to 3072: over a Switch title
+        // there may be less than the menu's 2048, and the game would be left short. Over 3072 it is taken as written, by hand only)
+        if (compat_block_mb <= 3072) {
+            const u32 said_mb = compat_block_mb;
             extern u64 nx2_heap_given_now(void);
             u64 all = 0, largest = 0;
             big_left(&all, &largest);
@@ -551,8 +554,10 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
             u64 mb = est > keep ? (est - keep) >> 20 : 0;
             if (mb > 3072) mb = 3072;
             if (mb < 1024) mb = 1024;
-            compat_block_mb = (u32)mb & ~1u;
-            how = given ? "as the memory allows" : "the loader's heap unknown";
+            const int less = said_mb && said_mb <= mb;
+            compat_block_mb = less ? said_mb : (u32)mb & ~1u;
+            if (said_mb && !less) nx2_log("[compat] game.cfg's compat_memory, %u MB, doesn't fit beside the game's memory: %u MB\n", (u64)said_mb, (u64)compat_block_mb);
+            if (!less) how = given ? "as the memory allows" : "the loader's heap unknown";
             nx2_log("[compat] the memory reckoned for the game's heap: %u MB (%u given back, %u of the loader's room); %u MB kept for the "
                     "game, %u free: the compat code's block %u MB\n", est >> 20, given >> 20, all >> 20, (u64)compat_game_mb,
                     (u64)COMPAT_FREE_MB, (u64)compat_block_mb);
@@ -1950,6 +1955,11 @@ int nx2_game_open(const char *path) {
             setting("mode", rate, sizeof rate);
             nx2_mode_forced = !strcmp(rate, "docked") ? 2 : !strcmp(rate, "handheld") ? 1 : 0;
             if (nx2_mode_forced) nx2_log("[overlay] game.cfg says mode=%s\n", rate);
+            // (handheldboost=on: in handheld the docked speeds, and the game told "docked"; speeds: the speeds alone. log.c)
+            extern int nx2_hhboost;
+            setting("handheldboost", rate, sizeof rate);
+            nx2_hhboost = !strcmp(rate, "on") ? 1 : !strcmp(rate, "speeds") ? 2 : 0;
+            if (nx2_hhboost) nx2_log("[nx2] game.cfg says handheldboost=%s\n", rate);
             setting("vrr", rate, sizeof rate);
             nx2_vrr = !strcmp(rate, "on") ? 1 : !strcmp(rate, "off") ? 2 : 0;
             if (nx2_vrr) nx2_log("[overlay] game.cfg says vrr=%s\n", rate);
@@ -1988,6 +1998,14 @@ int nx2_game_open(const char *path) {
             if (!nx2_fps_storage) nx2_overlay = 0;
             nx2_log("[overlay] %s%s\n", nx2_overlay ? "on (its buttons open its menu)" : "NO MEMORY for it: off",
                     nx2_overlay && nx2_fps_view ? "; game.cfg says fps=on: the pictures a second are shown" : "");
+            if (nx2_overlay && nx2_compat) {  // (FSR's: game.cfg fsr=on, sharper, or "none", which leaves its memory to the game)
+                extern int nx2_fsr;
+                extern u8 *nx2_fsr_storage;
+                setting("fsr", said, sizeof said);
+                nx2_fsr = !strcmp(said, "on") ? 1 : !strcmp(said, "sharper") ? 2 : 0;
+                if (strcmp(said, "none")) nx2_fsr_storage = nx2_big_alloc(NX2_FSR_POOL, 1);
+                nx2_log("[fsr] %s%s\n", nx2_fsr_storage ? "its memory is taken" : "no memory for it: not available", nx2_fsr ? "; on from the start (game.cfg)" : "");
+            }
         } else nx2_log("[overlay] off (game.cfg: overlay=off)\n");
     }
     setting("modset", modset, sizeof modset);

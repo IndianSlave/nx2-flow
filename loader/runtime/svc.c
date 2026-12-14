@@ -14,7 +14,6 @@ static Nx2BcatState bcat_state;
 
 static u8 *heap_base;
 static u64 heap_max, heap_now;
-u64 nx2_heap_now(void) { return heap_now; }  // (the heap the game set, with the compat code's block: the overlay's meters)
 #ifdef NX2_LOADER
 extern int nx2_compat;
 extern u64 nx2_compat_block;
@@ -54,6 +53,31 @@ void nx2_heap_pool(u64 mb) {
 }
 
 static u32 counts[0xC0];
+
+#ifdef NX2_LOADER
+// The memory the game has (the overlay's meters): its heap, after the compat code's block; what it had the kernel map besides; and
+// the most it was told of. The kernel gives a heap cleared: what isn't zero any more was written by the game. `probe` is 0 when that
+// can't be looked at: a heap that didn't start clear, or a game that never asks WaitForAddress, the call the look is made with (one a
+// title's description doesn't allow would end the program).
+static u64 phys_mapped;
+static int heap_unclear;
+void nx2_game_memory(u64 *at, u64 *heap, u64 *more, u64 *told, int *probe) {
+    extern u64 nx2_vam_mapped(void);
+    const u64 block = compat_block(), all = heap_now;
+    *at = (live_base ? live_base + live_host : (u64)heap_base) + block;
+    *heap = all > block ? all - block : 0;
+    *more = __atomic_load_n(&phys_mapped, __ATOMIC_RELAXED) + nx2_vam_mapped();
+    *told = heap_max;
+    *probe = !heap_unclear && __atomic_load_n(&counts[0x34], __ATOMIC_RELAXED) != 0;
+}
+// (the part of the heap the kernel just added, looked at before the game has it: 64 places of it)
+static void heap_look(u64 from, u64 to) {
+    u32 set = 0;
+    for (u32 k = 0; k < 64 && from < to; k++) set += *(const volatile u32 *)((from + (to - from) / 64 * k) & ~3ull) != 0;
+    if (set > 4) heap_unclear = 1;
+    nx2_log("[svc]   the memory added: %u of 64 places looked at aren't zero%s\n", (u64)set, set > 4 ? ": how much of it the game uses won't be known" : "");
+}
+#endif
 
 static const char *name_of(u32 n) {
     switch (n) {
@@ -1490,18 +1514,20 @@ int nx2_svc(u64 *r, u32 n) {
     case 0x2C:
     case 0x2D: {  // MapPhysicalMemory, UnmapPhysicalMemory(address, size): done here, so that what the kernel says is seen
         const u32 rc = n == 0x2C ? svcMapPhysicalMemory((void *)r[0], r[1]) : svcUnmapPhysicalMemory((void *)r[0], r[1]);
-        static u64 mapped;
+#ifndef NX2_LOADER
+        static u64 phys_mapped;
+#endif
         static u32 said;
         u64 now;
         if (rc) {
-            now = __atomic_load_n(&mapped, __ATOMIC_RELAXED);
+            now = __atomic_load_n(&phys_mapped, __ATOMIC_RELAXED);
         } else if (n == 0x2C) {
-            now = __atomic_add_fetch(&mapped, r[1], __ATOMIC_RELAXED);
+            now = __atomic_add_fetch(&phys_mapped, r[1], __ATOMIC_RELAXED);
         } else {
-            u64 cur = __atomic_load_n(&mapped, __ATOMIC_RELAXED);
+            u64 cur = __atomic_load_n(&phys_mapped, __ATOMIC_RELAXED);
             do {
                 now = cur > r[1] ? cur - r[1] : 0;
-            } while (!__atomic_compare_exchange_n(&mapped, &cur, now, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+            } while (!__atomic_compare_exchange_n(&phys_mapped, &cur, now, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
         }
         const u32 k = __atomic_add_fetch(&said, 1, __ATOMIC_RELAXED);
         // (A refusal is said the first sixteen times and then at each power of two, not every time: a line's caller waits until
@@ -1615,6 +1641,9 @@ int nx2_svc(u64 *r, u32 n) {
             const u32 rc = size > most ? 0x10801 : svcSetHeapSize(&at, live_host + size);
             nx2_log("[svc] SetHeapSize %x (%u MB): the kernel's heap made the host's %u MB and that: %x%s\n", size, size >> 20, live_host >> 20, (u64)rc,
                     size > most ? " (more than the game was told of)" : rc ? " (REFUSED)" : "");
+#ifdef NX2_LOADER
+            if (!rc && size > heap_now) heap_look(live_base + live_host + heap_now, live_base + live_host + size);
+#endif
             if (!rc) heap_now = size;
             __atomic_store_n(&heap_size_called, 1, __ATOMIC_RELEASE);
             r[0] = rc;

@@ -1,0 +1,32 @@
+// FSR 1's second pass (RCAS): the picture sharpened, at its own size. AMD's own code, as easu.comp says.
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = IN_BUFFER) readonly buffer In { uint src[]; };
+layout(std430, binding = OUT_BUFFER) writeonly buffer Out { uint dst[]; };
+layout(std430, binding = CON_BUFFER) readonly buffer Con {
+    uvec4 con0, con1, con2, con3;
+    uvec4 rcas;  // (FsrRcasCon's)
+    ivec4 size;  // (the width and height in z and w)
+};
+#define FFX_GPU 1
+#define FFX_GLSL 1
+#define FFX_HALF 0
+#include "ffx_core.h"
+#define FSR_RCAS_F 1
+#define FSR_RCAS_DENOISE 1
+FfxFloat32x4 FsrRcasLoadF(FfxInt32x2 p) {
+    p = clamp(p, ivec2(0), size.zw - 1);
+    uint v = src[p.y * size.z + p.x];
+    return vec4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), 255.0) * (1.0 / 255.0);
+}
+void FsrRcasInputF(inout FfxFloat32 r, inout FfxFloat32 g, inout FfxFloat32 b) {}
+#include "ffx_fsr1.h"
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    vec3 c;
+    FsrRcasF(c.r, c.g, c.b, p, rcas);
+    uvec3 u = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
+    // (a pixel past the picture's edge, in its last group: written after the picture's end. No branch: no call stack is asked for)
+    uint at = p.x < uint(size.z) && p.y < uint(size.w) ? p.y * uint(size.z) + p.x : uint(size.z * size.w);
+    dst[at] = u.x | u.y << 8 | u.z << 16 | 0xFF000000u;
+}

@@ -58,6 +58,7 @@ int nx2_game_open(const char *nup_path);  // 0: the game's NUP file was read and
 extern u8 *nx2_big_at;                    // the stretch of the program's memory kept for the loader's large pieces (game.c)
 extern u64 nx2_big_size;
 #define NX2_OVERLAY_POOL 0xD29000  // (nvnwatch.c's overlay: its lists of commands and images; game.c takes it)
+#define NX2_FSR_POOL 0xFF0000      // (nvnfsr.h: two pictures of 1920x1080 and its programs)
 void *nx2_big_alloc(u64 size, int low);   // whole pages of it (low: from its bottom, for what stays); null when there is none
 void nx2_big_free(void *piece);
 u64 nx2_game_room_end(void);              // how far that stretch has to reach for the game that was opened (0: as far as it does)

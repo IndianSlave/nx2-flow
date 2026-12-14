@@ -1,0 +1,36 @@
+// FSR 1's first pass (EASU): the game's picture made larger. AMD's own code (../third_party/fsr1, MIT), with its input read from a
+// buffer of pixels where AMD reads a texture: the loader's lists touch nothing of the game's textures (fsr.c). Built by build.py.
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = IN_BUFFER) readonly buffer In { uint src[]; };
+layout(std430, binding = OUT_BUFFER) writeonly buffer Out { uint dst[]; };
+layout(std430, binding = CON_BUFFER) readonly buffer Con {
+    uvec4 con0, con1, con2, con3;  // (ffxFsrPopulateEasuConstants')
+    uvec4 rcas;
+    ivec4 size;  // (the input's width and height, the output's)
+};
+#define FFX_GPU 1
+#define FFX_GLSL 1
+#define FFX_HALF 0
+#include "ffx_core.h"
+// A gather: the four pixels around a point in the input's space of 0 to 1, in the order of textureGather
+uvec4 near4;
+void gather(vec2 p) {
+    ivec2 at = ivec2(floor(p * vec2(size.xy) - 0.5)), hi = size.xy - 1;
+    ivec2 a = clamp(at, ivec2(0), hi), b = clamp(at + 1, ivec2(0), hi);
+    near4 = uvec4(src[b.y * size.x + a.x], src[b.y * size.x + b.x], src[a.y * size.x + b.x], src[a.y * size.x + a.x]);
+}
+#define FFX_FSR_EASU_FLOAT 1
+FfxFloat32x4 FsrEasuRF(FfxFloat32x2 p) { gather(p); return vec4(near4 & 255u) * (1.0 / 255.0); }
+FfxFloat32x4 FsrEasuGF(FfxFloat32x2 p) { gather(p); return vec4((near4 >> 8) & 255u) * (1.0 / 255.0); }
+FfxFloat32x4 FsrEasuBF(FfxFloat32x2 p) { gather(p); return vec4((near4 >> 16) & 255u) * (1.0 / 255.0); }
+#include "ffx_fsr1.h"
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    vec3 c;
+    ffxFsrEasuFloat(c, p, con0, con1, con2, con3);
+    uvec3 u = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
+    // (a pixel past the picture's edge, in its last group: written after the picture's end. No branch: no call stack is asked for)
+    uint at = p.x < uint(size.z) && p.y < uint(size.w) ? p.y * uint(size.z) + p.x : uint(size.z * size.w);
+    dst[at] = u.x | u.y << 8 | u.z << 16 | 0xFF000000u;
+}

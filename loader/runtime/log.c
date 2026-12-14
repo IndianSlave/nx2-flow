@@ -189,11 +189,34 @@ static void crash_file(const char *why, const char *detail, const char *log_path
 // for the usual again after), shows here. Asked from this thread, the port's own: every two seconds.
 int nx2_handheld = -1;  // (1 handheld, 0 docked, -1 not known: nvnwatch.c's overlay asks)
 u32 nx2_perf_now;  // (the program's performance configuration now: the overlay's meters)
+// The docked speeds in handheld (game.cfg handheldboost=on or speeds, the overlay's row "Handheld boost"): a program says which of the
+// system's configurations it wants in each mode, and the system runs it on that one. Seen on the console (docked, 2026-12-14): docked
+// given 0x30000, handheld's speeds, the clocks went down to them within two seconds, and back. Here handheld is given 0x30001, what the
+// system uses docked: its own speeds, none made up. What was there before (the game's, 0x20003) is put back when it is switched off.
+// A game may say its own again at any time: looked at every time here.
+int nx2_hhboost;  // 0 off, 1 the docked speeds and the docked picture (the game is told "docked": nvnwatch.c), 2 the speeds only
+static void handheld_boost(void) {
+    enum { DOCKED_SPEEDS = 0x30001 };
+    static u32 before;
+    static int said, refused;
+    u32 at = 0;
+    if (refused || (!nx2_hhboost && !before)) return;
+    if (R_FAILED(apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &at))) return;
+    const u32 want = nx2_hhboost ? DOCKED_SPEEDS : before;
+    if (at != want) {
+        if (nx2_hhboost) before = at;
+        const Result rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, want);
+        if (R_FAILED(rc)) refused = 1;
+        if (said < 40) said++, nx2_log("[nx2] handheld boost %s: the configuration for handheld was %x, %x asked (%x)\n", nx2_hhboost ? "on" : "off", (u64)at, (u64)want, (u64)rc);
+    }
+    if (!nx2_hhboost) before = 0;
+}
 static void mode_said(void) {
     static int ready = -1, said;
     static u32 mode_then = ~0u, now_then = ~0u;
     if (ready < 0) ready = R_SUCCEEDED(apmInitialize());
     if (!ready) return;
+    handheld_boost();
     ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
     u32 now = 0, normal = 0, boost = 0;
     if (R_FAILED(apmGetPerformanceMode(&mode))) return;

@@ -84,7 +84,7 @@ Full guides and format references are in [`docs/wiki/`](docs/wiki/Home.md):
 | Path | Binary | Description | License |
 |---|---|---|---|
 | `menu/` | `nx2-flow.nro` | Main launcher UI, theme engine, unpacker, and Wi-Fi receiver (adapted from [toronja](https://github.com/Olmectron/toronja)) | GPL-2.0-or-later (QuickJS MIT, FFmpeg GPL-2.0-or-later, dav1d BSD) |
-| `loader/` | `nx2-game.nro` | Direct `.nup` runtime loader (shared with [nx2-relink](https://github.com/Olmectron/nx2-relink)) | MIT (Zstd BSD) |
+| `loader/` | `nx2-game.nro` | Direct `.nup` runtime loader (shared with [nx2-relink](https://github.com/Olmectron/nx2-relink)) | MIT (Zstd BSD, FSR 1 MIT) |
 | `menu/standin.nso` | `standin.nso` | Service & SD-save stand-in module ([source](https://github.com/Olmectron/kaihen/tree/nx2-20261201/standin)) | GPL-2.0-only |
 
 ### Building

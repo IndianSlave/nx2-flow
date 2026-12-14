@@ -221,16 +221,19 @@ them while the game runs, for that run only.
 | Row | What it does |
 |---|---|
 | Frame rate | *Game's own*, *Unlocked*, or *120 Hz (experimental)*: the screen is asked for 120 Hz too. |
-| CPU boost | *Always*: the console's CPU load boost all the time. |
+| CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
 | CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. |
+| Handheld boost | In handheld, the game gets the speeds the console uses docked. *Docked speeds and picture*: the game also runs as on a TV, as the console's own *Handheld Mode Boost* does for Switch games (the picture needs the overlay on). *Docked speeds only*: it keeps its handheld picture size, for more frames. For Switch and Switch 2 games. It uses more battery and warms the console more; docked, it changes nothing. New: the panel's CPU and GPU lines should say *Docked speeds*. |
+| FSR 1 | (Switch games) AMD's FidelityFX Super Resolution 1 on the finished picture. A game that shows 720p (handheld, or *Console mode: Handheld* on a TV) is made 1080p and sharpened; one that shows 1080p is sharpened only. *On*, or *On, sharper*. It costs some GPU. It keeps 16 MB ready so the overlay can switch it; *Off, no memory kept* gives them to the game. |
+| Compat memory | (Switch games) The memory kept for the Switch 2's own code that runs Switch games, mostly its graphics. *Automatic* keeps up to 3072 MB. *2048 MB* or *1536 MB* gives the rest to the game, which may help a heavy texture or model mod that runs out of memory; it doesn't raise the frame rate. **Warning:** with too little, graphics may break or the game may crash, even hours after the start. Save often, and go back to *Automatic* if it happens. It is set when the game starts, so the overlay can't change it. |
 | Variable refresh (VRR) | *Unchanged*, *On* or *Off*. |
 | Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games (not yet tried with them, and it takes about 13 MB of the game's memory). The rows below show only while it is on. |
 | Frame rate panel | The panel at the top left, shown from the start. |
-| Panel | How much it shows: *Frame rate only*, *Compact*, *Full* or *Graphs*. |
-| Panel shows CPU, GPU, memory, resolution, console mode | What it shows besides the frame rate. |
-| Panel background | *One box*, or *A box under each line*. |
 | Panel opacity | *Solid*, *75%*, *50%* or *25%*. |
+| Panel | How much it shows: *Frame rate only*, *Compact*, *Full* or *Graphs*. |
+| Panel shows CPU, GPU, memory, resolution, console mode | What it shows besides the frame rate. Memory: what the game has used since it started, of all it can use, and the percentage. |
+| Panel background | *One box*, or *A box under each line*. |
 | GPU frame time | *Not measured*: the GPU's time for each frame isn't timed. |
 
 For a start through LayeredFS, the top of the page says what the start will do: a warning in yellow of what may go wrong, or
