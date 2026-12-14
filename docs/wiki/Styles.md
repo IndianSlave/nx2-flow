@@ -69,13 +69,13 @@ Settings > **Styles** lists every style, with its description, author and folder
 | button | what it does |
 |---|---|
 | Up / Down | move through the list |
-| **A** | use this style (it is also put back in the L / R cycle) |
-| Left / Right | put the style in or out of the **L / R cycle**. The style in use always stays in it |
+| **A** | use this style (it is also put back in the cycle) |
+| Left / Right | put the style in or out of the **cycle**. The style in use always stays in it |
 | **X** | copy a built-in style to `/nx2-flow/styles/<id>-copy/` (`-copy2`, `-copy3`... if taken), to start your own from |
 | **Y** | read the card's styles again (after a copy, or after editing them on a computer). This also clears earlier failures |
 | **B** | back to Settings |
 
-On the shelf, **L** and **R** step through the styles in the cycle, skipping any that can't be used. The menu remembers
+On the shelf, pressing either **stick** in steps through the styles in the cycle, skipping any that can't be used. The menu remembers
 the style in use (`menu.cfg`'s `style`, by id or name) and the styles left out of the cycle (`styles_off`, a
 comma-separated list of ids). A view can keep its own style (Settings > Views and folders, **Y** on a view).
 

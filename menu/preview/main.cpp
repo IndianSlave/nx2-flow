@@ -433,7 +433,7 @@ int main(int argc, char** argv) {
     run.Act("flip");
     // every way the games can stand
     for (int k = 1; k < static_cast<int>(ShelfStyle::Count); ++k) {
-        run.Press(Key('r'), 400); // (long enough for the note that names it to go)
+        run.Press(Key('S'), 400); // (long enough for the note that names it to go)
         char name[64];
         std::snprintf(name, sizeof name, "03-style-%d", k);
         run.Shot(name);
@@ -816,7 +816,7 @@ int main(int argc, char** argv) {
         std::snprintf(name, sizeof name, "50-script-%02d", k);
         scripts.Press({}, 400);
         scripts.Shot(name);
-        scripts.Press(Key('r'), 1);
+        scripts.Press(Key('S'), 1);
     }
     scripts.Act("settings", 30);
     scripts.ToRow("Style", 20);
@@ -826,7 +826,7 @@ int main(int argc, char** argv) {
     scripts.Press(Key('b'), 30);
     scripts.Press(Key('b'), 30);
     for (int k = 0; k < 4; ++k) {
-        scripts.Press(Key('S'), 90);
+        scripts.Press(Key('r'), 90);
         char name[64];
         std::snprintf(name, sizeof name, "52-view-%d", k);
         scripts.Shot(name);

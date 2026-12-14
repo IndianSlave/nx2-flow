@@ -878,6 +878,7 @@ int main(int, char**) {
         in.minus = pressed & HidNpadButton_Minus;
         in.hold_a = held & HidNpadButton_A;
         in.lstick = pressed & HidNpadButton_StickL;
+        in.rstick = pressed & HidNpadButton_StickR;
         HidTouchScreenState touch{};
         if (touch_ready && hidGetTouchScreenStates(&touch, 1) && touch.count > 0) {
             in.touch = true;

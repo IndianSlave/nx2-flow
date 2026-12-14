@@ -1574,13 +1574,13 @@ Request App::UpdateShelf(const Input& in) {
             return r;
         }
     }
-    if (in.lstick) {
-        StepView(1);
+    if (in.lstick || in.rstick) {
+        StepStyle(1); // (a stick pressed in: the next style)
+        Notice(std::string{"Style: "} + CurStyle().name);
         return {};
     }
     if (in.l || in.r) {
-        StepStyle(in.r ? 1 : -1); // (L and R: the styles, always)
-        Notice(std::string{"Style: "} + CurStyle().name);
+        StepView(in.r ? 1 : -1); // (L and R: the views, always: all games, Switch 2, Switch 1, installed...)
         return {};
     }
     if (focus_buttons) {
@@ -5749,11 +5749,11 @@ void App::DrawShelfScreen(Canvas& c) {
             font.Draw(c, (W - font.Measure(sub, 19)) / 2, H / 2 + 8, sub, 19, kColTextDim);
         }
         if (!all_games && !usb_scanning && mode == Mode::Shelf && ask == Ask::None) {
-            const std::string key = Labels() ? std::string{"LS"} : std::string{};
+            const std::string key = Labels() ? std::string{"L R"} : std::string{};
             const int pw = PillWidth(font, key, "Switch view");
             const int px = (W - pw) / 2;
             DrawPill(c, font, px, bar_y - 17, key, "Switch view", Focused(px + pw / 2.0f, static_cast<float>(bar_y)));
-            AddButtonHit(static_cast<float>(px), static_cast<float>(bar_y - 17), static_cast<float>(px + pw), static_cast<float>(bar_y + 17), "V");
+            AddButtonHit(static_cast<float>(px), static_cast<float>(bar_y - 17), static_cast<float>(px + pw), static_cast<float>(bar_y + 17), "L R");
         }
     } else {
         // What the shelf shows of each game: its cover when there is one and covers are shown,
@@ -5832,8 +5832,8 @@ void App::DrawShelfScreen(Canvas& c) {
             };
             static const std::pair<const char*, std::pair<const char*, const char*>> kActions[] = {
                 {"play", {"A", "Play"}}, {"flip", {"X", "Flip"}}, {"options", {"Y", "Options"}},
-                {"start_settings", {"ZR", "Start settings"}}, {"shelf", {"L R", "Style"}}, {"style", {"L R", "Style"}}, {"settings", {"-", "Settings"}},
-                {"transfer", {"ZL", "Receive"}}, {"exit", {"+", "Exit"}}, {"views", {"V", "Views"}}, {"dump", {"D", "Back up card"}},
+                {"start_settings", {"ZR", "Start settings"}}, {"shelf", {"RS", "Style"}}, {"style", {"RS", "Style"}}, {"settings", {"-", "Settings"}},
+                {"transfer", {"ZL", "Receive"}}, {"exit", {"+", "Exit"}}, {"views", {"L R", "Views"}}, {"dump", {"D", "Back up card"}},
                 {"extraction", {"E", "Extraction"}}, {"source", {"@source", "SD / USB / PC"}}};
             std::vector<Pill> pills;
             if (look && !look->pills.empty()) {
@@ -5846,7 +5846,7 @@ void App::DrawShelfScreen(Canvas& c) {
                 }
             } else {
                 pills = {{"A", "Play", "play"},          {"X", "Flip", "flip"},      {"Y", "Options", "options"},
-                         {"ZR", "Start settings", "start_settings"}, {"L R", "Style", "shelf"}, {"V", "Views", "views"}};
+                         {"ZR", "Start settings", "start_settings"}, {"L R", "Views", "views"}, {"RS", "Style", "shelf"}};
             }
             // (no button's name on them: the pad moves onto them, A does their work)
             int total = 0;
@@ -5870,10 +5870,10 @@ void App::DrawShelfScreen(Canvas& c) {
             const char* name;
             Icon icon;
             const char* hint;
-        } kRow[] = {{"settings", Icon::Gear, "-"},        {"transfer", Icon::Link, "ZL"}, {"style", Icon::Shelf, "L R"},
+        } kRow[] = {{"settings", Icon::Gear, "-"},        {"transfer", Icon::Link, "ZL"}, {"style", Icon::Shelf, "RS"},
                     {"options", Icon::Info, "Y"},         {"start_settings", Icon::Check, "ZR"}, {"flip", Icon::Flip, "X"},
-                    {"exit", Icon::Power, "+"},           {"shelf", Icon::Shelf, "L R"}, {"play", Icon::Check, "A"},
-                    {"views", Icon::Search, "V"},         {"dump", Icon::Refresh, "D"},
+                    {"exit", Icon::Power, "+"},           {"shelf", Icon::Shelf, "RS"}, {"play", Icon::Check, "A"},
+                    {"views", Icon::Search, "L R"},        {"dump", Icon::Refresh, "D"},
                     {"extraction", Icon::More, "E"},     {"source", Icon::Refresh, "@source"}};
         const int n = static_cast<int>(look->button_row.size());
         int bx = W / 2 - (n - 1) * look->button_row_gap / 2;
@@ -6523,8 +6523,8 @@ void App::DrawPlace(Canvas& c) {
 
 void App::AddButtonHit(float x0, float y0, float x1, float y1, const std::string& hint) {
     static const std::pair<const char*, const char*> kByHint[] = {{"A", "play"},       {"X", "flip"},    {"Y", "options"}, {"ZR", "start_settings"},
-                                                                  {"L R", "shelf"},     {"-", "settings"}, {"ZL", "transfer"}, {"+", "exit"},
-                                                                  {"V", "views"},       {"D", "dump"},          {"E", "extraction"}};
+                                                                  {"RS", "shelf"},      {"-", "settings"}, {"ZL", "transfer"}, {"+", "exit"},
+                                                                  {"L R", "views"},     {"D", "dump"},          {"E", "extraction"}};
     if (hint.size() > 1 && hint[0] == '@') {  // (a button no pad button does the work of: its action itself)
         hits.push_back({x0, y0, x1, y1, -1, -1, hint.substr(1)});
         return;
@@ -7257,10 +7257,10 @@ std::string App::KeyFor(const std::string& action) {
         return "A";
     }
     if (action == "shelf" || action == "style") {
-        return "L R";
+        return "RS";
     }
     if (action == "views") {
-        return "LS";
+        return "L R";
     }
     if (!styles.empty()) {
         if (action == CurStyle().key_x) {

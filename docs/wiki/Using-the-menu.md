@@ -22,7 +22,8 @@ Some styles move, hide or replace these parts. See [Styles](Styles.md).
 | D-pad or left stick | Move through the games. Left and right on a shelf; up and down too in a grid or a list. |
 | **A** | On a shelf that goes from side to side: bring the selected game forward, with its **Start** and **Options** buttons (below). In a grid, a list or an arranged style: start it. On a folder: open it. On a homebrew program: start it. |
 | **B** | Close the folder that is open. When a button is focused: back to the games. |
-| **L** / **R** | The previous or next style. |
+| **L** / **R** | The previous or next view: all games, Switch 2, Switch 1, installed, homebrew... |
+| Left or right stick pressed in | The next style. |
 | **ZL** / **ZR** | Jump several games back or forward (a page of a grid, a screenful of a list, five on a shelf). |
 | **X** / **Y** | The selected game's options on their Start page (X), or its options (Y). A style can give them other work. |
 | Left stick pressed in | The next view (see [Views and folders](Views-and-folders.md)). |
@@ -80,7 +81,7 @@ top right.
 
 The shelf says **No games here yet**, and where it looks for them. Put games in that folder, pick another folder in
 [Settings](Settings.md), or receive them from a computer (the signal button). In a view with nothing in it, the shelf says
-**Nothing in this view**: press the left stick in for the next view.
+**Nothing in this view**: press **L** or **R** for another view.
 
 ![An empty shelf](images/no-games.png)
 

@@ -7,7 +7,7 @@ groups games inside a view, in the grid styles made for it.
 
 ## Changing the view on the shelf
 
-- Press the **left stick** in: the next view.
+- Press **L** or **R**: the previous or next view.
 - Or focus the **Views** button and press **A**.
 
 A note shows the view's name and how many things it has. The top left of the shelf shows the view in use. The view is

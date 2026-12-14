@@ -13,7 +13,7 @@ Switch 2 Edition. kaiHEN must be running: see kaiHEN's own pages.
 - Your games must be in the games folder: `/nx2-flow/games/` unless you picked another in **Settings > Games folder**.
 - Folders inside it are looked into, three levels deep.
 - After copying games with the card in a computer, use **Settings > Look for games again**.
-- The view in use may hide them. Press the left stick in for the next view, or see [Views and folders](Views-and-folders.md).
+- The view in use may hide them. Press **L** or **R** for another view, or see [Views and folders](Views-and-folders.md).
 
 ### How do I open Settings, a game's options, or exit?
 

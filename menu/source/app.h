@@ -32,7 +32,7 @@ struct Input {
     bool l{}, r{}, zl{}, zr{};
     bool plus{}, minus{};
     bool hold_a{}; // A is held down (not only pressed this frame)
-    bool lstick{}; // the left stick pressed in: the next view
+    bool lstick{}, rstick{}; // a stick pressed in: the next style (L and R: the views)
     // (a Joy-Con 2 slid on a table as a mouse: where it points, its clicks and its wheel, this frame)
     bool pointer{};          // in use now
     int px{}, py{};
