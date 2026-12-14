@@ -1151,6 +1151,9 @@ std::vector<PatchFolder> PatchFolders(const std::string& patches_dir, const std:
             if (PatchStem(f, off).empty()) {
                 continue;
             }
+            if (off && std::find(files.begin(), files.end(), f.substr(0, f.size() - 4)) != files.end()) {
+                continue; // (an old copy, off, beside the same file on: the one on is what counts)
+            }
             (off ? p.off : p.on)++;
             for (const std::string& id : build_ids) {
                 if (PatchNameFits(f, id)) {
@@ -1192,9 +1195,19 @@ bool SwitchPatches(const PatchFolder& folder, bool on, std::string& why) {
         }
         const std::string to = on ? f.substr(0, f.size() - 4) : f + ".off";
         if (Exists(folder.path + "/" + to)) {
-            why = "both " + f + " and " + to + " are in " + folder.path + "/: delete one of them";
-            ok = false;
-            continue;
+            if (on) {
+                continue; // (this file is there on as well: on already)
+            }
+            // (an old copy, off, in the way: kept, renamed aside, as <name>.off.prev, .prev2...)
+            std::string aside = folder.path + "/" + to + ".prev";
+            for (int n = 2; Exists(aside) && n < 100; ++n) {
+                aside = folder.path + "/" + to + ".prev" + std::to_string(n);
+            }
+            if (std::rename(OnCard(folder.path + "/" + to).c_str(), OnCard(aside).c_str()) != 0) {
+                why = "could not rename " + folder.path + "/" + to + " (" + std::strerror(errno) + ")";
+                ok = false;
+                continue;
+            }
         }
         if (std::rename(OnCard(folder.path + "/" + f).c_str(), OnCard(folder.path + "/" + to).c_str()) != 0) {
             why = "could not rename " + folder.path + "/" + f + " (" + std::strerror(errno) + ")";
