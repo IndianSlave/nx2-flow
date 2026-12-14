@@ -759,7 +759,7 @@ bool WriteInfo(const std::string& folder, const Facts& facts, std::string& error
     u64 title = facts.title_id ? facts.title_id : NpdmProgramId(npdm);
     // an enhanced edition is a 0100 title running a native 0400 program (its main.npdm's ACI0). The program's own id decides it,
     // not the code's first word: a Switch 1 game compressed with ZBIC (firmware 22.0.0+) reads as a Switch 2 game's by that
-    // word alone (#63, EA SPORTS FC 27). When the id couldn't be read, the first word is the fall-back (kind.h).
+    // word alone (#63). When the id couldn't be read, the first word is the fall-back (kind.h).
     const long long first_word = FirstWord(main);
     const int kind = ClassifyKind(bits32, first_word, title, NpdmProgramId(npdm));
     u64 save = 0, journal = 0;

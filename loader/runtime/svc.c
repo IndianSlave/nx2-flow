@@ -794,7 +794,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
         r[0] = 0;
         return;
     }
-    // Multi-program titles (e.g. Yakuza 0 Director's Cut arcade minigames) call nn::oe::ExecuteProgram, which sends
+    // Multi-program titles (a game with another one inside) call nn::oe::ExecuteProgram, which sends
     // IApplicationFunctions::ExecuteProgram (command 120, inputs: u32 ProgramSpecifyKind, u64 value). Forwarding it to
     // the system asks Horizon to relaunch the donor title into a program index it does not have, causing Horizon to flag
     // the donor title as corrupted and trigger a corrupt-data check. Keep it from the system and exit cleanly instead.
@@ -809,7 +809,8 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
 #else
         const u32 af = nx2_preselected_app_funcs();
 #endif
-        if (!af || (dom_cmd == 1 && obj == af)) {
+        // (only of that object: ISelfController's command 120 is another, a picture of the screen kept in the album)
+        if (af && dom_cmd == 1 && obj == af) {
             const u32 spec_kind = q + 20 <= m + 0x100 ? rd32(q + 16) : 0;
             const u64 spec_val = q + 32 <= m + 0x100 ? ((u64)rd32(q + 24) | (u64)rd32(q + 28) << 32) : 0;
             nx2_log("[applet] the game asked to switch program (ExecuteProgram, kind %u, value %x): kept from the system so the donor title is not marked corrupted\n",

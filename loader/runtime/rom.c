@@ -827,8 +827,8 @@ u32 nx2_get_save_data_size(s64 *out_data, s64 *out_journal, const void *uid, u32
         return 0;
     }
 #endif
-    // Without NACP save sizes, the donor's small journal can prevent games
-    // such as Kirby Air Riders from flushing their SD-backed saves.
+    // Without NACP save sizes, the donor's small journal can prevent a game
+    // from flushing their SD-backed saves.
     if (nx2_has_sd_save_fs()) {
         s64 data = 0, journal = 0;
         const s64 minimum = 256ll << 20;

@@ -748,8 +748,8 @@ static u32 read_file_for_sd_saves(u64 *out_read, u64 handle, s64 offset, void *b
     if (!nx2_has_sd_save_fs() || size == 0)
         return real_read_file(out_read, handle, offset, buffer, size);
 
-    // SD-backed reads can return fewer bytes than requested. Kirby Air Riders
-    // expects its large save reads to fill the request unless they reach EOF.
+    // SD-backed reads can return fewer bytes than requested, and a game may
+    // expect its large save reads to fill the request unless they reach EOF.
     u64 total = 0;
     u32 rc = 0;
     while (total < size) {
