@@ -96,11 +96,12 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player, Backups };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
-                     DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure };
+                     DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
+                     RestoreBackup, DeleteBackup, RestoreAside };
 
     struct Row {
         std::string label;
@@ -126,6 +127,10 @@ private:
     Request SheetStart();
     void UpdateAdvanced(const Input& in);
     void UpdateSaves(const Input& in);
+    // The backups of the slot in use: list, make one, restore one, delete one.
+    void OpenBackups();
+    void UpdateBackups(const Input& in);
+    void LookAtBackups();
     void UpdateSettings(const Input& in);
     void UpdatePicker(const Input& in);
     void UpdateOverlayKeys(const Input& in);
@@ -281,6 +286,7 @@ private:
     void DrawSheet(SwitchFrontend::Ui::Canvas& c);
     void DrawAdvanced(SwitchFrontend::Ui::Canvas& c);
     void DrawSaves(SwitchFrontend::Ui::Canvas& c);
+    void DrawBackups(SwitchFrontend::Ui::Canvas& c);
     void DrawSettings(SwitchFrontend::Ui::Canvas& c);
     void DrawPicker(SwitchFrontend::Ui::Canvas& c);
     void DrawOverlayKeys(SwitchFrontend::Ui::Canvas& c);
@@ -515,6 +521,10 @@ private:
     std::vector<std::string> mod_sets;
     std::vector<std::string> save_slots; // "default" first.
     int saves_cursor{};
+    std::vector<std::string> backup_list; // the game's backups, newest first.
+    std::vector<std::string> backup_slots; // each backup's slot, read once when the list is made.
+    std::vector<std::string> backup_times; // each backup's UTC stamp, read once when the list is made.
+    int backups_cursor{};
     // A copy of saved data that is about to be made: done on the frame after the one that
     // says so, since it can take a while and nothing is drawn meanwhile.
     std::string copy_from, copy_to, copy_name;
