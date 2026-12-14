@@ -77,6 +77,30 @@ static int vam_auto;  // the host has no system resource and the game was made f
 static u64 loader_room;  // (the game loader's room for a game's modules and unpacked files, below)
 static int loader_room_manual;  // 1 when "room=<MB>" was passed explicitly by the user/menu
 #endif
+#ifdef NX2_LOADER
+static u64 low_at, low_size, *low_marked;
+// The homebrew loader keeps the first 64 MB of the heap for itself and puts a program after them; it writes one page of them and no
+// more (looked at on the console, 2026-12-14). The library's allocator of this program, 64 MB, goes there when they are so, past
+// their first megabyte, and what it had of its own is the game's: one Switch 2 game asks for 8.9 GB at its start and ended for
+// want of 40 MB. Anything else found there (another loader's): left alone. What a run of this program before this one in the same
+// process left there (it went back to the homebrew menu) is known by a mark, and cleared.
+static void low_room(u64 base, u64 before) {
+    MemoryInfo mi;
+    u32 pi;
+    if (R_FAILED(svcQueryMemory(&mi, &pi, base)) || mi.addr != base || (mi.type & 0xFF) != MemType_Heap || mi.perm != Perm_Rw || mi.attr ||
+        mi.size < (64ull << 20) || base + mi.size > before)
+        return;
+    const u64 at = base + (1ull << 20), size = (63ull << 20);
+    static const u64 mark[2] = {0x2d776f6c2d32786eull, 0x3130306b72616d2dull};  // ("nx2-low-mark0001")
+    u64 *const said = (u64 *)(at - sizeof mark);
+    if (said[0] == mark[0] && said[1] == mark[1]) memset((void *)at, 0, size);
+    else
+        for (const u64 *w = (const u64 *)at; w < (const u64 *)(at + size); w += 8)
+            if (w[0] | w[1] | w[4]) return;
+    low_marked = said;
+    low_at = at, low_size = size;
+}
+#endif
 void __libnx_initheap(void) {
     extern char *fake_heap_start, *fake_heap_end;
     u8 *addr = NULL;
@@ -151,6 +175,10 @@ void __libnx_initheap(void) {
                 if (R_FAILED(svcQueryMemory(&mi, &pi, end)) || (mi.type & 0xFF) != MemType_Heap) break;
                 end = mi.addr + mi.size;
             }
+#ifdef NX2_LOADER
+            low_room(base, (u64)addr);
+            if (low_size) host -= 62ull << 20;  // (2 MB are left over: what the rounding of the two ends takes)
+#endif
             const u64 new_size = ((u64)addr + host - base + 0x1FFFFF) & ~0x1FFFFFull, new_end = base + new_size;
             if ((u64)addr >= base && end > new_end + host && (u64)addr + size <= end) {
                 void *at = NULL;
@@ -161,6 +189,9 @@ void __libnx_initheap(void) {
                     size = new_end - (u64)addr;
                 }
             }
+#ifdef NX2_LOADER
+            if (!heap_given) low_at = low_size = 0;
+#endif
         }
     }
 #endif
@@ -195,6 +226,13 @@ void __libnx_initheap(void) {
 #ifdef NX2_LOADER
     // (The game loader's room is not the allocator's to give: a game's modules and its unpacked files are large pieces, which
     // the library's allocator serves badly. The top of the host's part, as much as the room is, is game.c's own to give out.)
+    if (low_size && size >= loader_room) {
+        nx2_big_at = (u8 *)(((u64)addr + 0xFFF) & ~0xFFFull);
+        nx2_big_size = ((u64)addr + size - (u64)nx2_big_at) & ~0xFFFull;
+        fake_heap_start = (char *)low_at, fake_heap_end = (char *)low_at + low_size;
+        low_marked[0] = 0x2d776f6c2d32786eull, low_marked[1] = 0x3130306b72616d2dull;
+        return;
+    }
     if (loader_room && size >= loader_room + (64ull << 20)) {
         nx2_big_size = loader_room & ~0xFFFull;
         nx2_big_at = (u8 *)(((u64)addr + size - nx2_big_size) & ~0xFFFull);
@@ -343,6 +381,9 @@ int main(int argc, char **argv) {
     if (heap_was) {
         nx2_log("[nx2] of the loader's heap of %u MB, %u MB given back to the kernel for the game's SDK to take as it asks (%x); the host keeps %u MB\n",
                 heap_was >> 20, heap_given >> 20, (u64)heap_given_rc, heap_host >> 20);
+#ifdef NX2_LOADER
+        nx2_log("[nx2] the loader's own allocator: %s\n", low_size ? "in the 64 MB the homebrew loader leaves unused" : "in the heap (the homebrew loader's first 64 MB aren't free)");
+#endif
 #ifdef NX2_GAME_MB
         if (heap_given) {
             // What the game is told it has: what it was built to be given, and not quite all that the kernel has (64 MB are left

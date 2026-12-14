@@ -50,10 +50,13 @@ int nx2_hook_on(const char *name) {
     char rel[96];
     snprintf(rel, sizeof rel, "mods/Code/%s", name);
 #ifdef NX2_LOADER
-    if (!nx2_mods_code[0]) return 0;  // (mods=off or hooks=off: no switch is on)
+    // (mods=off or hooks=off: none, and no switch is on)
     char path[0x301 + 72];  // (FS_MAX_PATH, and the name)
-    snprintf(path, sizeof path, "%s/%s", nx2_mods_code, name);
-    FILE *f = fopen(path, "rb");
+    FILE *f = NULL;
+    for (unsigned k = 0; !f && k < nx2_mods_codes; k++) {
+        snprintf(path, sizeof path, "%s/%s", nx2_mods_code[k], name);
+        f = fopen(path, "rb");
+    }
 #else
     char path[sizeof NX2_DIR + sizeof rel];
     snprintf(path, sizeof path, NX2_DIR "%s", rel);
@@ -202,13 +205,8 @@ static const char *nxh_load(const char *path, const char *name) {
 
 static int by_name(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 
-static void nxh_load_all(void) {
-#ifdef NX2_LOADER
-    const char *folder = nx2_mods_code;  // (the mod set's, game.cfg: mods/ or modsets/<name>/)
-    if (!folder[0]) return;
-#else
-    const char *folder = NX2_DIR "mods/Code";
-#endif
+static void nxh_load_from(const char *folder) {
+    static unsigned in_use;  // (of all the folders)
     DIR *d = opendir(folder);
     if (!d) return;
     static char names[NXH_FILES][64];
@@ -216,19 +214,27 @@ static void nxh_load_all(void) {
     for (struct dirent *e; (e = readdir(d)) != NULL;) {
         const size_t n = strlen(e->d_name);
         if (n < 5 || n >= sizeof names[0] || strcmp(e->d_name + n - 4, ".nxh")) continue;
-        if (count < NXH_FILES) strcpy(names[count++], e->d_name);
+        if (in_use + count < NXH_FILES) strcpy(names[count++], e->d_name);
         else more++;
     }
     closedir(d);
     qsort(names, count, sizeof names[0], by_name);
     if (more) nx2_log("[hooks] %u more hook files than the %u a port takes: left out\n", (u64)more, (u64)NXH_FILES);
+    in_use += count;
     for (unsigned k = 0; k < count; k++) {
-        static char path[400];
+        static char path[0x301 + 72];
         snprintf(path, sizeof path, "%s/%s", folder, names[k]);
         const char *why = nxh_load(path, names[k]);
         if (why) nx2_log("[hooks] %s: NOT USED: %s\n", names[k], why);
         else nx2_log("[hooks] %s: in use (code from the card, made for this game and version)\n", names[k]);
     }
+}
+static void nxh_load_all(void) {
+#ifdef NX2_LOADER
+    for (unsigned k = 0; k < nx2_mods_codes; k++) nxh_load_from(nx2_mods_code[k]);  // (each mod in use, game.cfg: mods/ or folders of modsets/)
+#else
+    nxh_load_from(NX2_DIR "mods/Code");
+#endif
 }
 #else
 static void nxh_load_all(void) {}

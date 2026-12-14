@@ -43,7 +43,8 @@ char nx2_game_display_version[16];
 char nx2_game_language[8];  // game.cfg's "language": a console language code (it, es-419...) the game is told to use; empty: not set
 int nx2_log_behind;         // game.cfg's logwait=off: the game's threads don't wait for their lines to be on the card
 u64 nx2_game_title_id;
-char nx2_mods_code[FS_MAX_PATH];
+char nx2_mods_code[NX2_MODS_MAX][FS_MAX_PATH];
+unsigned nx2_mods_codes;
 char nx2_game_update_label[16];
 // (What the game is told of memory, as a port is built: with no figure given and nothing kept apart, what there really is less
 // 400 MB, 8192 at most; the console's 8992 for a game whose table of heaps keeps a stretch apart; game.cfg's figure otherwise.
@@ -1536,7 +1537,7 @@ static void setting_in(const char *path, const char *key, char *to, u64 room) {
     to[0] = 0;
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[256];
+    char line[1100];  // (the names of the mods checked, modson, may be many)
     const u64 len = strlen(key);
     while (fgets(line, sizeof line, f))
         if (!strncmp(line, key, len) && line[len] == '=') {
@@ -1992,7 +1993,7 @@ int nx2_game_open(const char *path) {
         // game's, whose own driver it hasn't been tried with and whose memory is tighter: game.cfg overlay=on turns it on)
         setting("overlay", said, sizeof said);
         nx2_overlay = !strcmp(said, "on") ? 1 : !strcmp(said, "off") ? 0 : nx2_compat;
-        if (nx2_overlay && !nx2_compat) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): not tried with such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
+        if (nx2_overlay && !nx2_compat) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): tried with few such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
         if (nx2_overlay) {  // (the buttons that open its menu: the game's own game.cfg overlay_keys, else the menu's, menu.cfg)
             void nx2_overlay_keys(const char *text, const char *from);
             char keys[200];
@@ -2089,20 +2090,44 @@ int nx2_game_open(const char *path) {
     }
     setting("modset", modset, sizeof modset);
     {
+        // (one set, modset, or mods/ when it names none; or the mods checked one by one, modson: folders of modsets/ with a | between
+        // them, laid one after the other, so that a later one's file is the one used when two have it)
         char folder[FS_MAX_PATH], said[8];
-        if (modset[0]) snprintf(folder, sizeof folder, "%s/modsets/%s", home, modset);
-        else snprintf(folder, sizeof folder, "%s/mods", home);
+        static char several[1024];
+        setting("modson", several, sizeof several);
         setting("mods", said, sizeof said);
         const int mods_off = !strcmp(said, "off");
         setting("hooks", said, sizeof said);
         // (the code of the mods, hook.c: the set's Code/ folder, unless game.cfg says mods=off or hooks=off)
-        if (mods_off || !strcmp(said, "off")) nx2_mods_code[0] = 0;
-        else snprintf(nx2_mods_code, sizeof nx2_mods_code, "sdmc:%s/Code", folder);
+        const int code_on = !mods_off && strcmp(said, "off");
+        nx2_mods_codes = 0;
         roms[0].replaced = roms[0].added = 0;
         if (mods_off) nx2_log("[mods] game.cfg says mods=off: the game's own files alone, and no code of a mod\n");
         else if (!strcmp(said, "off")) nx2_log("[mods] game.cfg says hooks=off: no code of a mod is loaded\n");
-        if (!mods_off && !lay_card(&roms[0], fsdevGetDeviceFileSystem("sdmc"), folder, 0, 0))
-            nx2_log("[mods] sdmc:%s: %u files laid over the game's own, %u more that the game hasn't\n", folder, (u64)roms[0].replaced, (u64)roms[0].added);
+        for (char *next = several, *name = modset; !mods_off && name;) {
+            if (several[0]) {
+                name = next, next = strchr(name, '|');
+                if (next) *next++ = 0;
+            }
+            if (name[0] && !strchr(name, '/') && !strstr(name, "..")) snprintf(folder, sizeof folder, "%s/modsets/%s", home, name);
+            else if (!several[0]) snprintf(folder, sizeof folder, "%s/mods", home);
+            else folder[0] = 0;
+            if (folder[0]) {
+                if (code_on && nx2_mods_codes < NX2_MODS_MAX) snprintf(nx2_mods_code[nx2_mods_codes++], sizeof nx2_mods_code[0], "sdmc:%s/Code", folder);
+                FsFileSystem *const sd = fsdevGetDeviceFileSystem("sdmc");
+                static char with[FS_MAX_PATH];
+                memset(with, 0, sizeof with);
+                FsDirEntryType kind;
+                if (snprintf(with, sizeof with, "%s/romfs", folder) < (int)sizeof with && R_SUCCEEDED(fsFsGetEntryType(sd, with, &kind)) && kind == FsDirEntryType_Dir)
+                    strcpy(folder, with);
+                const u32 replaced = roms[0].replaced, added = roms[0].added;
+                if (!lay_card(&roms[0], sd, folder, 0, 0))
+                    nx2_log("[mods] sdmc:%s: %u files laid over the game's own, %u more that the game hasn't\n", folder, (u64)(roms[0].replaced - replaced),
+                            (u64)(roms[0].added - added));
+                else nx2_log("[mods] sdmc:%s isn't there\n", folder);
+            }
+            if (!several[0] || !next) break;
+        }
     }
     if (rom_build(&roms[0])) {
         nx2_log("[game] the image of the game's %u files couldn't be made (no memory for its tables)\n", (u64)roms[0].nfiles);
@@ -2244,9 +2269,9 @@ int nx2_game_open(const char *path) {
         } else if (got_npdm && !nx2_game_sysres_kb && !sysres_bytes && !nx2_game_apart_mb) {
             // A game whose main.npdm asks for 0 MB of system resource cannot call MapPhysicalMemory outside its heap on the
             // console, so keeping 400 MB of slack outside its heap only starves it (e.g. OOM at startup when it sizes its
-            // allocator by what is free). Give it all free heap with 64 MB slack unless HeapDef.byml or game.cfg decided.
-            nx2_game_mb = 8992, nx2_game_room_mb = 64;
-            nx2_log("[game] main.npdm asks for 0 MB system resource: giving the game all free heap (slack 64 MB)\n");
+            // allocator by what is free). Give it all free heap but 32 MB (64 until 2026-12-14: one game needs 8.9 GB in all) unless HeapDef.byml or game.cfg decided.
+            nx2_game_mb = 8992, nx2_game_room_mb = 32;
+            nx2_log("[game] main.npdm asks for 0 MB system resource: giving the game all free heap (slack 32 MB)\n");
         }
     }
     {  // game.cfg's "memory_learn": on, a start that stands still with no picture leaves more for the next (loader.c)
