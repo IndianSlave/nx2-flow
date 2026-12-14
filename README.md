@@ -79,7 +79,7 @@ There are two ways to start a game. Each game has its own choice (**Y → Start*
 
 ## Features
 
-- **[In-game overlay](docs/wiki/Overlay.md) (`0.8+`):** Hold **+** and **-** for two seconds with the game loader: frame rate, CPU, GPU, memory and 3D resolution, and options such as frame rate, console mode, VRR, CPU cores, FSR 1 and patches on or off.
+- **[In-game overlay](docs/wiki/Overlay.md) (`0.8+`):** With the game loader, hold **+** and **-** for two seconds, or hold **L** and **Up** and press the **right stick** in (opens at once): frame rate, CPU, GPU, memory and 3D resolution, and options such as frame rate, console mode, VRR, CPU cores, FSR 1 and patches on or off.
 - **25 built-in styles + custom themes:** Cycle layouts by pressing a **stick** in (coverflows, grids, 3D cartridges, console-style menus). Open **Settings → Style** and press **X** to export any built-in style to `/nx2-flow/styles/<id>-copy/`, edit `style.json` + `layout.js`, and press **Y** to reload, or install community styles from [`nx2-flow-styles`](https://github.com/Olmectron/nx2-flow-styles).
 - **Gamepad, touch & Joy-Con 2 mouse:** Navigate with standard controls, touch gestures, or slide a Joy-Con 2 as a pointer.
 - **Game card backup:** Dump your own physical game cards to `.xci` or directly to an unpacked LayeredFS folder.
