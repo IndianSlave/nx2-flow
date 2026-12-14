@@ -6368,6 +6368,9 @@ void App::DrawLaunch(Canvas& c) {
             font.Draw(c, (W - font.Measure(facts, 19)) / 2, fy + static_cast<int>(fh * 0.36f) + 226, facts, 19, L.text_dim);
         }
     }
+    if (mode != Mode::Launch) {
+        return; // (its options over it: the picture alone behind them, no buttons)
+    }
     if (L.arrows && games.size() > 1) {
         const float ay = fy + fh / 2.0f, pulse = 4.0f * std::sin(time * 3.0f);
         FillTriangle(c, 62 - pulse, ay, 88 - pulse, ay - 26, 88 - pulse, ay + 26, L.ring);
