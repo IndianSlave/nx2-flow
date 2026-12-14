@@ -523,7 +523,8 @@ private:
     int saves_cursor{};
     std::vector<std::string> backup_list; // the game's backups, newest first.
     std::vector<std::string> backup_slots; // each backup's slot, read once when the list is made.
-    std::vector<std::string> backup_times; // each backup's UTC stamp, read once when the list is made.
+    std::vector<bool> backup_layered;       // (made from a LayeredFS slot; each note read once when the list is made)
+    bool backups_aside{};                   // (copies that earlier restores set aside of the slot in use: likewise)
     int backups_cursor{};
     // A copy of saved data that is about to be made: done on the frame after the one that
     // says so, since it can take a while and nothing is drawn meanwhile.

@@ -3523,10 +3523,13 @@ Request App::UpdateAsk(const Input& in) {
                 Notice("This backup doesn't say which slot it is from: it can't be put back", true);
                 break;
             }
-            const std::string to = SlotDir(*game, slot);
+            // (where it was copied from, whichever way the game starts now)
+            const std::string noted = BackupFrom(*game, ask_name);
+            const std::string to = noted.empty() ? SlotDir(*game, slot) : noted;
             std::string error;
             if (RestoreBackup(*game, ask_name, to, error)) {
                 Notice("The backup " + ask_name + " was put back");
+                LookAtBackups();
             } else {
                 Notice("The backup couldn't be put back: " + error, true);
             }
@@ -5053,22 +5056,28 @@ void App::UpdateSaves(const Input& in) {
 void App::LookAtBackups() {
     backups_cursor = 0;
     backup_slots.clear();
-    backup_times.clear();
+    backup_layered.clear();
     if (const Game* game = Selected()) {
         backup_list = ListBackups(*game);
         // (each sidecar read once here rather than on every frame the screen is drawn)
         for (const std::string& backup : backup_list) {
             backup_slots.push_back(BackupSlot(*game, backup));
-            backup_times.push_back(BackupWhen(*game, backup));
+            backup_layered.push_back(BackupFrom(*game, backup).find("lfs") != std::string::npos);
         }
+        backups_aside = !ListAsides(*game, SlotDir(*game, SlotInUse())).empty();
     } else {
         backup_list.clear();
+        backups_aside = false;
     }
 }
 
 void App::OpenBackups() {
     const Game* game = Selected();
     if (!game) {
+        return;
+    }
+    if (SlotInUse() == kConsoleSlot) {
+        Notice("These are the console's own saves: duplicate them into a slot, and back that up", true);
         return;
     }
     // (a restore cut off last time left the slot's own saves in the restore area: put them back before they are needed)
@@ -5087,7 +5096,7 @@ void App::UpdateBackups(const Input& in) {
     const std::string folder = SlotDir(*game, slot);
     // (the copies of the slot's saves that earlier restores set aside: the last row, under the backups)
     const int n = static_cast<int>(backup_list.size());
-    const bool aside_row = !ListAsides(*game, folder).empty();
+    const bool aside_row = backups_aside;
     const int rows = n + (aside_row ? 1 : 0);
     if (in.b) {
         LookAtSlots(); // (a restore may have brought a slot back: the slots list is read once more)
@@ -9178,13 +9187,16 @@ void App::DrawBackups(Canvas& c) {
     for (std::size_t k = 0; k < backup_list.size(); ++k) {
         const std::string& from = backup_slots[k];
         Row row;
-        row.label = backup_list[k];
-        row.value = from.empty() ? std::string{} : "from " + from;
-        row.help = backup_times[k] + (from.empty() ? "" : "   (" + from + ")");
+        const std::string& name = backup_list[k];
+        row.label = name.size() >= 15 ? name.substr(0, 4) + "-" + name.substr(4, 2) + "-" + name.substr(6, 2) + "  " + name.substr(9, 2) + ":" +
+                                            name.substr(11, 2) + ":" + name.substr(13, 2) + " UTC" + name.substr(15)
+                                      : name;
+        row.value = "from " + from + (backup_layered[k] ? " (LayeredFS)" : "");
+        row.help = "A puts it back in the slot it was made from. What is in that slot then is kept on the card too.";
         rows.push_back(std::move(row));
     }
     const std::string slot = SlotInUse();
-    if (!ListAsides(*game, SlotDir(*game, slot)).empty()) {
+    if (backups_aside) {
         Row row;
         row.label = "The saves from before";
         row.value = "in \"" + slot + "\"";

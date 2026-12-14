@@ -1478,6 +1478,12 @@ std::string BackupSlot(const Game& game, const std::string& backup) {
     return it == meta.end() ? std::string{} : it->second;
 }
 
+std::string BackupFrom(const Game& game, const std::string& backup) {
+    const Settings meta = ReadSettings(BackupsFolder(game) + "/" + backup + ".meta");
+    const auto it = meta.find("folder");
+    return it == meta.end() ? std::string{} : it->second;
+}
+
 std::string BackupWhen(const Game& game, const std::string& backup) {
     const Settings meta = ReadSettings(BackupsFolder(game) + "/" + backup + ".meta");
     const auto it = meta.find("when");
@@ -1514,6 +1520,7 @@ bool MakeBackup(const Game& game, const std::string& slot, const std::string& fr
     }
     Settings meta;
     meta["slot"] = slot.empty() || slot == "default" ? "default" : slot;
+    meta["folder"] = from_folder; // (the game loader's slots and LayeredFS's have the same names, in folders of their own)
     meta["when"] = stamp;
     meta["title"] = game.title;
     if (!WriteSettings(folder + "/" + candidate + ".meta", meta)) {

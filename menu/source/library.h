@@ -216,6 +216,8 @@ std::string BackupStamp(std::time_t when);
 std::vector<std::string> ListBackups(const Game& game);
 /// The slot a backup came from ("default" for the console's own save), "" when it can't be told.
 std::string BackupSlot(const Game& game, const std::string& backup);
+/// The folder a backup is a copy of, "" when its note doesn't say.
+std::string BackupFrom(const Game& game, const std::string& backup);
 /// The UTC time a backup was made, "" when it can't be told.
 std::string BackupWhen(const Game& game, const std::string& backup);
 /// The saved data in `from_folder` (a slot's, as the caller locates it: the game loader's save or LayeredFS's) copied
