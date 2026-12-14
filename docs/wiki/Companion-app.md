@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | **Windows** | [**Setup (.exe)**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-windows-setup.exe) | Double-click: installs for your user only (no administrator) and starts it. |
 | **Windows**, portable | [**Zip**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-windows-portable.zip) | Unzip it anywhere and open `nx2-flow-companion.exe`. |
-| **macOS** | [**App (.zip)**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-macos.zip) | Unzip it and open the app. It isn't signed: the first time, right-click it and choose **Open**. |
+| **macOS** | [**App (.zip)**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-macos.zip) | Unzip it and open the app. It isn't signed, so macOS stops it the first time. macOS 15 or later: open it once, then **System Settings > Privacy & Security > Open Anyway**. Before: right-click it and choose **Open**. Allow the local network when asked. |
 | **Linux** | [**AppImage**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-linux-x86_64.AppImage) | Make it executable (`chmod +x`), then double-click it. |
 | **Linux**, as a folder | [**.tar.gz**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-linux-x86_64.tar.gz) | Unpack it and run `nx2-flow-companion`. |
 
@@ -16,6 +16,9 @@
 > console over the local network. **Highly experimental, at your own risk.** It needs nx2-flow 0.7.0 and the nx2 fork's
 > kaiHEN files that come with it: see [Games from a PC](Games-from-a-PC.md).
 
+**0.7.0** adds the [Mods](#mods) page, serves NSP, XCI and NUP files as they are for nx2-flow 0.8.0's game loader (no fork of kaiHEN
+needed for those), and fixes what kept it from starting on some Windows (*VCRUNTIME140.dll was not found*).
+
 0.6.0 also has what [0.5.0](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.5.0) brought:
 [Send a game](#send-a-game-050-pre-release), files in parts for a FAT32 card, the card's type found by itself, and
 `prod.keys` sent to the console.
@@ -23,8 +26,8 @@
 The companion is a program for your computer (Windows, macOS, Linux) that gets the SD card ready for nx2-flow: the games'
 pictures, styles, views and settings, and games unpacked for LayeredFS. It works with the card in a reader or over the local
 network; the console needs no internet connection. Its source is at
-[nx2-flow-companion](https://github.com/Olmectron/nx2-flow-companion). This page is about version 0.4.1, and 0.5.0 and 0.6.0
-(pre-releases) where it says so.
+[nx2-flow-companion](https://github.com/Olmectron/nx2-flow-companion). This page is about version 0.4.1, and 0.5.0 to 0.7.0
+where it says so.
 
 ![The styles page](images/companion-styles.png)
 
@@ -32,6 +35,7 @@ network; the console needs no internet connection. Its source is at
 | --- | --- |
 | [Card](#connecting-to-the-card) | Connects to the SD card, in a reader or over FTP. |
 | [Games](#games) | Lists your games and the pictures each one has. |
+| [Mods](#mods) | Puts a game's mods and patches on the card, turns them on and off (0.7.0). |
 | [Download art](#download-art-steamgriddb) | Gets pictures from SteamGridDB. |
 | [Styles](#styles) | Turns styles on and off, installs, shares and downloads them. |
 | [Views](#views-and-folders) | Edits the menu's views and folders, and the folders' pictures. |
@@ -64,6 +68,33 @@ changed. Pictures and styles can be sent at any time; **Look for games again** i
 It lists what the menu lists: the games folder (NUP files whole or in parts, NSP, XCI, game folders), `/nx2/`, and the
 homebrew in `/switch/`. Title ids come from the menu's `cache/library.txt` or from the files' headers. Each game shows which
 pictures it already has: case wrap, cover, icon, background. Click a game to choose its pictures by hand.
+
+## Mods
+
+(0.7.0)
+
+![The Mods page](images/companion-mods.png)
+
+Everything a game can be given, in one place, for the game loader and for LayeredFS alike:
+
+- **Choose the game.** Its mods of files and its patches are listed, each with a switch. What you change counts from the game's
+  next start; close the game first.
+- **Add** a folder, a `.zip` or a single patch. The page looks at what is inside and says what it found before it copies anything:
+  game files go to `modsets/<name>/`, `.ips` and `.ips32` patches to `exefs_patches/<name>/`, `.nxh` code to the mod's `Code/`.
+  `.pchtxt` patches are made into `.ips` (the parts their author left on). Layouts made for Atmosphère and for emulators are
+  understood.
+- **My mods on this computer**: a folder where you keep them; each one is listed, to be sent with one click.
+
+![What a mod has in it, before it is added](images/companion-mods-add.png)
+
+| It isn't used | Why |
+|---|---|
+| Code modules (`subsdk9`, a new `main`, `.nro` patches) | nx2-flow doesn't load them |
+| Cheats | nx2-flow has none |
+| `.7z` and `.rar` files | Unpack them first and choose the folder |
+
+A patch is made for one version of one game: the menu shows only those for the code it finds. Several mods of files at once with
+the game loader need nx2-flow 0.8.0.
 
 ## Download art (SteamGridDB)
 
@@ -162,18 +193,19 @@ Needs a nx2-flow newer than 0.6.4: the card's type from the console, NSP and XCI
 ## Serve games (0.6.0, pre-release, highly experimental)
 
 > [!CAUTION]
-> **Highly experimental. Try it at your own risk**: no warranty, and no responsibility taken for any damage or loss. It
-> needs nx2-flow 0.7.0 and the nx2 fork's kaiHEN files on the console's card. The whole of it, step by step, is in
+> **Highly experimental. Try it at your own risk**: no warranty, and no responsibility taken for any damage or loss. With
+> nx2-flow 0.8.0 the game loader needs nothing more; LayeredFS needs the nx2 fork's kaiHEN files on the console's card. The whole of it, step by step, is in
 > **[Games from a PC](Games-from-a-PC.md)**.
 
 ![Serve games](images/companion-serve.png)
 
-Serves a folder of game folders of this computer (each with its `exefs/` and `romfs.bin`: what
-[Unpack](#unpack-layeredfs) writes to a folder) to a console on the same local network. In nx2-flow, **Settings > USB drive and PC**
+Serves a folder of this computer to a console on the same local network. In nx2-flow, **Settings > USB drive and PC**
 (PC on the network on, Games from: PC) lists them; a game's small files are copied to the card, and its RomFS is read from the computer as
 it plays.
 
-- **The folder**: the page lists the games it finds in it.
+- **The folder**: the page lists the games it finds in it. For the game loader (companion 0.7.0, nx2-flow 0.8.0): NSP, XCI and NUP
+  files as they are, in parts too, and game folders. For LayeredFS: game folders only (`exefs/` and `romfs.bin`, what
+  [Unpack](#unpack-layeredfs) writes).
 - **The network the console is on**: tick it. A cable is advised; a wireless network works, with the risks the page tells
   of when one is ticked.
 - **Serve the games**, and **Stop serving**. While it serves, the page shows the consoles connected, what they read and
@@ -202,7 +234,7 @@ steps.
 
 Makes the game folder that nx2-flow starts through kaiHEN's LayeredFS, as the menu makes it on the console (see
 [Unpacking NUP, NSP and XCI into game folders](Compatibility-and-LayeredFS.md#unpacking-nup-nsp-and-xci-into-game-folders)), so
-that the console doesn't have to. It is **for LayeredFS only**: the game loader runs NUP files as they are.
+that the console doesn't have to. It is **for LayeredFS only**: the game loader runs NUP, NSP and XCI files as they are.
 
 1. Choose the game: a NUP file (whole, or its parts together), an NSP or an XCI.
 2. For an NSP or XCI, choose your own console's `prod.keys`. A NUP file needs no keys. An update's NSP can be added, and a dump

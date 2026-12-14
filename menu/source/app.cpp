@@ -613,18 +613,9 @@ void App::Start() {
     if (games_folder == kDefaultGames) {
         MakeFolders(kDefaultGames); // (so that there is somewhere to put the first game)
     }
-    // (a source kept from before that the kaiHEN now on the card can't read games from: the SD card, and said; the choice
-    // stays in menu.cfg for when it can)
-    const bool source_refused = !SourceAllowed(Source());
-    if (source_refused) {
-        source_usb = source_pc = false;
-    }
     Rescan();
     if (source_usb || source_pc) {
         StartUsbScan(); // (the drive's games, or the PC's: listed when its thread has read it)
-    }
-    if (source_refused) {
-        Notice("Games from the SD card: a USB drive or a PC needs the nx2 fork's hen/main and ro/main on the card", true);
     }
     NoteCard(true);
     ResumeCut();
@@ -1258,26 +1249,18 @@ std::vector<Game> App::UsbGames() const {
     return out;
 }
 
-bool App::SourceAllowed(int which) const {
+bool App::SourceLayered(int which) const {
     return which == 0 || (which == 1 ? Platform::HenReadsUsb() : Platform::HenReadsNet());
 }
 
 void App::SetSource(int which, int step) {
-    // a USB drive or a PC only with the kaiHEN that reads games from it: passed over otherwise, and said
-    // (one turned off in Settings > USB drive and PC: passed over without a word)
-    bool passed = false;
-    for (int tries = 0; tries < 3; ++tries) {
-        if (SourceOn(which) && SourceAllowed(which)) {
-            break;
-        }
-        passed = passed || SourceOn(which);
+    // (one turned off in Settings > USB drive and PC: passed over without a word. The game loader reads both by itself; only a
+    // start through LayeredFS needs the kaiHEN that reads games from them: StartsLayered)
+    for (int tries = 0; tries < 3 && !SourceOn(which); ++tries) {
         which = (which + (step < 0 ? 2 : 1)) % 3;
     }
-    if (!SourceOn(which) || !SourceAllowed(which)) {
+    if (!SourceOn(which)) {
         which = 0;
-    }
-    if (passed) {
-        Notice("Not with this card's kaiHEN: a USB drive or a PC needs the nx2 fork's hen/main and ro/main", true);
     }
     if (which == Source()) {
         return;
@@ -2405,6 +2388,9 @@ bool App::StartsLayered(const Game& game) const {
     if (!ByLoader(game)) {
         return true;
     }
+    if (game.OnUsb() && !SourceLayered(game.net_host.empty() ? 1 : 2)) {
+        return false; // (this card's kaiHEN reads games from the SD card only)
+    }
     const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
     return said.empty() ? DefaultLayered(game) : said == "layered";
 }
@@ -2574,13 +2560,14 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     if (Value(cfg, "mods") != "off") {
         const std::string set = Value(cfg, "modset");
         s.mods = OnCard(game.Folder() + (set.empty() ? "/mods" : "/modsets/" + set));
-        // (mods checked one by one: those, each a folder of modsets/, in the order of their names; a later one's file is the one
+        // (mods checked one by one: those, each a folder of modsets/, in the order game.cfg has them; a later one's file is the one
         // used when two have it. lfs_run.c takes them with a newline between them)
         const std::vector<std::string> checked = mods_checked(Value(cfg, "modson"));
         if (!checked.empty()) {
             std::string all;
-            for (const std::string& name : ModSets(game)) {
-                if (std::find(checked.begin(), checked.end(), name) != checked.end()) {
+            const std::vector<std::string> there = ModSets(game);
+            for (const std::string& name : checked) {
+                if (std::find(there.begin(), there.end(), name) != there.end()) {
                     all += (all.empty() ? "" : "\n") + OnCard(game.Folder() + "/modsets/" + name);
                 }
             }
@@ -3944,6 +3931,20 @@ void App::OpenSheet(int cat, bool on_start) {
     sheet_back = mode == Mode::Zoom ? Mode::Zoom : mode == Mode::Launch ? Mode::Launch : Mode::Shelf;
     game_cfg = ReadSettings(game->Folder() + "/game.cfg");
     mod_sets = ModSets(*game);
+    {  // (the mods checked in their own order, which says whose file is used when two have it, then the others by name)
+        std::vector<std::string> in_order;
+        for (const std::string& name : mods_checked(Value(game_cfg, "modson"))) {
+            if (std::find(mod_sets.begin(), mod_sets.end(), name) != mod_sets.end()) {
+                in_order.push_back(name);
+            }
+        }
+        for (const std::string& name : mod_sets) {
+            if (std::find(in_order.begin(), in_order.end(), name) == in_order.end()) {
+                in_order.push_back(name);
+            }
+        }
+        mod_sets = std::move(in_order);
+    }
     donors.clear();
     donors_asked = false; // (asked when the row is first changed: reading every title's name takes a moment)
     LookAtPatches();
@@ -4152,7 +4153,7 @@ std::vector<App::Row> App::SheetRows() {
                                  : game->form == Game::Form::Folder && LoaderDup(*game)->form == Game::Form::Nsp
                                      ? "Run via kaiHEN LayeredFS, or with the game loader from the game's .nsp file beside this folder "
                                        "(experimental)."
-                                     : "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nup file with the game loader.";
+                                     : "Run via kaiHEN LayeredFS (unpacks once) or straight from its file with the game loader.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
@@ -4283,28 +4284,33 @@ std::vector<App::Row> App::SheetRows() {
     add(kCatMods, kSheetMods,
         {"Mod set", set.empty() ? "mods (default)" : there ? set : set + " (missing)", "Active mod folder (" + folder + "/mods or /modsets/<name>).",
          true});
-    if (layered) {
-        // (a row for each mod set, to check several at once for a start through LayeredFS)
-        const std::vector<std::string> checked = mods_checked(Value(game_cfg, "modson"));
+    const std::vector<std::string> checked = mods_checked(Value(game_cfg, "modson"));
+    {
+        // (a row for each mod set, to check several at once)
         for (std::size_t k = 0; k < mod_sets.size(); ++k) {
             const bool on = std::find(checked.begin(), checked.end(), mod_sets[k]) != checked.end();
             Row mod{"Mod: " + mod_sets[k], !mods_on ? "Off" : on ? "On" : "Off",
-                    "Overlays /modsets/" + mod_sets[k] + " via LayeredFS. Lower checked mods override higher ones.", true};
+                    "Lays /modsets/" + mod_sets[k] + " over the game's files. Several can be on, in place of the mod set above: of two that "
+                    "have the same file, the lower one's is used.", true};
             mod.check = on && mods_on;
             add(kCatMods, kSheetModItem + static_cast<int>(k), std::move(mod));
         }
-    } else {
+    }
+    if (!layered) {
         // (the set's Code/ folder: hook files, .nxh, code made for one game and one version of it that the loader maps as the game starts)
-        std::vector<std::string> code_files;
-        ListFolders(folder_of_set(*game, set) + "/Code", &code_files);
-        const auto hook_files = std::count_if(code_files.begin(), code_files.end(), [](const std::string& name) {
-            return name.size() > 4 && name.compare(name.size() - 4, 4, ".nxh") == 0;
-        });
+        long hook_files = 0;
+        for (const std::string& one : checked.empty() ? std::vector<std::string>{set} : checked) {
+            std::vector<std::string> code_files;
+            ListFolders(folder_of_set(*game, one) + "/Code", &code_files);
+            hook_files += std::count_if(code_files.begin(), code_files.end(), [](const std::string& name) {
+                return name.size() > 4 && name.compare(name.size() - 4, 4, ".nxh") == 0;
+            });
+        }
         const bool hooks_on = Value(game_cfg, "hooks") != "off";
         const std::string files_said = hook_files == 0 ? "none" : std::to_string(hook_files) + (hook_files == 1 ? " file" : " files");
         add(kCatMods, kSheetHooks,
             {"Code mods", !mods_on ? "Off" : (hooks_on ? "On (" : "Off (") + files_said + ")",
-             "Loads .nxh code hooks from the active mod folder's Code/ directory. They must be made for this game and this version of it.",
+             "Loads .nxh code hooks from the Code/ folder of the mods in use. They must be made for this game and this version of it.",
              true});
     }
     for (std::size_t k = 0; k < patch_folders.size() && k < 100; ++k) {
@@ -5489,7 +5495,7 @@ std::vector<App::Row> App::SettingsRows() {
     rows.push_back({"Games folder", games_folder, "SD card folder scanned for games (.nup, .nsp, .xci, and unpacked folders).", false});
     rows.push_back({"Games from", source_pc ? "PC (network)" : source_usb ? "USB drive" : "SD card",
                     std::string{"Where the games listed are: the card's games folder, or a USB drive or a PC turned on in "
-                                "USB drive and PC (the next row). R anywhere in the settings goes to the next."} +
+                                "USB drive and PC (the next row). Y anywhere in the settings goes to the next."} +
                         (!use_usb && !use_net ? " Now: only the SD card is turned on." : "") +
                         ((source_usb || source_pc) && !usb_why.empty() ? " Now: " + usb_why + "." : ""),
                     true});
@@ -5898,16 +5904,16 @@ std::vector<App::Row> App::SourcesRows() {
         row.id = id;
         rows.push_back(std::move(row));
     };
-    const std::string fork = " Highly experimental, at your own risk. It needs the nx2 fork's kaiHEN files on the card (hen/main and "
-                             "ro/main, with this release)";
+    const auto fork = [this](int which) {
+        return std::string{" The game loader reads them with any kaiHEN; LayeredFS needs the nx2 fork's files (hen/main and ro/main)"} +
+               (SourceLayered(which) ? ", which this card has." : ", which this card doesn't have.") + " Experimental.";
+    };
     add(kSrcUsb, {"USB drive", use_usb ? "On" : "Off",
-                  "Games from a USB drive: game folders (exefs/ and romfs.bin), read from the drive as they run." + fork +
-                      (SourceAllowed(1) ? std::string{"."} : std::string{": this card's kaiHEN reads games from the SD card only."}),
+                  "Games from a USB drive (NUP, NSP and XCI files, and unpacked folders), read from it as they run." + fork(1),
                   true});
     add(kSrcNet, {"PC on the network", use_net ? "On" : "Off",
                   "Games from a PC on the same network that serves them with the nx2-flow companion, read from there as they "
-                  "run. A cable is advised; Wi-Fi is slow for most games." + fork +
-                      (SourceAllowed(2) ? std::string{"."} : std::string{": this card's kaiHEN reads games from the SD card only."}),
+                  "run. A cable is advised; Wi-Fi is slow for most games." + fork(2),
                   true});
     if (sources_welcome) {
         Row go{"Continue", "", "Both can be turned on or off later, with their speed and the PC's address: Settings, USB drive and PC.",
@@ -5918,7 +5924,7 @@ std::vector<App::Row> App::SourcesRows() {
     }
     if (use_usb || use_net) {
         add(kSrcFrom, {"Games from", source_pc ? "PC (network)" : source_usb ? "USB drive" : "SD card",
-                       "Where the games listed now are: the SD card or one of those turned on. R anywhere in the settings goes "
+                       "Where the games listed now are: the SD card or one of those turned on. Y anywhere in the settings goes "
                        "to the next.",
                        true});
     }
@@ -5972,8 +5978,6 @@ void App::ChangeSources(int id, int dir, bool press) {
         Sound::Effect("toggle");
         if (!on && Source() == (id == kSrcUsb ? 1 : 2)) {
             SetSource(0); // (the one turned off was in use: the SD card's games)
-        } else if (on && !SourceAllowed(id == kSrcUsb ? 1 : 2)) {
-            Notice("Not with this card's kaiHEN: a USB drive or a PC needs the nx2 fork's hen/main and ro/main", true);
         }
         return;
     }

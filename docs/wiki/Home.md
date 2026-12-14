@@ -27,9 +27,10 @@ WiiFlow, and starts them.
 - Plays sounds as you use it; a style of your own can bring its own sounds and music.
 - Keeps games in folders: in the arranged grid styles, make a folder in an empty place and drop games on it.
 - Starts a game through **kaiHEN's LayeredFS**: the game runs in place of a title installed on the console, with its own code
-  and graphics. This is the default way.
-- Can still start a NUP file with its own **game loader** (`nx2-game.nro`), the earlier way.
-- Unpacks NUP, NSP and XCI files into game folders for LayeredFS, once, when you first start them.
+  and graphics. This is the default way for Switch 2 games.
+- Starts [Switch games](Switch-games.md) with its own **game loader** (`nx2-game.nro`), straight from their NSP, XCI or folder, with
+  an overlay over the game. It can start Switch 2 games too.
+- Unpacks NUP, NSP and XCI files into game folders for LayeredFS, once, when you first start them that way.
 - Keeps each game's options: mods, slots of saved data, the title it runs in place of, and more.
 - Backs up the game card in the slot, to an XCI file or straight to a game folder.
 - Receives files from a computer over the local network.
@@ -64,6 +65,8 @@ WiiFlow, and starts them.
 |---|---|
 | [Installation](Installation.md) | Requirements, putting it on the card, updating, removing it. |
 | [Using the menu](Using-the-menu.md) | The shelf, the buttons, touch, the Joy-Con 2 pointer, starting a game, a game's options, slots of saved data. |
+| [Switch games](Switch-games.md) | Games of the first Switch with the game loader: files it reads, the overlay, the options and their risks. |
+| [Switch modules](Switch-modules.md) | The three files of your own console those games need, and how nx2-flow takes them out. |
 | [Settings](Settings.md) | Every row of the Settings screen. |
 | [Views and folders](Views-and-folders.md) | What the shelf shows (games, homebrew, both) and folders of games. |
 | [Game card backup](Game-card-backup.md) | Backing up the card in the slot. |

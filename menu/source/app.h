@@ -24,7 +24,7 @@
 
 namespace Flow {
 
-inline constexpr const char* kVersion = "0.7.5";
+inline constexpr const char* kVersion = "0.8.0";
 
 /// What was pressed since the last frame (a direction held repeats: the caller sees to it).
 struct Input {
@@ -376,7 +376,7 @@ private:
     /// on: the SD card is what is left.)
     void SetSource(int which, int step = 1);
     /// Whether games can be run from there with the kaiHEN on the card (the nx2 fork's, for a USB drive or a PC).
-    bool SourceAllowed(int which) const;
+    bool SourceLayered(int which) const;
     // Which sources are turned on (menu.cfg's usb and network): the others are passed over by Games from. The SD card is
     // always on. sources_known: menu.cfg says (else the menu asks, as it starts).
     bool use_usb{}, use_net{}, sources_known{}, sources_welcome{};

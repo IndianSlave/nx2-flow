@@ -57,6 +57,12 @@ To go back, put the two kept files back and restart the console. Nothing is inst
 
 *Without the fork's files: Games from stays on SD card, and the menu says why.*
 
+### Files on the drive (0.8.0)
+
+NUP, NSP and XCI files are listed too, and start with the [game loader](Switch-games.md) straight from the drive: nothing is copied
+and **no kaiHEN file is replaced** for them. An NSP's update and DLC go in the same folder. On a FAT32 drive, a file of 4 GB or
+more goes as a folder of its name (`Game.nsp`) with parts `00`, `01`, ... in it.
+
 ### Game folders on the drive
 
 A game folder is what nx2-flow makes when it unpacks a game for LayeredFS: `exefs/`, `romfs.bin`, and beside them
@@ -125,7 +131,7 @@ The row **USB drive speed**, under Games from, says what was measured and what i
 |---|---|
 | **USB drive** can't be chosen; a notice about kaiHEN's files | The two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [above](#the-nx2-forks-kaihen-files-needed). |
 | "No drive" | The drive isn't seen: plug it in again, try another port or cable, and see that it is FAT32 or exFAT. |
-| The drive is listed, with no games | It has no game folders (`exefs/` and `romfs.bin` together). NUP, NSP and XCI files aren't listed from a drive. |
+| The drive is listed, with no games | It has no `.nup`, `.nsp` or `.xci` file, and no game folder (`exefs/` and `romfs.bin` together), in its first few folders. |
 | The game closes or freezes while it loads | A read failed or took too long. `/kaihen/layeredfs/usb-status.txt` on the card says what the last game read, how fast, and what failed. Try a faster drive, or the SD card. |
 | A homebrew program that uses USB drives itself | kaiHEN lets the drive go when such a program asks for it. Don't run one while a game from the drive runs. |
 

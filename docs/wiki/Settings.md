@@ -60,7 +60,9 @@ The first time a version with these switches starts, it asks which to turn on (o
 
 | Row | Choices | What it does |
 |---|---|---|
-| Start games | Through LayeredFS, With the game loader | How NUP files start. Game folders, NSP and XCI files always start through LayeredFS. A game's options can say otherwise for one game. The help says whether this kaiHEN has LayeredFS. |
+| Switch 2 games | LayeredFS (default), Game loader | How Switch 2 games start. A game's options can say otherwise for one game. The help says whether this kaiHEN has LayeredFS. |
+| Switch games | Game loader (default), LayeredFS | How [Switch games](Switch-games.md) start. 32-bit ones always start through LayeredFS. |
+| Game language | System (default), or a language | The language games are told the console has, with the game loader. A game's options can say another. |
 | Whole RomFS | On, Off | On (default): writes a mark that a fork of kaiHEN reads, to serve the game's `romfs.bin` as its whole RomFS. A large game (many thousands of files) can then start. Stock kaiHEN ignores it. Recommended on, with the newest fork (from `20261208` it keeps `romfs.bin` open: smoother videos, faster starts). A game's options can say otherwise for one game. |
 | Loading screens | On, Off | Progress screens while LayeredFS files are prepared or put back. |
 | Overlay buttons | A | The buttons that open the game loader's overlay while a game runs. |

@@ -2,7 +2,8 @@
 
 > [!CAUTION]
 > **HIGHLY EXPERIMENTAL. TRY IT AT YOUR OWN RISK.** This is new in nx2-flow 0.7.0 (a pre-release) and has been tried on
-> one console, with one computer, over a network cable. It needs modified kaiHEN files. **The authors take no
+> one console, with one computer, over a network cable. A game started through LayeredFS needs modified kaiHEN files; the
+> game loader (from 0.8.0) needs none. **The authors take no
 > responsibility for any damage or loss** (console, SD card, computer, saved data, account). Back up your saves first.
 
 > [!IMPORTANT]
@@ -15,7 +16,8 @@ and a game's files are read from the computer as it runs. The games take no room
 Two programs do it together:
 
 - On the computer, the **[nx2-flow companion](Companion-app.md)** serves a folder of games: its **Serve games** page.
-- On the console, **nx2-flow** lists them and starts them, and the nx2 fork's kaiHEN reads them.
+- On the console, **nx2-flow** lists them and starts them. From 0.8.0 its **game loader** reads them by itself; a start
+  through LayeredFS needs the nx2 fork's kaiHEN, which reads them there.
 
 Games from a USB drive work the same way: see [Games from a USB drive](Games-from-a-USB-drive.md).
 
@@ -24,14 +26,15 @@ Games from a USB drive work the same way: see [Games from a USB drive](Games-fro
 | | |
 |---|---|
 | nx2-flow | **0.7.0** or later: [the release](https://github.com/Olmectron/nx2-flow/releases/tag/v0.7.0). |
-| kaiHEN | **The nx2 fork's kaiHEN files, both of them**, in a zip attached to that release. Without them a PC can't be chosen. How to put them on the card: [the same as for a USB drive](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
+| kaiHEN | For the **game loader** (0.8.0 or later): any. For **LayeredFS**: **the nx2 fork's kaiHEN files, both of them**, in a zip attached to the release. How to put them on the card: [the same as for a USB drive](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
 | The companion | **[nx2-flow companion 0.6.0](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.6.0)** (a pre-release) or later, on a computer with Windows, macOS or Linux. |
 | A network | The console and the computer on the same local network. **A network cable is advised**; Wi-Fi works, with [its risks](#over-wi-fi). A cable can go [straight from the computer to the console](#a-cable-straight-to-the-console). |
-| Games | **Game folders** on the computer: each with its `exefs/` and its `romfs.bin`. The companion's **Unpack (LayeredFS)** makes one from a NUP, NSP or XCI, to a folder of the computer. |
+| Games, game loader | **NUP, NSP and XCI files as they are**, or game folders. An NSP or an XCI needs [its keys](Switch-games.md) on the card. |
+| Games, LayeredFS | **Game folders** on the computer: each with its `exefs/` and its `romfs.bin`. The companion's **Unpack (LayeredFS)** makes one from a NUP, NSP or XCI, to a folder of the computer. |
 
 > [!NOTE]
-> **Without the fork's kaiHEN files nx2-flow works as before, from the SD card.** A USB drive or a PC can't be chosen in
-> Settings, and the menu says why.
+> **Without the fork's kaiHEN files every game of a USB drive or a PC starts with the game loader**, whatever its own
+> setting says. Before 0.8.0 a drive or a PC couldn't be chosen at all without them.
 
 ## 1. On the computer: serve the games
 
@@ -39,7 +42,7 @@ Open the companion and its **Serve games** page.
 
 ![The companion's Serve games page](images/companion-serve.png)
 
-1. **The folder**: choose the folder that has your game folders in it. The page lists the games it finds.
+1. **The folder**: choose the folder that has your games in it. The page lists the games it finds.
 2. **The network the console is on**: tick it. Cabled networks are ticked for you; a wireless one only when there is no
    other.
 3. Press **Serve the games**. The first time, Windows asks whether to let the companion through its firewall: allow it on
@@ -76,7 +79,7 @@ menu also asks this the first time a version with it starts), then press **Right
 
 Start it as any other. The first time, its code (`exefs/`, some tens of MB) is copied from the computer to a small
 folder on the card, `/nx2-flow/pc/<the game's folder>/`, with its name, icon and options. Its `romfs.bin`, nearly all of
-the game, stays on the computer.
+the game, stays on the computer. (A NUP, NSP or XCI file is read where it is: nothing of it is copied.)
 
 **While a game runs, the computer must keep serving.** Don't stop serving, close the companion, let the computer sleep or
 unplug the cable: a read that gets no answer in 10 seconds fails, and the game freezes or closes with an error. What
@@ -145,9 +148,10 @@ connection test. The companion does both, at the bottom of its Serve games page 
 
 | What happens | What to do |
 |---|---|
-| **PC (network)** can't be chosen; a notice about kaiHEN's files | The two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
+| **PC (network)** can't be chosen; a notice about kaiHEN's files (before 0.8.0) | Update nx2-flow, or: the two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
 | "No PC"; "Looking for the PC's games..." finds nothing | The companion isn't serving, the console is on another network, or the firewall refuses it. Type the computer's address in **PC address**; allow the companion in the firewall on private and public networks. |
-| The PC is found, with no games | The folder served has no game folders (`exefs/` and `romfs.bin` together). |
+| The PC is found, with no games | The folder served has no NUP, NSP or XCI file and no game folder (`exefs/` and `romfs.bin` together). |
+| A game of the list starts with the game loader though its options say LayeredFS | The nx2 fork's kaiHEN files aren't on the card, or it is a file (NUP, NSP, XCI), which LayeredFS can't read. |
 | The game closes or freezes while it loads | A read failed or took too long. `/kaihen/layeredfs/usb-status.txt` on the card says what the last game read from the PC, how fast, and what failed; the companion's log says what it was asked. Use a cable. |
 | It stopped working after the computer restarted | Serve the games again; with a cable straight to the console, press **Start** for its network again too. |
 

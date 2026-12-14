@@ -53,7 +53,7 @@ Two homebrew programs for a Switch 2, both in one folder of the card so that the
 
 kaiHEN 20261128.1 and later serve a game's code and files from the card in place of a title installed on the console (its
 LayeredFS: `sdmc:/kaihen/contents/<title's folder>/`). A game started that way runs with its own code, graphics driver and shaders,
-as on its own console. It is how games start by default (menu.cfg's `start`); a kaiHEN without LayeredFS (its protocol below 13,
+as on its own console. It is how Switch 2 games start by default (menu.cfg's `start`); a kaiHEN without LayeredFS (its protocol below 13,
 or LayeredFS off) starts NUP files with the game loader as before, and says so.
 
 The game is to be a **game folder**:
@@ -127,7 +127,9 @@ its slot and the title's own put back.
 | key | meaning |
 |---|---|
 | `games` | the folder the games are in (`/nx2-flow/games` when absent) |
-| `start` | `loader`: games start with the game loader; anything else: through kaiHEN's LayeredFS when it has it |
+| `start` | `loader`: Switch 2 games start with the game loader; anything else: through kaiHEN's LayeredFS when it has it |
+| `start_switch` | `layered`: Switch games start through LayeredFS; anything else: with the game loader (a 32-bit one always through LayeredFS) |
+| `language` | the language games are told the console has, with the game loader (as a game's own `language`, below); not there: the answer of the game it is started over |
 | `whole` | `off`: a game started through LayeredFS has its `romfs.bin` laid over the title's files one by one, unless its game.cfg says otherwise (below); anything else: served as its whole RomFS |
 | `style` | how the games stand on the shelf, by name (`Showroom` when absent) |
 | `covers` | `hidden`: every game shows its own icon; anything else: covers are shown |
@@ -150,7 +152,7 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 |---|---|---|
 | `mods` | `off`: nothing of the mod set is used, neither its files nor its code | on |
 | `modset` | the folder under `modsets/` to lay over the game | `mods/` |
-| `modson` | through LayeredFS: the folders of `modsets/` checked, a `\|` between their names; they are used together, in place of `modset` | none |
+| `modson` | the folders of `modsets/` checked, a `\|` between their names; they are used together, in place of `modset`, through LayeredFS and, since 0.8.0, with the game loader. Where two have the same file, the one named later gives it; with the game loader the `Code/` of each is loaded | none |
 | `standin` | through LayeredFS: `off` leaves a service the title doesn't allow refused, as the console does | on |
 | `sdsaves` | through LayeredFS: `off` swaps the slot's saves with the title's while the game runs, as before; on, the game reads and writes them straight on the card | on |
 | `hooks` | `off`: the mod set's code (`Code/*.nxh`, below) is not loaded; its files still are | on |
@@ -160,8 +162,9 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `room` | MB the loader keeps for itself while it opens the game (128 to 2048); what the game turns out not to need of it is given back to the game. **Advanced** | 1024 |
 | `modules` | `whole`: no module is merged with another; `merge`: all that may be are. **Advanced**, by hand: the menu has no row for it | merged only when the game needs the places |
 | `dlc` | `off`: the add-on content the NUP file holds is not given to the game. By hand: the menu has no row for it | given |
-| `start` | `layered` or `loader`: how a NUP file or a Switch game's NSP starts (a game folder and a game card's dump start through LayeredFS only). An NSP with the game loader is read in place, with its update's NSP beside it, opened with `/switch/prod.keys` and run through the Switch 2's compatibility modules (`/nx2-flow/compat/compat0-2.nso.zst`): experimental | menu.cfg's |
-| `overlay` | `on` or `off`: the game loader's overlay (its menu, opened by the buttons of `overlay_keys`, below and in menu.cfg; the performance panel). Off by default for Switch 2 games: not yet tried with them, and it takes about 13 MB of the game's memory | on for a Switch game, off for a Switch 2 game |
+| `start` | `layered` or `loader`: how the game starts (a 32-bit Switch game, through LayeredFS only; a file of a USB drive or a PC, with the game loader only). An NSP or an XCI with the game loader is read in place, with its update and add-on content in it or beside it, opened with `/switch/prod.keys` and run through the Switch 2's compatibility modules (`/nx2-flow/compat/compat0-2.nso.zst`): experimental | menu.cfg's |
+| `overlay` | `on` or `off`: the game loader's overlay (its menu, opened by the buttons of `overlay_keys`, below and in menu.cfg; the performance panel). Off by default for Switch 2 games: it takes about 13 MB of the game's own memory | on for a Switch game, off for a Switch 2 game |
+| `screen` | `full`: a Switch game (game loader) is told the size of the screen as the system says it, 3840x2160 on a 4K one. A Switch never says more than 1080p docked and 720p in handheld, and a game that makes its picture that big runs out of memory. By hand: the menu has no row for it | 1920x1080 docked, 1280x720 in handheld |
 | `cores` | `wide`: a Switch game (game loader) also runs on the Switch 2's cores 3 to 5; its main thread keeps core 0 to itself. Needs a loader that knows the key | three cores, as the game was made |
 | `overlay_keys` | this game's own combinations for the overlay's menu, as menu.cfg's `overlay_keys` | menu.cfg's |
 | `fps`, `show`, `panel`, `panelshown`, `panelback`, `opacity`, `gputime`, `renderres`, `framerate`, `mode`, `handheldboost`, `fsr`, `vrr`, `boost` | the overlay's choices from the start: `fps=on`; `show=cpu,gpu,ram,res,mode,graphs`; `panelshown=off` (the panel hidden, what it shows kept); `panel=fps\|compact\|full\|graphs`; `panelback=lines`; `opacity=75\|50\|25` (a see-through panel); `gputime=off`; `renderres=off` (the size the 3D is drawn at isn't looked for; by hand: the menu has no row for it); `framerate=unlocked\|120`; `mode=handheld\|docked`; `handheldboost=on` (in handheld on a charger, the docked speeds); `fsr=on\|sharper\|none` (Switch games); `vrr=on\|off`; `boost=always`. The game's options (Performance, Overlay) set them; the overlay's menu changes them while the game runs, and the loader then writes them here (`fps` to `opacity`, `framerate` to `boost`, `cores` and `compat_memory`: the keys changed only, every other line kept; by way of `game.cfg.new`) | as the game is |
@@ -192,11 +195,14 @@ argv[2..] menu=sdmc:/switch/nx2-flow/nx2-flow.nro      (optional: what to start 
           by=<menu name and version>                   (optional: for the log)
 ```
 
-`argv[1]` may also be an NSP of a Switch game, or an unpacked folder (`exefs/` and `romfs.bin`). A game folder on a USB drive or
-on a PC is named as the drive or the PC has it, and the loader reads it itself (`loader/runtime/remote.c`):
+`argv[1]` may also be an NSP or an XCI of a Switch game (`.nsp`, `.xci`, whole or in parts), or an unpacked folder (`exefs/` and
+`romfs.bin`). Of an XCI with several games in it, the one meant is named after the path: `Some Card.xci#<its title id, 16
+digits>`. A game on a USB drive or on a PC, a file or a folder, is named as the drive or the PC has it, and the loader reads it
+itself (`loader/runtime/remote.c`):
 
 ```
 argv[1]   usb:/<folder>  or  net:/<folder>              (the folder with romfs.bin, one file or a folder of parts 00, 01, ...)
+          usb:/<file>    or  net:/<file>                (a .nup, .nsp or .xci; one file, or a folder of its name with the parts)
 argv[2..] home=sdmc:/nx2-flow/usb/<name>              (its folder on the card: info.txt, control.nacp, and exefs/ when the drive has none)
           pc=<address:port>                            (net: only; a private address)
           usb_urb=<bytes>  usb_urbs=<count>            (usb: only; the read form the menu measured, 4096 and 4 when absent)

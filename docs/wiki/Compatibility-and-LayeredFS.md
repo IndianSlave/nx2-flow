@@ -135,7 +135,8 @@ from HOME for the console to know it).
 
 ## How the menu picks the way
 
-- **Settings (−) > Start games**: *Through LayeredFS* (the default) or *With the game loader*. Stored as `start` in
+- **Settings (−) > Starting games**: *Switch 2 games* (LayeredFS by default) and *Switch games* (the game loader by default,
+  `start_switch`). Stored as `start` in
   `/nx2-flow/menu.cfg`.
 - **A game's options (Y) > Start**: *As the menu says*, *Through LayeredFS*, or *With the game loader*. Stored as `start` in the
   game's `game.cfg`. Only a NUP file has this choice.
@@ -143,8 +144,9 @@ from HOME for the console to know it).
 | on the card | how it starts |
 |---|---|
 | a NUP file | as its own option says, else as Settings say; with the game loader if LayeredFS can't be used |
-| a game folder | through LayeredFS only |
-| an NSP file, a game card dump (`.xci`) | through LayeredFS only, after unpacking into a game folder |
+| a game folder | through LayeredFS, or with the game loader (0.8.0), as its own option or Settings say |
+| an NSP file, a game card dump (`.xci`) | with the game loader as it is (0.8.0); through LayeredFS after unpacking into a game folder |
+| a 32-bit Switch game, of any kind | through LayeredFS only |
 | a game folder whose NUP file is still beside it | the folder through LayeredFS, or the NUP file with the game loader when the game is set to the loader or LayeredFS can't be used |
 
 The shelf shows each game's way ("Starts through LayeredFS" or "Starts with the game loader").
@@ -258,8 +260,8 @@ With the game loader, the host's services are the ones that count (see its limit
 - **Switch 2 games** (title ids beginning `04`): the loader (from NUP, with a Switch 2 host) or LayeredFS (over a native Switch 2
   donor).
 - **Switch 2 Editions**: LayeredFS over another Switch 2 Edition.
-- **Switch games** (`01`, from NSP or XCI): LayeredFS only, over a Switch title. 64-bit games need a 64-bit donor, 32-bit games a
-  32-bit donor with the same address space. The game loader doesn't run Switch games.
+- **Switch games** (`01`): the [game loader](Switch-games.md) for 64-bit ones (0.8.0), or
+  LayeredFS over a Switch title. 64-bit games need a 64-bit donor, 32-bit games a 32-bit donor with the same address space.
 - The homebrew menu itself opens over a Switch 2 game or a Switch 2 Edition, not over a Switch game with no Switch 2 Edition.
 
 ## Memory and size limits

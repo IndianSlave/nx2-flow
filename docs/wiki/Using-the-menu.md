@@ -133,7 +133,7 @@ A tap or a click works on the buttons too; beside them, it goes back. In a grid,
 game at once. A style can choose either way (`navigation.select` in its style.json, see [Styles](Styles.md)).
 
 The start itself shows no screen of settings first: what a game needs is set once in its options (below). What depends on the
-way it starts follows from what the game is and from [Settings](Settings.md) > **Start games**.
+way it starts follows from what the game is and from [Settings](Settings.md) > **Starting games**: by default, a Switch game starts with the game loader and a Switch 2 game through LayeredFS.
 
 ### A game folder (through LayeredFS)
 
@@ -161,12 +161,13 @@ The first time, the menu asks **Unpack it for LayeredFS?**
 - An **NSP** or **XCI** needs your console's keys at `/switch/prod.keys`. Without them, the menu says so.
 - An **NSP** with its update's NSP beside it (same name, title id ending in 800) is unpacked with the update laid over it.
 - An **XCI** of several games asks which one to unpack.
-- To keep a NUP file as it is, set its options > **Start** to *With the game loader*.
+- To keep a file as it is, set its options > **Start with** to *Game loader*.
 
 ### With the game loader
 
-A NUP file set to start with the game loader (or any NUP file, when kaiHEN has no LayeredFS) starts with
-`/switch/nx2-flow/nx2-game.nro`. If the file looks broken, the menu warns first: **A** starts it anyway, **B** goes back.
+Switch games start this way by default, from their NSP, XCI or folder as it is; a Switch 2 game does when you choose it. It is
+done by `/switch/nx2-flow/nx2-game.nro`. The first Switch game needs the console's [Switch modules](Switch-modules.md), which
+nx2-flow takes out by itself. All about it: [Switch games](Switch-games.md). If a NUP file looks broken, the menu warns first: **A** starts it anyway, **B** goes back.
 When the game closes, nx2-flow opens again.
 
 ### What can be asked before a start
@@ -205,7 +206,9 @@ Rows that don't apply to the way the game starts are left out: change **Start wi
 
 | Row | What it does |
 |---|---|
-| Start with | *As the menu says*, *LayeredFS* or *Game loader*. Only for a game the game loader can run (a NUP file, a Switch game's NSP, an unpacked folder): others start through LayeredFS only. |
+| Start with | *Default*, *LayeredFS* or *Game loader*. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
+| Game language | (Game loader) The language this game is told the console has. The game must have it. |
+| Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. |
 | In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
 | May replace its own copy | (LayeredFS) *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
 | Service stand-in | (LayeredFS) *Off* when the game closes with an error as it starts. |
@@ -220,15 +223,16 @@ them while the game runs, and what is changed there is kept here too.
 
 | Row | What it does |
 |---|---|
-| Frame rate | *Game's own*, *Unlocked*, or *120 Hz (experimental)*: the screen is asked for 120 Hz too. |
+| Frame rate | *Game's own*, *Unlocked* (as fast as the screen shows frames: 60 on a 60 Hz screen), or *120 Hz (experimental)*: the screen is asked for 120 Hz too. **Warning:** many games count their time in frames and run too fast. |
 | CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
-| CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. |
+| CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. If the game doesn't start or crashes, set it back to *Three*. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. |
-| Handheld boost | In handheld **on a charger**, the game gets the speeds the console itself uses docked: a faster GPU and memory, a slightly slower CPU, and more heat. Without a charger it does nothing: on the battery the console cuts the CPU's speed to less than half for it. It also pauses at 75 degrees, and stops if the CPU slows down all the same. For the docked picture too, set *Console mode* to *Docked*. New: not yet tried much. |
+| Docked speeds in handheld | (*Handheld boost* before 0.8.0.) In handheld **on a charger**, the game gets the speeds the console itself uses docked: a faster GPU and memory, a slightly slower CPU, and more heat. Without a charger it does nothing: on the battery the console cuts the CPU's speed to less than half for it. It also pauses at 75 degrees, and stops if the CPU slows down all the same. For the docked picture too, set *Console mode* to *Docked*. Docked it changes nothing. It isn't Nintendo's *Handheld Mode Boost*: see [Switch games](Switch-games.md#is-docked-speeds-in-handheld-nintendos-handheld-mode-boost). |
 | FSR 1 | (Switch games) AMD's FidelityFX Super Resolution 1 on the finished picture. A game that shows 720p (handheld, or *Console mode: Handheld* on a TV) is made 1080p and sharpened; one that shows 1080p is sharpened only. *On*, or *On, sharper*. It costs some GPU. It keeps 16 MB ready so the overlay can switch it; *Off, no memory kept* gives them to the game. |
 | Compat memory | (Switch games) The memory kept for the Switch 2's own code that runs Switch games, mostly its graphics. *Automatic* keeps up to 3072 MB. *2048 MB* or *1536 MB* gives the rest to the game, which may help a heavy texture or model mod that runs out of memory; it doesn't raise the frame rate. **Warning:** with too little, graphics may break or the game may crash, even hours after the start. Save often, and go back to *Automatic* if it happens. It is set when the game starts: changed in the overlay, it waits for the next start. |
-| Variable refresh (VRR) | *Unchanged*, *On* or *Off*. |
-| Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games (not yet tried with them, and it takes about 13 MB of the game's memory). The rows below show only while it is on. |
+| Variable refresh (VRR) | *Unchanged*, *On* or *Off*. Some screens flicker with it when the frame rate jumps. |
+| Restore defaults | Puts every performance option of this game back to its default. |
+| Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games: there it takes about 13 MB of the game's own memory, and one with little to spare may stutter or close. The rows below show only while it is on. |
 | Frame rate panel | The panel at the top left, shown from the start. |
 | Panel on the screen | *Hidden*: the panel stays off, and what it shows is kept. The overlay's *Performance panel* row is this one. |
 | Panel opacity | *Solid*, *75%*, *50%* or *25%*. |
@@ -259,7 +263,7 @@ top left. Close the game from the HOME Menu and open it again; or put the choice
 |---|---|
 | Mods | *Off*: the game starts with its own files only. The mod set is kept. |
 | Mod set | `mods/` (default), or one of the folders in `modsets/`, in the game's folder. |
-| Mod: (name) | (LayeredFS) Each folder of `modsets/` checked on or off; several can be on. |
+| Mod: (name) | Each folder of `modsets/` checked on or off. Several can be on: where two change the same file, the later in the list is the one used. (The game loader takes several since 0.8.0.) |
 | Code mods | (Game loader) Whether the `.nxh` files in the mod set's `Code/` folder are loaded. |
 | Patch: (name) | Each folder of the game's `exefs_patches/`: **A** (or Left / Right) turns it on or off. |
 | kaiHEN patch: (name) | (LayeredFS) Each folder of `/kaihen/exefs_patches/`, which kaiHEN applies to every title it starts. Only those for this game, when its code can be read from its folder. |

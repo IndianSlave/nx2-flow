@@ -23,7 +23,7 @@ one and press **A**. You can also tap them, or click them with a Joy-Con 2 used 
 
 ### Which kaiHEN do I need?
 
-**20261128.1 or later** to start games through LayeredFS. In Settings, the help of **Start games** says whether this kaiHEN
+**20261128.1 or later** to start games through LayeredFS. In Settings, the help of **Switch 2 games** says whether this kaiHEN
 has LayeredFS. With an older kaiHEN, only NUP files start, with the game loader.
 
 ## Games
@@ -86,10 +86,16 @@ Through LayeredFS, the console starts a title that is installed on it, and kaiHE
 title is the one the game runs "in place of". It must be of the same kind as the game. See
 [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md).
 
-### Can I go back to the game loader?
+### Can I choose how a game starts?
 
-Yes, for NUP files. **Settings > Start games** > *With the game loader*, or a game's options > **Start** for one game. Game
-folders, NSP and XCI files start through LayeredFS only.
+Yes. Switch games start with the [game loader](Switch-games.md) and Switch 2 games through LayeredFS unless you say otherwise: in
+**Settings > Starting games** for all of them, or in a game's options > **Start with** for one. A 32-bit Switch game only has
+LayeredFS.
+
+### It says *Switch modules needed*
+
+The game loader runs Switch games with three files of your own console, taken out once. nx2-flow does it when it is open over a
+Switch game: see [Switch modules](Switch-modules.md).
 
 ## Saves
 
