@@ -305,6 +305,7 @@ void nx2_overlay_keys(const char *text, const char *from) {
 static struct {
     u64 builder, window;
     u32 count;
+    int pf;  // (how its pixels are laid out: 1 + one of OV_RGBA8 and the rest, 0 not looked at yet)
     u64 tex[8];
 } fps_wins[4];
 static u32 fps_wins_count;
@@ -320,7 +321,7 @@ static u64 set_textures(u64 b, u64 n, u64 t, u64 d) {
         while (k < fps_wins_count && fps_wins[k].builder != b) k++;
         if (k == fps_wins_count && k < 4) fps_wins_count++;
         if (k < 4) {
-            fps_wins[k].builder = b, fps_wins[k].window = 0, fps_wins[k].count = (u32)n;
+            fps_wins[k].builder = b, fps_wins[k].window = 0, fps_wins[k].count = (u32)n, fps_wins[k].pf = 0;
             for (u32 j = 0; j < n; j++) fps_wins[k].tex[j] = ((const u64 *)t)[j];
         }
     }
@@ -593,6 +594,63 @@ static void ov_game_visible(u64 window, u64 tex, s32 v[4]) {
     }
 }
 
+// The overlay's pixels are drawn as 8 bits a colour, red first, and copied as they are into the window's textures: in a window of
+// 10 bits a colour (a Switch 2 game that can show HDR) the panel and the menu came out bright blue (2026-12-13). Each pixel is given
+// in the window's own layout. In an HDR picture (PQ) the colours are put where an SDR white of 250 nits goes.
+enum { OV_RGBA8, OV_BGRA8, OV_RGB10A2, OV_PQ10A2, OV_NO_FORMAT };
+static int ov_pf, ov_hdr;  // (the layout of the window shown; the HDR encoding the game gave its layer: 0 none)
+static const u16 pq10[256] = {
+    0, 57, 76, 89, 100, 109, 116, 123, 129, 134, 139, 144, 149, 154, 158, 163, 167, 172, 176, 180,
+    184, 189, 193, 197, 201, 205, 208, 212, 216, 220, 223, 227, 231, 234, 238, 241, 245, 248, 251, 255,
+    258, 261, 264, 267, 271, 274, 277, 280, 283, 286, 289, 292, 294, 297, 300, 303, 306, 308, 311, 314,
+    317, 319, 322, 324, 327, 330, 332, 335, 337, 340, 342, 344, 347, 349, 352, 354, 356, 359, 361, 363,
+    365, 368, 370, 372, 374, 377, 379, 381, 383, 385, 387, 389, 391, 393, 395, 398, 400, 402, 404, 406,
+    407, 409, 411, 413, 415, 417, 419, 421, 423, 425, 426, 428, 430, 432, 434, 436, 437, 439, 441, 443,
+    444, 446, 448, 449, 451, 453, 455, 456, 458, 460, 461, 463, 464, 466, 468, 469, 471, 472, 474, 476,
+    477, 479, 480, 482, 483, 485, 486, 488, 489, 491, 492, 494, 495, 497, 498, 499, 501, 502, 504, 505,
+    507, 508, 509, 511, 512, 513, 515, 516, 518, 519, 520, 522, 523, 524, 526, 527, 528, 530, 531, 532,
+    533, 535, 536, 537, 538, 540, 541, 542, 543, 545, 546, 547, 548, 550, 551, 552, 553, 554, 556, 557,
+    558, 559, 560, 561, 563, 564, 565, 566, 567, 568, 569, 571, 572, 573, 574, 575, 576, 577, 578, 579,
+    581, 582, 583, 584, 585, 586, 587, 588, 589, 590, 591, 592, 593, 594, 595, 596, 598, 599, 600, 601,
+    602, 603, 604, 605, 606, 607, 608, 609, 610, 611, 612, 613, 614, 614, 615, 616,
+};
+static u32 px_to(u32 c, int pf) {
+    const u32 r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
+    if (pf == OV_BGRA8) return (c & 0xFF00FF00u) | r << 16 | b;
+    if (pf == OV_RGB10A2) return 0xC0000000u | (b << 2 | b >> 6) << 20 | (g << 2 | g >> 6) << 10 | (r << 2 | r >> 6);
+    if (pf == OV_PQ10A2) return 0xC0000000u | (u32)pq10[b] << 20 | (u32)pq10[g] << 10 | pq10[r];
+    return c;
+}
+static u32 px_from(u32 c, int pf) {  // (a pixel of the game's, as 8 bits a colour, red first)
+    if (pf == OV_BGRA8) return (c & 0xFF00FF00u) | (c & 255) << 16 | (c >> 16 & 255);
+    if (pf == OV_RGB10A2) return 0xFF000000u | (c >> 22 & 255) << 16 | (c >> 12 & 255) << 8 | (c >> 2 & 255);
+    if (pf == OV_PQ10A2) {
+        u32 o = 0xFF000000u;
+        for (int k = 0; k < 3; k++) {
+            const u32 v = c >> (k * 10) & 1023;
+            u32 lo = 0, hi = 255;
+            while (lo < hi) {
+                const u32 m = (lo + hi) / 2;
+                if (pq10[m] < v) lo = m + 1;
+                else hi = m;
+            }
+            o |= lo << (k * 8);
+        }
+        return o;
+    }
+    return c;
+}
+static int ov_format(u32 w, u64 tex) {
+    if (!fps_wins[w].pf || (fps_wins[w].pf - 1 >= OV_RGB10A2 && fps_wins[w].pf - 1 <= OV_PQ10A2 && (fps_wins[w].pf - 1 == OV_PQ10A2) != (ov_hdr != 0))) {
+        const u32 f = fps.tex_format ? (u32)fps.tex_format(tex, 0, 0, 0, 0, 0) : 0x25;
+        const int pf = f == 0x3D ? (ov_hdr ? OV_PQ10A2 : OV_RGB10A2) : f >= 0x99 && f <= 0x9C ? OV_BGRA8 : f == 0x25 || f == 0x37 || f == 0x38 || f == 0x6D ? OV_RGBA8 : OV_NO_FORMAT;
+        fps_wins[w].pf = pf + 1;
+        static const char *const is[] = {"8 bits a colour", "8 bits a colour, blue first", "10 bits a colour", "10 bits a colour, HDR", "not one the overlay can draw in: no panel and no menu"};
+        nx2_log("[overlay] the window's texture format %x: %s\n", (u64)f, is[pf]);
+    }
+    return fps_wins[w].pf - 1;
+}
+
 #include "nvnfsr.h"
 // ... with FSR's larger picture in place of the game's: all of the texture
 static void ov_visible(u64 window, u64 tex, s32 v[4]) {
@@ -629,6 +687,7 @@ typedef struct {
     u32 *px;
     s32 w, h;
     float s;  // pixels for one 720th of the height
+    int pf;   // the pixels' layout (px_to)
 } Canvas;
 #define RGB(r, g, b) (0xFF000000u | (u32)(b) << 16 | (u32)(g) << 8 | (u32)(r))
 static const u32 C_BACK = RGB(45, 45, 45), C_ROW = RGB(52, 52, 52), C_LINE = RGB(78, 78, 78), C_HEAD = RGB(105, 105, 105), C_TEXT = RGB(255, 255, 255),
@@ -646,6 +705,7 @@ static void fill(Canvas *c, float x, float y, float w, float h, u32 col) {
     if (y0 < 0) y0 = 0;
     if (x1 > c->w) x1 = c->w;
     if (y1 > c->h) y1 = c->h;
+    col = px_to(col, c->pf);
     for (s32 y = y0; y < y1; y++) {
         u32 *row = c->px + (u64)(ov_top_first ? y : c->h - 1 - y) * c->w;
         for (s32 x = x0; x < x1; x++) row[x] = col;
@@ -694,7 +754,7 @@ static void text(Canvas *c, float x, float y, float size, const char *s, u32 col
                         if (U < 0 || V < 0 || U >= 24 || V >= 36) continue;
                         a += atlas[(cy + V) * aw + cx + U] * (i ? fu : 1 - fu) * (j ? fv : 1 - fv);
                     }
-                if (a >= 4) row[X] = mix(under, col, a > 255 ? 255 : (u32)a);
+                if (a >= 4) row[X] = px_to(mix(under, col, a > 255 ? 255 : (u32)a), c->pf);
             }
         }
         px += nx2_font[8 + ch] * k;
@@ -712,7 +772,7 @@ static void disc(Canvas *c, float cx, float cy, float r, u32 col, u32 under) {
             if (d2 >= e * e) continue;
             // (a pixel's coverage at the edge, roughly)
             float over = R + 0.5f - __builtin_sqrtf(d2);
-            row[x] = over >= 1 ? col : mix(under, col, (u32)(over * 255));
+            row[x] = px_to(over >= 1 ? col : mix(under, col, (u32)(over * 255)), c->pf);
         }
     }
 }
@@ -848,9 +908,9 @@ static u32 level(u32 pct) { return pct < 60 ? RGB(90, 220, 120) : pct < 85 ? RGB
 // at 30 by its own clock): that falls a quarter of a picture a second each half second, so a game at 30 for a minute counts as one.
 static u32 fps_target = 60, fps_peak16 = 60 << 4;
 static void fps_target_update(u32 f) {
-    const u32 most = fps_unlock ? 120 : (screen_hz == 120 ? 120u : 60u) / (game_interval > 1 ? (u32)game_interval : 1u);
+    const u32 most = (screen_hz == 120 ? 120u : 60u) / (!fps_unlock && game_interval > 1 ? (u32)game_interval : 1u);
     fps_peak16 = f << 4 > fps_peak16 ? f << 4 : fps_peak16 > 4 ? fps_peak16 - 4 : 0;
-    const u32 peak = fps_peak16 >> 4, seen = peak <= 33 ? 30 : peak <= 65 ? 60 : 120;
+    const u32 peak = fps_peak16 >> 4, seen = peak <= 33 ? 30 : peak <= 43 ? 40 : peak <= 65 ? 60 : 120;  // (40: a game, or a patch of one, held there)
     fps_target = seen < most ? seen : most;
 }
 static u32 fps_colour(u32 f) {
@@ -1199,7 +1259,7 @@ static void hud_draw(void) {
         u32 *to = (u32 *)(pool + off);
         for (s32 r = 0; r < h; r++) {  // (opaque: every pixel's alpha 255)
             const u32 *from = scratch + (size_t)(y0 + r) * c.w;
-            for (s32 x = 0; x < w; x++) *to++ = from[x] | 0xFF000000u;
+            for (s32 x = 0; x < w; x++) *to++ = px_to(from[x] | 0xFF000000u, ov_pf);
             row_w[y0 + r] = w;
         }
         off = (off + (u32)(w * h * 4) + 255) & ~255u;
@@ -1227,37 +1287,44 @@ static void hud_draw(void) {
 // background's). (The panel's colours were drawn over the background: that is the exact blend of text over a see-through box.)
 static void hud_blend(u32 *out, const u32 *src, const u32 *game, u32 n) {
     const s32 hr = C_HUD & 255, hg = C_HUD >> 8 & 255, hb = C_HUD >> 16 & 255;
+    const int pf = ov_pf;
     for (u32 i = 0; i < n; i++) {
         const u32 p = src[i], k = p >> 24;
         if (!k) {
-            out[i] = p | 0xFF000000u;
+            out[i] = px_to(p | 0xFF000000u, pf);
             continue;
         }
-        const u32 g = game[i];
         if (k == 255) {
-            out[i] = g | 0xFF000000u;
+            out[i] = pf < OV_RGB10A2 ? game[i] | 0xFF000000u : game[i];
             continue;
         }
+        const u32 g = px_from(game[i], pf);
         s32 r = (s32)(p & 255) + ((s32)(g & 255) - hr) * (s32)k / 255, gg = (s32)(p >> 8 & 255) + ((s32)(g >> 8 & 255) - hg) * (s32)k / 255,
             bb = (s32)(p >> 16 & 255) + ((s32)(g >> 16 & 255) - hb) * (s32)k / 255;
         r = r < 0 ? 0 : r > 255 ? 255 : r, gg = gg < 0 ? 0 : gg > 255 ? 255 : gg, bb = bb < 0 ? 0 : bb > 255 ? 255 : bb;
-        out[i] = 0xFF000000u | (u32)bb << 16 | (u32)gg << 8 | (u32)r;
+        out[i] = px_to(0xFF000000u | (u32)bb << 16 | (u32)gg << 8 | (u32)r, pf);
     }
 }
 
 // A touch on the panel (the handheld's screen, read from the game's own shared memory with hid): the next of its modes.
-static void hud_touch(void) {
+static int ov_touch(u32 *tx, u32 *ty) {  // (1: a finger is on the screen, at a place of 1280x720)
     const u64 at = __atomic_load_n(&nx2_hid_shmem, __ATOMIC_RELAXED);
-    if (!at) return;
+    if (!at) return 0;
     const HidTouchScreenLifo *l = &((const HidSharedMemory *)at)->touchscreen.lifo;
     const u64 tail = l->header.tail;
-    if (!l->header.count || tail >= 17) return;
+    if (!l->header.count || tail >= 17) return 0;
     const HidTouchScreenState *st = &l->storage[tail].state;
-    static int down, said;
-    const int now = st->count > 0 && st->count <= 16;
+    if (st->count <= 0 || st->count > 16) return 0;
+    *tx = st->touches[0].x, *ty = st->touches[0].y;
+    static int said;
+    if (!said++) nx2_log("[overlay] the touch screen is read (%u, %u)\n", (u64)*tx, (u64)*ty);
+    return 1;
+}
+static void hud_touch(void) {
+    static int down;
+    u32 tx = 0, ty = 0;
+    const int now = ov_touch(&tx, &ty);
     if (now && !down) {
-        const u32 tx = st->touches[0].x, ty = st->touches[0].y;
-        if (!said++) nx2_log("[overlay] the touch screen is read (%u, %u)\n", (u64)tx, (u64)ty);
         const int hb = __atomic_load_n(&hud.shown, __ATOMIC_ACQUIRE);
         if (hb >= 0 && panel_items() && vis_w > 0 && vis_h > 0 && tx <= 1280 && ty <= 720 &&
             (s64)tx * vis_w <= (s64)(16 + hud.w[hb]) * 1280 + 24 * vis_w && (s64)ty * vis_h <= (s64)(16 + hud.h[hb]) * 720 + 24 * vis_h) {
@@ -1322,6 +1389,68 @@ void nx2_overlay_thread(void) {
 
 enum { MENU_ROWS = NX2_PATCHES + 1, MENU_SHOWN = 8 };
 // (three pages: the game's settings, the panel's and the patches')
+// What the game is told of its controllers and its touch screen while the menu is open: that they are there, with nothing pressed. Only
+// the thread that shows pictures waits in the menu; a game's others went on reading them, and the presses of the menu reached the
+// game. Its own calls of nn::hid are given back with the buttons, the sticks and the touches cleared; the menu reads the shared
+// memory itself. The same while a whole combination that opens the menu is held, and a fifth of a second after it closes.
+enum { PAD_ONE = 1, PAD_MANY, TOUCH_ONE, TOUCH_MANY, INPUTS = 24 };
+static struct {
+    u64 (*real)(u64, u64, u64, u64);
+    u8 kind;
+    u32 size;  // (of one state: 0 not known, only the first is cleared)
+} inputs[INPUTS];
+static u32 input_count, input_hidden;
+static u64 input_back_at;
+static volatile int combo_held;
+static int input_hides(void) { return menu_open || combo_held || (input_back_at && armGetSystemTick() < input_back_at); }
+static u64 input_called(int k, u64 a, u64 b, u64 c, u64 d) {
+    const u64 r = inputs[k].real(a, b, c, d);
+    if (!input_hides() || !a) return r;
+    __atomic_add_fetch(&input_hidden, 1, __ATOMIC_RELAXED);
+    const int kind = inputs[k].kind;
+    s32 n = kind == PAD_MANY || kind == TOUCH_MANY ? (s32)r : 1;
+    if (n > (s32)b && n != 1) n = (s32)b;
+    if (n > 1 && !inputs[k].size) n = 1;
+    for (s32 j = 0; j < n && j < 32; j++) {
+        u8 *s = (u8 *)a + (u64)j * inputs[k].size;
+        memset(s + 8, 0, kind <= PAD_MANY ? 24 : 4);  // (after the sampling number: the buttons and the two sticks, or how many touches)
+    }
+    return r;
+}
+#define INPUT(k) \
+    static u64 input##k(u64 a, u64 b, u64 c, u64 d) { return input_called(k, a, b, c, d); }
+INPUT(0) INPUT(1) INPUT(2) INPUT(3) INPUT(4) INPUT(5) INPUT(6) INPUT(7) INPUT(8) INPUT(9) INPUT(10) INPUT(11)
+INPUT(12) INPUT(13) INPUT(14) INPUT(15) INPUT(16) INPUT(17) INPUT(18) INPUT(19) INPUT(20) INPUT(21) INPUT(22) INPUT(23)
+static u64 (*const input_entries[INPUTS])(u64, u64, u64, u64) = {input0,  input1,  input2,  input3,  input4,  input5,  input6,  input7,
+                                                                input8,  input9,  input10, input11, input12, input13, input14, input15,
+                                                                input16, input17, input18, input19, input20, input21, input22, input23};
+static void *input_watch(const char *name) {
+    if (strncmp(name, "_ZN2nn3hid", 10)) return NULL;
+    const char *n = name + 10;
+    int kind = 0;
+    u32 size = 0;
+    if (!strncmp(n, "12GetNpadStateEPNS0_", 20)) kind = PAD_ONE;
+    else if (!strncmp(n, "13GetNpadStatesEPNS0_", 21)) kind = PAD_MANY;
+    else if (!strncmp(n, "19GetTouchScreenStateILm", 24)) kind = TOUCH_ONE;
+    else if (!strncmp(n, "20GetTouchScreenStatesILm", 25)) kind = TOUCH_MANY;
+    if (!kind) return NULL;
+    if (kind == PAD_MANY && (strstr(n, "NpadFullKeyState") || strstr(n, "NpadHandheldState") || strstr(n, "NpadJoyDualState") ||
+                             strstr(n, "NpadJoyLeftState") || strstr(n, "NpadJoyRightState")))
+        size = 0x28;
+    if (kind == TOUCH_MANY) {  // (a state: the sampling number, how many, and as many touches as the template's number, 0x28 each)
+        u32 most = 0;
+        for (const char *p = n + 25; *p >= '0' && *p <= '9'; p++) most = most * 10 + (u32)(*p - '0');
+        size = 16 + most * 0x28;
+    }
+    u64 (*real)(u64, u64, u64, u64) = (u64 (*)(u64, u64, u64, u64))nx2_symbol(name);
+    if (!real) return NULL;
+    u32 k = 0;
+    while (k < input_count && inputs[k].real != real) k++;
+    if (k == INPUTS) return NULL;
+    if (k == input_count) inputs[k].real = real, inputs[k].kind = (u8)kind, inputs[k].size = size, input_count++;
+    return (void *)input_entries[k];
+}
+
 enum { PAGE_MAIN, PAGE_PANEL, PAGE_PATCHES };
 enum { ROWS_MAIN = 12, ROWS_PANEL = 11, ROW_HHBOOST = 4, ROW_CORES = 5, ROW_FSR = 6, ROW_COMPAT = 7, ROW_PANEL_ON = 8, ROW_PANEL_PAGE = 9, ROW_PATCHES = 10 };
 static const int opacities[4] = {100, 75, 50, 25};
@@ -1331,7 +1460,20 @@ static struct {
     int sel, top, page;
     float rows_x, rows_w, row_y0, row_h;
 } menu;
-static int menu_rows(void) { return menu.page == PAGE_PATCHES ? nx2_patch_count + 1 : menu.page ? ROWS_PANEL : ROWS_MAIN; }
+// (the first page's rows: those for Switch games only are left out with a Switch 2 game. main_row: the nth that is there; main_pos: its place)
+static int main_there(int row) { return nx2_compat || (row != ROW_CORES && row != ROW_FSR && row != ROW_COMPAT); }
+static int main_row(int pos) {
+    int row = 0;
+    for (; row < ROWS_MAIN - 1; row++)
+        if (main_there(row) && !pos--) break;
+    return row;
+}
+static int main_pos(int row) {
+    int pos = 0;
+    for (int k = 0; k < row; k++) pos += main_there(k);
+    return pos;
+}
+static int menu_rows(void) { return menu.page == PAGE_PATCHES ? nx2_patch_count + 1 : menu.page ? ROWS_PANEL : main_pos(ROWS_MAIN); }
 static void patch_chosen(Nx2Patch *p) {
     const int on = p->want != 1;
     if (on && *p->group)  // (one of its kind at a time, as nx2-flow's menu has it)
@@ -1463,7 +1605,7 @@ static void menu_draw(void) {
     if (menu.sel >= menu.top + MENU_SHOWN) menu.top = menu.sel - MENU_SHOWN + 1;
     if (menu.top > rows - MENU_SHOWN) menu.top = rows > MENU_SHOWN ? rows - MENU_SHOWN : 0;
     static const char *const main_labels[ROWS_MAIN] = {"Frame rate", "Console mode", "Variable refresh (VRR)", "CPU boost",
-                                                       "Handheld boost (on charger)", "More CPU cores", "FSR 1 (sharper picture)", "Compat memory", "Performance panel", "Panel settings", "Patches", "Back to the game"};
+                                                       "Docked speeds in handheld", "More CPU cores", "FSR 1 (sharper picture)", "Compat memory", "Performance panel", "Panel settings", "Patches", "Back to the game"};
     static const char *const panel_labels[ROWS_PANEL] = {"Opacity", "Panel mode", "Show: frame rate", "Show: CPU", "Show: GPU", "Show: RAM", "Show: resolution",
                                                          "Show: console mode", "Show: graphs", "Background", "Back"};
     static const char *const panel_modes[5] = {"Frame rate", "Compact", "Full", "Graphs", "Custom"};
@@ -1520,9 +1662,9 @@ static void menu_draw(void) {
         values[9] = nx2_hud_back ? "Behind each line" : "One box";
     }
     for (int i = 0; i < MENU_SHOWN && menu.top + i < rows; i++) {
-        const int k = menu.top + i;
+        const int k = menu.page ? menu.top + i : main_row(menu.top + i);
         const float y = menu.row_y0 + i * menu.row_h;
-        const u32 back = k == menu.sel ? C_ROW : C_BACK;
+        const u32 back = menu.top + i == menu.sel ? C_ROW : C_BACK;
         fill(c, menu.rows_x, y, menu.rows_w, menu.row_h, back);
         if (i == 0) fill(c, menu.rows_x, y, menu.rows_w, 1, C_LINE);
         fill(c, menu.rows_x, y + menu.row_h - 1, menu.rows_w, 1, C_LINE);
@@ -1538,13 +1680,13 @@ static void menu_draw(void) {
     }
     // what the chosen row does
     static const char *const about_main[ROWS_MAIN][2] = {
-        {"Unlocked: pictures shown when ready (120 at most). 120: the screen", "is asked for 120 Hz. Experimental: a game may run too fast."},
+        {"Unlocked: no wait of the game's own, up to the screen's 60 Hz. 120: the", "screen is asked for 120 Hz too. Experimental: a game may run too fast."},
         {"What the game is told: handheld uses its handheld picture size,", "docked its docked size (sharper on the handheld screen)."},
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Always on: a faster CPU, but the system slows the GPU down for it.", "Made for loading screens: most games lose frames while playing."},
-        {"In handheld ON A CHARGER, the speeds the console uses docked: a", "faster GPU, more heat. On the battery it does nothing (it'd be slower)."},
-        {"The game's threads also on cores 3 to 5, its main thread alone on", "core 0. For Switch games that are slow on the CPU."},
-        {"AMD's FSR 1: a game that shows 720p is made 1080p, then sharpened;", "one at 1080p is sharpened only. For Switch games. Costs some GPU."},
+        {"In handheld ON A CHARGER, the speeds the console uses docked: a faster", "GPU, more heat. Nothing on the battery (it'd be slower), nor docked."},
+        {"The game's threads also on cores 3 to 5, its main thread alone on", "core 0. May help a game slow on the CPU; if it crashes, turn it off."},
+        {"AMD's FSR 1: a game that shows 720p is made 1080p, then sharpened;", "one at 1080p is sharpened only. Costs some GPU."},
         {"Kept for the graphics code. Less gives the game more, for big mods. TOO", "LITTLE MAY CRASH the game, even hours later. Applied at the next start."},
         {"The panel at the top left of the screen, on or off. What it shows", "is kept: Panel settings."},
         {"What the panel shows, its look and how much of the game", "shows through it."},
@@ -1568,7 +1710,8 @@ static void menu_draw(void) {
         {"On or off for the next start: the game goes on as it is until then.", "Only the patches made for this version of the game are listed."},
         {"Its files couldn't be renamed on the card: nothing was changed.", ""},
         {"Back to the game's settings. What was chosen stays,", "for the next time the game starts."}};
-    const char *const *ab = menu.page == PAGE_PATCHES ? about_patch[menu.sel >= count ? 2 : nx2_patches[menu.sel].failed ? 1 : 0] : menu.page ? about_panel[menu.sel] : !real_boost && menu.sel == 3 ? no_boost : about_main[menu.sel];
+    const int sel = main_row(menu.sel);
+    const char *const *ab = menu.page == PAGE_PATCHES ? about_patch[menu.sel >= count ? 2 : nx2_patches[menu.sel].failed ? 1 : 0] : menu.page ? about_panel[menu.sel] : !real_boost && sel == 3 ? no_boost : about_main[sel];
     const float ay = menu.row_y0 + MENU_SHOWN * menu.row_h + 18;
     text(c, menu.rows_x + 8, ay, 24, ab[0], C_DIM, C_BACK);
     text(c, menu.rows_x + 8, ay + 32, 24, ab[1], C_DIM, C_BACK);
@@ -1581,6 +1724,57 @@ static void menu_draw(void) {
     menu_rows_border(armGetSystemTick());
 }
 
+// A finger on the menu: a touch on a row chooses it as A does, one on "Back" is B, and a finger moved up or down scrolls the rows.
+// The buttons it stands for; *redraw when the rows moved.
+static struct {
+    int down, moved, ready;
+    float x0, y0;
+    int top0;
+} mt;
+static u64 menu_touch(const s32 vis[4], int ready, int *redraw) {
+    u32 tx = 0, ty = 0;
+    const int now = ov_touch(&tx, &ty);
+    const float s = menu.c.s, W = menu.c.w / s;
+    static float x, y;
+    if (now) {
+        x = (tx * (float)vis[2] / 1280 - (vis[2] - menu.c.w) / 2) / s;
+        y = (ty * (float)vis[3] / 720 - (vis[3] - menu.c.h) / 2) / s;
+    }
+    if (!now && !mt.down) mt.ready = ready;  // (a finger there since before the menu opened isn't a choice)
+    if (!mt.ready) {
+        mt.down = now;
+        return 0;
+    }
+    if (now && !mt.down) {
+        mt.down = 1, mt.moved = 0, mt.x0 = x, mt.y0 = y, mt.top0 = menu.top;
+        return 0;
+    }
+    const int rows = menu_rows(), most = rows > MENU_SHOWN ? rows - MENU_SHOWN : 0;
+    if (now) {
+        const float d = mt.y0 - y;
+        if (d > 20 || d < -20 || x - mt.x0 > 40 || mt.x0 - x > 40) mt.moved = 1;
+        if (mt.moved) {
+            int top = mt.top0 + (int)(d / menu.row_h + (d < 0 ? -0.5f : 0.5f));
+            top = top < 0 ? 0 : top > most ? most : top;
+            if (top != menu.top) {
+                menu.top = top, *redraw = 1;
+                if (menu.sel < top) menu.sel = top;
+                if (menu.sel >= top + MENU_SHOWN) menu.sel = top + MENU_SHOWN - 1;
+            }
+        }
+        return 0;
+    }
+    if (!mt.down) return 0;
+    mt.down = 0;
+    if (mt.moved) return 0;
+    if (y >= 720 - 72) return x >= W - 64 - text_w("Back", 26) - 60 ? HidNpadButton_B : 0;
+    if (x < menu.rows_x || x >= menu.rows_x + menu.rows_w || y < menu.row_y0) return 0;
+    const int row = menu.top + (int)((y - menu.row_y0) / menu.row_h);
+    if (row >= rows || row >= menu.top + MENU_SHOWN) return 0;
+    menu.sel = row, *redraw = 1;
+    return HidNpadButton_A;
+}
+
 // The menu, run on the game's thread that shows pictures, just after it showed one: the game waits here until the menu is closed.
 static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     if (fps.state != 1 || !fps.acquire || !fps.sync_init || !fps.sync_wait) {
@@ -1590,6 +1784,7 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     u32 w = 0;
     while (w < fps_wins_count && fps_wins[w].window != window) w++;
     if (w == fps_wins_count || last >= fps_wins[w].count) return;
+    if (ov_format(w, fps_wins[w].tex[last]) == OV_NO_FORMAT) return;
     if (!fps.sync_made) {
         STEP("the menu's sync");
         if (!(fps.sync_init((u64)fps.sync, (u64)fps_device, 0, 0, 0, 0) & 0xFF)) {
@@ -1602,6 +1797,9 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     ov_visible(window, fps_wins[w].tex[last], v);
     menu.c.w = v[2] < MENU_MAX_W ? v[2] : MENU_MAX_W, menu.c.h = v[3] < MENU_MAX_H ? v[3] : MENU_MAX_H;
     menu.c.px = (u32 *)(fps.storage + OV_MENU_AT), menu.c.s = menu.c.h / 720.0f;
+    menu.c.pf = ov_format(w, fps_wins[w].tex[last]);
+    memset(&mt, 0, sizeof mt);
+    const u32 hidden0 = input_hidden;
     const s32 region[6] = {v[0] + (v[2] - menu.c.w) / 2, v[1] + (v[3] - menu.c.h) / 2, 0, menu.c.w, menu.c.h, 1};
     menu.sel = 0, menu.top = 0, menu.page = 0;
     if (!fps.fsync_made && fps.fence && fps.flush) fps.fsync_made = (fps.sync_init((u64)fps.fsync, (u64)fps_device, 0, 0, 0, 0) & 0xFF) != 0;
@@ -1617,53 +1815,57 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     u64 prev = ov_buttons();
     int opening = 1, closing = 0, shown = 0;
     for (u32 n = 0; n < 60u * 60 * 30; n++) {  // (half an hour at most)
-        const u64 b = ov_buttons(), pressed = b & ~prev;
+        const u64 b = ov_buttons();
+        u64 pressed = b & ~prev;
         prev = b;
+        int redraw = 0;
+        pressed |= menu_touch(v, !opening && !closing, &redraw);
         if (opening) opening = (b & (ov_opened_by ? ov_opened_by : PLUS | MINUS)) != 0;  // (the buttons that opened it, let go first)
         else if (closing) {
-            if (!(b & ALL)) break;  // (and the ones that closed it: the game sees none of them)
-        } else if (pressed) {
+            if (!(b & ALL) && !mt.down) break;  // (and the ones that closed it: the game sees none of them)
+        } else if (pressed || redraw) {
             int changed = 1;
             const int rows = menu_rows(), page_row = menu.page == PAGE_PATCHES ? ROW_PATCHES : ROW_PANEL_PAGE;
-            if (pressed & UP) menu.sel = (menu.sel + rows - 1) % rows;
+            if (!pressed) changed = 1;  // (the rows scrolled by a finger)
+            else if (pressed & UP) menu.sel = (menu.sel + rows - 1) % rows;
             else if (pressed & DOWN) menu.sel = (menu.sel + 1) % rows;
-            else if ((pressed & (B | PLUS)) && menu.page) menu.page = 0, menu.sel = page_row, menu.top = 0;
+            else if ((pressed & (B | PLUS)) && menu.page) menu.page = 0, menu.sel = main_pos(page_row), menu.top = 0;
             else if (pressed & (B | PLUS)) closing = 1, changed = 0;
             else if ((pressed & (A | LEFT | RIGHT)) && !menu.page) {
-                const int back = (pressed & LEFT) != 0;
-                if (menu.sel == 0) fps_unlock = (fps_unlock + (back ? 2 : 1)) % 3;
-                else if (menu.sel == 1) nx2_mode_forced = (nx2_mode_forced + (back ? 2 : 1)) % 3, mode_chosen();
-                else if (menu.sel == 2) nx2_vrr = (nx2_vrr + (back ? 2 : 1)) % 3;
-                else if (menu.sel == 3) nx2_boost = real_boost ? !nx2_boost : 0;
-                else if (menu.sel == ROW_HHBOOST) nx2_hhboost = !nx2_hhboost;
-                else if (menu.sel == ROW_CORES) {
+                const int back = (pressed & LEFT) != 0, row = main_row(menu.sel);
+                if (row == 0) fps_unlock = (fps_unlock + (back ? 2 : 1)) % 3;
+                else if (row == 1) nx2_mode_forced = (nx2_mode_forced + (back ? 2 : 1)) % 3, mode_chosen();
+                else if (row == 2) nx2_vrr = (nx2_vrr + (back ? 2 : 1)) % 3;
+                else if (row == 3) nx2_boost = real_boost ? !nx2_boost : 0;
+                else if (row == ROW_HHBOOST) nx2_hhboost = !nx2_hhboost;
+                else if (row == ROW_CORES) {
                     if (nx2_wide_ok) nx2_wide_switch(!nx2_wide);
                     else changed = 0;
                 }
-                else if (menu.sel == ROW_FSR) {
+                else if (row == ROW_FSR) {
                     if (fsr_available()) nx2_fsr = (nx2_fsr + (back ? 2 : 1)) % 3;
                     else changed = 0;
-                } else if (menu.sel == ROW_COMPAT) {  // (for the next start; a size written by hand goes on to automatic)
+                } else if (row == ROW_COMPAT) {  // (for the next start; a size written by hand goes on to automatic)
                     const int now = nx2_compat_mb_want;
                     if (nx2_compat) nx2_compat_mb_want = back ? (now == 2048 ? 0 : now == 1536 ? 2048 : 1536) : (now == 2048 ? 1536 : now ? 0 : 2048);
                     else changed = 0;
-                } else if (menu.sel == ROW_PANEL_ON) {  // (off: hidden, what it shows kept; on: as it was, or the frame rate when nothing was chosen)
+                } else if (row == ROW_PANEL_ON) {  // (off: hidden, what it shows kept; on: as it was, or the frame rate when nothing was chosen)
                     if (panel_items()) nx2_panel = 0;
                     else {
                         nx2_panel = 1;
                         if (!((nx2_fps_view ? 1 : 0) | nx2_show)) nx2_hud_set_mode(0);
                     }
-                } else if (menu.sel == ROW_PANEL_PAGE) {
+                } else if (row == ROW_PANEL_PAGE) {
                     if (back) changed = 0;
                     else menu.page = PAGE_PANEL, menu.sel = 0, menu.top = 0;
-                } else if (menu.sel == ROW_PATCHES) {
+                } else if (row == ROW_PATCHES) {
                     if (back || !nx2_patch_count) changed = 0;
                     else menu.page = PAGE_PATCHES, menu.sel = 0, menu.top = 0;
-                } else if (menu.sel == ROWS_MAIN - 1 && (pressed & A)) closing = 1;
+                } else if (row == ROWS_MAIN - 1 && (pressed & A)) closing = 1;
                 else changed = 0;
             } else if ((pressed & (A | LEFT | RIGHT)) && menu.page == PAGE_PATCHES) {
                 if (menu.sel < nx2_patch_count) patch_chosen(&nx2_patches[menu.sel]);
-                else if (menu.sel == nx2_patch_count && (pressed & A)) menu.page = 0, menu.sel = ROW_PATCHES, menu.top = 0;
+                else if (menu.sel == nx2_patch_count && (pressed & A)) menu.page = 0, menu.sel = main_pos(ROW_PATCHES), menu.top = 0;
                 else changed = 0;
             } else if (pressed & (A | LEFT | RIGHT)) {  // (the panel's page: a choice there turns the panel on)
                 const int back = (pressed & LEFT) != 0;
@@ -1675,14 +1877,14 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 else if (menu.sel == 2) nx2_fps_view = !nx2_fps_view, nx2_hud_mode = 4, nx2_panel = 1;
                 else if (menu.sel >= 3 && menu.sel <= 8) nx2_show ^= 2 << (menu.sel - 3), nx2_hud_mode = 4, nx2_panel = 1;
                 else if (menu.sel == 9) nx2_hud_back = !nx2_hud_back;
-                else if (pressed & A) menu.page = 0, menu.sel = ROW_PANEL_PAGE, menu.top = 0;
+                else if (pressed & A) menu.page = 0, menu.sel = main_pos(ROW_PANEL_PAGE), menu.top = 0;
                 else changed = 0;
             } else changed = 0;
-            if (changed) {
+            if (changed || redraw) {
                 // (the copy of the image before, done first: drawn over while the graphics processor still copied it, it flickered)
                 if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;
                 menu_draw();
-                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s, FSR %u, handheld boost %u\n",
+                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s, FSR %u, docked speeds in handheld %u\n",
                         (u64)menu.page, (u64)menu.sel, nx2_boost ? "always" : "the game's", nx2_panel ? "on" : "off", (u64)nx2_show, (u64)nx2_hud_mode, (u64)nx2_hud_back,
                         (u64)nx2_hud_alpha, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the screen asked for 120 Hz)" : fps_unlock ? "unlocked" : "the game's own",
                         nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged", nx2_wide ? "wide" : "the game's", (u64)nx2_fsr, (u64)nx2_hhboost);
@@ -1713,8 +1915,10 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     }
     fps.since = 0, fps.frames = 0;  // (the time in the menu isn't the game's)
     fps.gstarted = 0;               // (nor is the graphics processor's)
+    input_back_at = armGetSystemTick() + armGetSystemTickFreq() / 5;  // (what was pressed here is still among the states the game may ask for)
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     menu_open = 0;
-    nx2_log("[overlay] the menu is closed; the game goes on\n"), nx2_log_settle();
+    nx2_log("[overlay] the menu is closed; the game goes on (it asked for the controllers or the touch screen %u times meanwhile: told of nothing pressed)\n", (u64)(input_hidden - hidden0)), nx2_log_settle();
 }
 
 // (three in turn: a frame's pixels under the panel read back into slot n % 3; the loader's thread blends the newest one read with the
@@ -1775,6 +1979,9 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     const u64 now = armGetSystemTick(), freq = armGetSystemTickFreq();
     // the menu: any of its combinations, held for its time (none: at once)
     const u64 b = ov_buttons();
+    int whole = 0;
+    for (int k = 0; k < ov_combos; k++) whole |= ov_combo[k].armed && (b & ov_combo[k].buttons) == ov_combo[k].buttons;
+    combo_held = whole;
     for (int k = 0; k < ov_combos; k++) {
         if ((b & ov_combo[k].buttons) != ov_combo[k].buttons) {
             ov_combo[k].held_since = 0, ov_combo[k].armed = 1;
@@ -1790,7 +1997,7 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     // the frame rate: the game's own present interval, or 0 (at most 120 a second, paced here)
     if (fps.interval && fps.interval_now != (fps_unlock != 0)) {
         fps.interval(window, fps_unlock ? 0 : (u64)game_interval, 0, 0, 0, 0);
-        nx2_log("[overlay] the present interval: %u%s\n", (u64)(fps_unlock ? 0 : game_interval), fps_unlock ? " (up to 120 fps)" : " (the game's own)");
+        nx2_log("[overlay] the present interval: %u%s\n", (u64)(fps_unlock ? 0 : game_interval), fps_unlock ? " (as fast as the screen shows)" : " (the game's own)");
         fps.interval_now = fps_unlock != 0;
     }
 #ifdef __SWITCH2__
@@ -1862,6 +2069,12 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     s32 v[4];
     ov_visible(window, fps_wins[w].tex[index], v);
     vis_w = v[2], vis_h = v[3];
+    const int pf = ov_format(w, fps_wins[w].tex[index]);
+    if (pf == OV_NO_FORMAT) return;
+    if (pf != ov_pf) {  // (the panel drawn so far is in another layout: the next look draws it anew)
+        ov_pf = pf;
+        __atomic_store_n(&hud.shown, -1, __ATOMIC_RELEASE), tr.pub = -1;
+    }
     const int hb = __atomic_load_n(&hud.shown, __ATOMIC_ACQUIRE);
     if (!drawn_items() || hb < 0) return;
     const s32 hw = hud.w[hb], hh = hud.h[hb];
@@ -1871,7 +2084,6 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         // see-through: the pixels under the panel read back (and a report once they are), then the newest blend for this place,
         // or the panel as it is while there is none yet
         const u64 tex = fps_wins[w].tex[index];
-        if (!tr.said++ && fps.tex_format) nx2_log("[overlay] see-through panel: the window's texture format %x\n", fps.tex_format(tex, 0, 0, 0, 0, 0));
         const u32 s = tr.n % 3;
         __atomic_store_n(&tr.frame[s], 0, __ATOMIC_RELEASE);
         memset(fps.storage + OV_STAMP_AT + s * 16, 0, 16);
@@ -2034,12 +2246,27 @@ static void mode_chosen(void) {
     __atomic_fetch_or(&notif_pending, 3u, __ATOMIC_ACQ_REL);
 }
 
+static u64 (*real_hdr)(u64, u64, u64, u64);
+static u64 hdr_watched(u64 layer, u64 encoding, u64 c, u64 d) {
+    if ((u32)encoding != (u32)ov_hdr) nx2_log("[overlay] the game's layer: HDR encoding %u\n", (u64)(u32)encoding);
+    ov_hdr = (int)(u32)encoding;
+    return real_hdr(layer, encoding, c, d);
+}
 // (gl2.c asks, for a game whose graphics are its own SDK's)
 void *nx2_nvn_watch(const char *name) {
 #define WATCH(sym, real, mine)                         \
     if (nx2_overlay && !strcmp(name, sym)) {           \
         *(void **)&real = nx2_symbol(name);            \
         return real ? (void *)mine : NULL;             \
+    }
+    if (nx2_overlay) {
+        void *input = input_watch(name);
+        if (input) return input;
+        // (the HDR encoding a game gives its layer: what the overlay's colours are put in. nn::vi::Set...HdrColorEncoding(layer, encoding))
+        if (!strncmp(name, "_ZN2nn2vi", 9) && strstr(name, "HdrColorEncodingE") && strstr(name, "PNS0_5LayerE") && !strstr(name, "Linear") && !real_hdr) {
+            *(void **)&real_hdr = nx2_symbol(name);
+            return real_hdr ? (void *)hdr_watched : NULL;
+        }
     }
     WATCH("_ZN2nn2oe16GetOperationModeEv", real_op_mode, op_mode_watched)
     WATCH("_ZN2nn2oe18GetPerformanceModeEv", real_perf_mode, perf_mode_watched)
