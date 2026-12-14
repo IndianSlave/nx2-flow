@@ -74,7 +74,7 @@ constexpr CfgOption kCfgOptions[] = {
     {kCatPerf, "mode", "Console mode", 3, {"", "handheld", "docked"}, {"Console's", "Handheld", "Docked"},
      "Changes only the picture the game makes (its size and detail), as it would in that mode. It doesn't change the console's "
      "speeds: that is Docked speeds in handheld."
-     "\x02Docked while in handheld: a larger picture at the handheld speeds. Some games show fewer frames.", false},
+     "\x02" "Docked while in handheld: a larger picture at the handheld speeds. Some games show fewer frames.", false},
     {kCatPerf, "handheldboost", "Docked speeds in handheld", 2, {"", "on"}, {"Off", "On a charger"},
      "In handheld on a charger, the speeds the console uses docked: a faster GPU. It does nothing docked or on the battery, and it "
      "isn't Nintendo's Handheld Mode Boost."
