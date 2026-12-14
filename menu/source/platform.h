@@ -46,6 +46,7 @@ struct LayeredStart {
     bool sdsaves{true};     // its saves read and written straight in its slot on the card (by that module), not swapped
     bool svc_ok{};          // told the title doesn't allow services the game uses, and goes on
     unsigned gpu_mb{};      // graphics memory (main.npdm's word 0x10) forced to this many MB; 0: the game's own
+    bool installed{};       // a title installed on the console, started as itself: only its mods are laid over it
     // (a game on a USB drive: its RomFS image there, "usb:/<path>", named so in the title's nx2.ini; and its exefs/ folder there,
     // copied into `home` before the start when its code isn't in it yet. Empty: a game of the card)
     std::string usb_image, usb_code;
@@ -145,6 +146,21 @@ bool EnlargeSave(std::string& message);
 std::vector<std::pair<std::string, std::string>> Users();
 /// Ends the menu at once, after a start through LayeredFS (the system is starting the title).
 [[noreturn]] void EndNow();
+
+/// A title installed on the console or on a game card it knows.
+struct InstalledTitle {
+    std::uint64_t id{};
+    int kind{};  // 1 a compatibility-mode game, 2 a native game, 3 an enhanced edition
+    int where{}; // 1 on the console, 2 on a game card
+    std::string title, publisher, version;
+};
+/// Those titles, one per game. Each one's icon is kept in the menu's cache folder (as a game folder's is) when it isn't yet.
+std::vector<InstalledTitle> InstalledTitles();
+/// How many users have saved data of a title on the console; -1 when that can't be told.
+int ConsoleSaves(std::uint64_t title);
+/// A title's saved data on the console, each user's copied into a slot's folder (a card path); the console's own is only
+/// read. The users copied, or -1 with `message`.
+int CopyConsoleSaves(std::uint64_t title, const std::string& card_folder, std::string& message);
 
 /// The titles a game of this kind can run in place of: id and name.
 std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int kind, int aspace, std::uint64_t game, bool self);

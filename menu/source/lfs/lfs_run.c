@@ -675,6 +675,79 @@ int lfs_hen_reads_net(void) {
     return known;
 }
 
+// The installed titles, for the menu's shelf (lfs_run.h).
+int lfs_installed(LfsInstalledEach each, int (*wants_icon)(void *ctx, uint64_t id), void *ctx) {
+    if (R_FAILED(nsInitialize())) return -1;
+    titles_read();
+    int n = 0;
+    for (int k = 0; k < lfs_n; k++) {
+        const u64 d = lfs_ids[k];
+        if ((d >> 56) == 0x04 && has(base01(d))) continue;  // (an enhanced edition: by its 01 record only)
+        int storages = 0;
+        const int where = lfs_where(d, &storages);
+        // (as a donor is judged: the status may say nothing of a title that is here, storage 0, so then, and for a game card's,
+        // its content is read, which can be done only while it is there. Not here: archived, or a card's title with its card out)
+        const int here = where == 1 || control_of(d, NsApplicationControlSource_StorageOnly);
+        if (!here) continue;
+        const int kind = is_edition(d) ? 3 : is_native(d) ? 2 : 1;
+        // (its cached control data has the name; its icon is asked of it only when the menu has none kept)
+        const int icon = wants_icon && wants_icon(ctx, d);
+        const int got = where != 1 || control_of(d, NsApplicationControlSource_CacheOnly) ||
+                        control_of(d, NsApplicationControlSource_Storage);  // (read above already, when not known as installed)
+        const size_t icon_size = got && icon && ctl_got > sizeof ctl->nacp ? (size_t)(ctl_got - sizeof ctl->nacp) : 0;
+        each(ctx, d, kind, where, got ? (const uint8_t *)&ctl->nacp : NULL, icon_size ? (const uint8_t *)ctl->icon : NULL, icon_size);
+        n++;
+    }
+    nsExit();
+    return n;
+}
+
+int lfs_console_saves(uint64_t title) {
+    static FsSaveDataInfo users[16];
+    return donor_saves(title, users, 16);
+}
+
+int lfs_copy_saves(uint64_t title, const char *to, char *msg, size_t size) {
+    msg[0] = 0;
+    // (while a start's moves are in place a title's saves may be another game's, swapped in: never copied as its own)
+    if (lfs_in_place()) {
+        snprintf(msg, size, "A game started earlier is still in a title's place. Open nx2-flow again so it is put back first.");
+        return -1;
+    }
+    static FsSaveDataInfo users[16];
+    const int n = donor_saves(title, users, 16);
+    if (n < 0) {
+        snprintf(msg, size, "Could not read the console's list of saved data.");
+        return -1;
+    }
+    if (!n) {
+        snprintf(msg, size, "No user has saved data of this title on the console.");
+        return -1;
+    }
+    mkdirs_for(to), mkdir(to, 0777);
+    int done = 0, failed = 0;
+    for (int k = 0; k < n; k++) {
+        FsFileSystem fs;
+        if (R_FAILED(open_save(&users[k], 0, &fs))) {  // (read-only: nothing of the console's is written)
+            failed++;
+            continue;
+        }
+        char dir[400];
+        user_dir(dir, sizeof dir, to, &users[k]);
+        copy_errors = 0;
+        copy_dir(&fs, "/", dir, 0);
+        fsFsClose(&fs);
+        if (copy_errors) failed++;
+        else done++;
+    }
+    if (failed) {
+        snprintf(msg, size, "Not all saved data could be copied (%d of %d users). The console's own is untouched; check the SD card's "
+                 "free space.", done, n);
+        return -1;
+    }
+    return done;
+}
+
 int lfs_all_titles(uint64_t *ids, char (*names)[80], int max) {
     if (R_FAILED(nsInitialize())) return -1;
     titles_read();
@@ -1115,6 +1188,104 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     return 0;
 }
 
+// ---------------------------------------------------------------- an installed title started as itself (LfsGame.installed)
+// Only its mods go where kaiHEN reads a title's: named by nx2.ini where they are (the nx2 fork's kaiHEN), or copied as loose
+// files in romfs/. No code and no files of a game are moved, and the title's own are never replaced. The title's own folder
+// in kaiHEN's (mods the user put there by hand) is set aside meanwhile, as for any start, and comes back with the put back.
+// 1: something is in place (the state says what); 0: nothing to put there (no mods, no patches, no slot): nothing touched;
+// -1: not done (move_why, left_folder).
+static int mods_in_title(u64 folder_id, FlowState *s, int with_slot) {
+    saves_on_card = 0;
+    left_folder = 0, move_why[0] = 0;
+    char at[256], from[300], to[300];
+    snprintf(at, sizeof at, CONTENTS "/%016llx", (unsigned long long)folder_of(folder_id));
+    memset(s, 0, sizeof *s);
+    mods_listed();
+    snprintf(from, sizeof from, "%s/exefs_patches", G->data);
+    const int patches = is_dir(from) && !exists(PATCHES);
+    if (!mod_n && !patches && !with_slot) {
+        say("no mods chosen for it: the title starts as it is (its folder in kaiHEN's, if it has one, is left as it is)\n");
+        return 0;
+    }
+    {
+        KaihenIni cfg;
+        kaihen_ini_read(&cfg);
+        if (!cfg.enabled) say("NOTE: %s: kaiHEN won't lay the mods over this title\n", cfg.note);
+    }
+    mkdir("sdmc:/kaihen", 0777);
+    mkdir(CONTENTS, 0777);
+    snprintf(s->home, sizeof s->home, "%s", G->data);  // (nothing of a game's is moved: the put back finds nothing to move there)
+    s->folder = folder_of(folder_id);
+    char name[24], game_ex[300];
+    snprintf(name, sizeof name, "%016llx", (unsigned long long)s->folder);
+    snprintf(game_ex, sizeof game_ex, "%s/exefs", at);
+    const int game_code = listed_in(game_ex, "main") || listed_in(at, "exefs.nsp");
+    if ((exists(at) || listed_in(CONTENTS, name)) &&
+        (listed_in(game_ex, "sdk.nx2") || listed_in(at, "nx2.ini") ||
+         (game_code && (listed_in(at, "romfs.bin") || listed_in(at, "romfs.whole") || listed_in(at, "romfs.layer.bin"))))) {
+        say("%s holds a game another start put there (nx2-layered's?): put it back from there first. Nothing moved\n", at);
+        left_folder = folder_of(folder_id);
+        return -1;
+    }
+    if (exists(at) || listed_in(CONTENTS, name)) {
+        snprintf(to, sizeof to, "%s.kept", at);
+        if (exists(to) || rename(at, to)) {
+            say("%s is there (the title's own mods) and can't be set aside: nothing moved\n", at);
+            snprintf(move_why, sizeof move_why, "could not move the title's existing mods %s aside (check if %s.kept already exists)", at, at);
+            return -1;
+        }
+        s->kept = 1;
+        say("the title's own mods in kaiHEN's folder set aside: %s\n", to);
+    }
+    mkdir(at, 0777);
+    if (flow_state_write(s)) {
+        say("the state file can't be written: nothing moved\n");
+        snprintf(move_why, sizeof move_why, "could not write sdmc:/nx2-flow/.layered (check SD card free space)");
+        rmdir(at);
+        if (s->kept) snprintf(to, sizeof to, "%s.kept", at), rename(to, at);
+        return -1;
+    }
+    if (mod_n && paths_in(at, 0, 0)) {
+        say("the mods (%d, the first %s): named by nx2.ini where they are, over the title's files\n", mod_n, mod_list[0]);
+    } else for (int mk = 0; mk < mod_n; mk++) {
+        const char *mod = mod_list[mk];
+        char src[300];
+        snprintf(src, sizeof src, "%s/romfs", mod);
+        const int atmosphere = is_dir(src);
+        if (!atmosphere) snprintf(src, sizeof src, "%s", mod);
+        snprintf(from, sizeof from, "%s/exefs", mod);
+        if (is_dir(from)) say("the mods' exefs/ is not used: it would be written over the title's own program\n");
+        snprintf(to, sizeof to, "%s/romfs", at);
+        snprintf(s->mods, sizeof s->mods, "%s", mod);
+        mods_errors = mods_files = 0;
+        if (flow_state_write(s) || (mkdir(to, 0777) && !is_dir(to))) {
+            say("the mods (%s) couldn't be copied in: the title starts without them\n", mod);
+            s->mods[0] = 0;
+            flow_state_write(s);
+        } else {
+            copy_tree(src, to, atmosphere ? NULL : "Code", 0);
+            say("mods (%s%s): %d files copied to %s%s\n", src, atmosphere ? ", Atmosphere layout" : "", mods_files, to,
+                mods_errors ? " (WITH ERRORS; check SD card space)" : "");
+        }
+    }
+    snprintf(from, sizeof from, "%s/exefs_patches", G->data);
+    if (patches) {
+        mkdir("sdmc:/kaihen/exefs_patches", 0777);
+        snprintf(s->patches, sizeof s->patches, "%s", from);
+        mods_errors = mods_files = 0;
+        if (flow_state_write(s) || mkdir(PATCHES, 0777)) {
+            say("the patches (%s) couldn't be copied in: the title starts without them\n", from);
+            s->patches[0] = 0;
+            flow_state_write(s);
+        } else {
+            copy_tree(from, PATCHES, NULL, 0);
+            say("the patches: %d files copied to " PATCHES "%s\n", mods_files, mods_errors ? " WITH ERRORS" : "");
+        }
+    }
+    say("the title's mods are in %s; its own code and files are untouched\n", at);
+    return 1;
+}
+
 // ---------------------------------------------------------------- a title's save made larger (nx2-layered's enlarge_saves)
 // The title's save of each user, copied to the card first (.donor-saves/<title>/before-enlarge/<user>/; a copy that isn't whole
 // leaves that user's save as it is), then made as large as the game asks (data and journal; never smaller: fsp-srv
@@ -1286,6 +1457,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     snprintf(path, sizeof path, "%s/layered-log.txt", g->data);
     log_file = fopen(path, "w");
     say("%s (%016llx), %s, by kaiHEN's LayeredFS (nx2-flow " NX2FLOW_VERSION ")\nits files: %s\n", g->name, (unsigned long long)g->title, kind_name(g->kind), g->home);
+    if (g->installed) say("an installed title, started as itself: only its mods are laid over it, nothing of its code or files is replaced\n");
     int result = -1;
     if (lfs_in_place()) {
         say("putting back what an earlier start moved\n");
@@ -1312,7 +1484,8 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     lfs_by_hand = g->mode == MODE_CURRENT || g->mode == MODE_TITLE;  // (kind 4: a title of unknown kind only when chosen so)
     asked_n = 0;
     say("titles on the console (with any game card it knows): %d; the menu runs over %016llx\n", lfs_n, (unsigned long long)host);
-    const u64 donor = pick();
+    if (g->installed && !has(g->title)) snprintf(why, sizeof why, "%s is no longer in the console's list of games.", g->name);
+    const u64 donor = g->installed ? (has(g->title) ? g->title : 0) : pick();
     if (!donor) {
         say("no donor: %s\n", why);
         snprintf(msg, size, "%s", why);
@@ -1322,7 +1495,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     char dname[256] = {0};
     name_of(donor, dname, sizeof dname);
     if (!dname[0]) snprintf(dname, sizeof dname, "%016llx", (unsigned long long)donor);
-    if (standin_old(donor) == 2) {
+    if (!g->installed && standin_old(donor) == 2) {
         say("the service stand-in on the card (" STANDIN_NSO ") is an earlier one, which closes a native game as it starts: not started\n");
         snprintf(msg, size, "/nx2-flow/standin.nso is from an older release and closes Switch 2 games on launch. Copy standin.nso "
                  "from this release's zip over it (separate from nx2-flow.nro), or set Service stand-in to Off.");
@@ -1342,7 +1515,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     // (nx2-layered's: the services the game uses that the title doesn't allow: it runs with that title's permissions, and may close
     // with an error when it uses one. Said once; with `svc_ok` it starts all the same)
     char missing_svc[400];
-    if (!g->svc_ok && game_services_missing(donor, missing_svc, sizeof missing_svc)) {
+    if (!g->installed && !g->svc_ok && game_services_missing(donor, missing_svc, sizeof missing_svc)) {
         say("services the game uses that %016llx doesn't allow: %s\n", (unsigned long long)donor, missing_svc);
         snprintf(msg, size, "%s lacks permissions for services used by this game: %s. The game may close with an error if it calls a "
                  "refused service.", dname, missing_svc);
@@ -1383,7 +1556,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     const char *slot = is_self(donor) ? self_slot() : g->saves;
     if (slot) back_up_saves(donor);
     FlowState s;
-    if (move_in(run, donor, &s) < 0) {
+    if ((g->installed ? mods_in_title(run, &s, slot != NULL) : move_in(run, donor, &s)) < 0) {
         if (left_folder) {
             snprintf(msg, size, "%s already has unrecorded LayeredFS files in kaiHEN's %016llx folder from an earlier session.",
                      dname, (unsigned long long)left_folder);
@@ -1410,6 +1583,12 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     } else {
         say("saves: the console's own (the game runs in place of itself; no slot chosen for that): nothing swapped\n");
     }
+    if (card_out && g->installed) {
+        snprintf(msg, size, "%s can't be started from here: its game card isn't in, or it isn't downloaded. Its mods are in place: "
+                 "close this title (HOME, then X), then start %s from HOME (or reopen nx2-flow to undo).", g->name, g->name);
+        result = 1;
+        goto end;
+    }
     if (card_out) {
         snprintf(msg, size, "%s is staged in place of %s. 1) Close this title (HOME, then X) before removing any game card. 2) Insert the "
                  "%s game card (or download it). 3) Start %s from HOME to launch %s (or reopen nx2-flow to undo).",
@@ -1425,6 +1604,13 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     } else {
         rc = appletRequestLaunchApplication(donor, NULL);
         say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
+    }
+    if (R_FAILED(rc) && g->installed) {
+        say("not started: its mods stay in place\n");
+        snprintf(msg, size, "%s could not be started automatically. Its mods are in place: close this title (HOME, then X), then "
+                 "start %s from HOME (or reopen nx2-flow to undo).", g->name, g->name);
+        result = 1;
+        goto end;
     }
     if (R_FAILED(rc)) {
         say("not started: the game stays in the donor's place\n");

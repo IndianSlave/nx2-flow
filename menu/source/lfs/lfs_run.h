@@ -54,6 +54,9 @@ typedef struct {
                             // not swapped): needs the module and kaiHEN 20261201; else, or when not set, swapped as before
     int svc_ok;             // the user was told the title doesn't allow services the game uses, and goes on
     unsigned gpu_mb;        // graphics memory (main.npdm's word 0x10) forced to this many MB; 0: the game's own
+    int installed;          // a title installed on the console, started as itself: only `mods` are laid over it (and the
+                            // slot in `self_saves` swapped in, if one is given). Nothing of `home` is used: no code or files
+                            // are moved, and it never runs in place of another title
 } LfsGame;
 
 /// What a start would do, told before it: the title it would run in place of and how its save compares. Nothing is moved.
@@ -101,6 +104,18 @@ int lfs_in_place(void);
 /// Whether the HEN on the card reads a RomFS image from a USB drive (the USB build of the nx2 fork).
 int lfs_hen_reads_usb(void);
 int lfs_hen_reads_net(void);
+/// The titles installed on the console or on a game card it knows, one per game (an enhanced edition by its 01 record): `each`
+/// is called for every one with its id, its kind (1 compatibility mode, 2 native, 3 an enhanced edition), where it is (1 on
+/// the console, 2 on a game card), its control data (0x4000 bytes; NULL when it can't be read) and its icon (a JPEG; NULL
+/// with 0 when it has none or `icons` says it isn't wanted for that id). `wants_icon` (or NULL: never) is asked first, since
+/// reading an icon is the slow part. The count, or -1 when the console's list can't be read.
+typedef void (*LfsInstalledEach)(void* ctx, uint64_t id, int kind, int where, const uint8_t* nacp, const uint8_t* icon, size_t icon_size);
+int lfs_installed(LfsInstalledEach each, int (*wants_icon)(void* ctx, uint64_t id), void* ctx);
+/// How many users have saved data of that title on the console (their account saves); -1 when the list can't be read.
+int lfs_console_saves(uint64_t title);
+/// A title's saved data on the console, each user's copied (read only: the console's is left as it is) into `to`, one folder
+/// per user as a slot of nx2-flow's has them. The users copied; -1 with `msg` when none could be, or not all of one.
+int lfs_copy_saves(uint64_t title, const char* to, char* msg, size_t size);
 /// (nx2-usb) Every title on the console, unfiltered: ids and names, at most `max`; -1 when the list can't be read.
 int lfs_all_titles(uint64_t* ids, char (*names)[80], int max);
 int lfs_titles(int kind, int aspace, uint64_t game, int self, uint64_t* ids, char (*names)[80], int max);

@@ -194,6 +194,19 @@ bool PcWifi(unsigned& strength) {
 bool HenReadsNet() {
     return !g_pretend_stock;
 }
+// (made-up titles: the preview has no console)
+std::vector<InstalledTitle> InstalledTitles() {
+    return {{0x0400F00000001000ull, 2, 1, "A native title", "Sample Studio", "1.2.0"},
+            {0x0100F00000002000ull, 1, 1, "An earlier console's title", "Sample Studio", "1.0.3"},
+            {0x0100F00000003000ull, 1, 2, "A game card's title", "Another Studio", "2.0.0"}};
+}
+int ConsoleSaves(std::uint64_t) {
+    return 1;
+}
+int CopyConsoleSaves(std::uint64_t, const std::string&, std::string& message) {
+    message = "Not on a PC.";
+    return -1;
+}
 std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int, int, std::uint64_t, bool) {
     return {{0x0400F00000001000ull, "A native title"}};
 }
@@ -733,6 +746,22 @@ int main(int argc, char** argv) {
         std::snprintf(name, sizeof name, "52-view-%d", k);
         scripts.Shot(name);
     }
+    // an installed title (the view the loop ends on): its options, and its saved data: the console's own, or a slot
+    scripts.Act("options", 30);
+    scripts.Shot("54-installed-options");
+    scripts.ToRow("Saved data", 10);
+    scripts.Press(Key('a'), 30);
+    scripts.Shot("55-installed-saves");
+    scripts.ToRow("Copy the console", 20);
+    g_typed = "console";
+    scripts.Press(Key('a'), 1); // (one frame: the one that says it is copying)
+    scripts.Shot("56-installed-copying");
+    scripts.Press({}, 30);
+    scripts.Shot("57-installed-copy-not-on-a-pc");
+    g_typed.clear();
+    scripts.Press(Key('a'), 30);
+    scripts.Press(Key('b'), 30);
+    scripts.Press(Key('b'), 30);
     scripts.Act("settings", 30);
     scripts.ToRow("Views and folders", 10);
     scripts.Press(Key('a'), 30);

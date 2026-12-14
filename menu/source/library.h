@@ -59,7 +59,8 @@ struct Game {
     ///           unpacked here or copied from a computer. It runs through LayeredFS only.
     ///   Homebrew  a homebrew program (an NRO), as the homebrew menu lists them: started instead of the menu
     ///   Group     a folder of a view (views.txt): its games and programs, opened with A
-    enum class Form { Nup, Nsp, Folder, Homebrew, Group };
+    // (Installed: a title installed on the console or on a game card, started as itself; its path is "installed:<id>")
+    enum class Form { Nup, Nsp, Folder, Homebrew, Group, Installed };
     Form form{Form::Nup};
     int kind{};                   // 1 a compatibility-mode game, 2 a native game, 3 an enhanced edition, 4 a 32-bit
                                   // compatibility-mode game; 0 not known yet.

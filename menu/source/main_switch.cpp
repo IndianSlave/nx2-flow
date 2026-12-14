@@ -8,6 +8,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -21,6 +22,7 @@
 #include "gpu.h"
 #include "sound.h"
 #include "lfs/lfs_run.h"
+#include "nup.h"
 #include "platform.h"
 #include "transfer.h"
 
@@ -408,6 +410,7 @@ static LfsGame GameOf(const LayeredStart& start) {
     g.sdsaves = start.sdsaves ? 1 : 0;
     g.svc_ok = start.svc_ok ? 1 : 0;
     g.gpu_mb = start.gpu_mb;
+    g.installed = start.installed ? 1 : 0;
     return g;
 }
 
@@ -561,6 +564,53 @@ std::vector<std::pair<std::string, std::string>> Users() {
     }
     accountExit();
     return out;
+}
+
+namespace {
+std::string IconCachePath(std::uint64_t id) {
+    char name[24];
+    std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(id));
+    return std::string{Flow::kCache} + "/" + name + ".jpg";
+}
+int WantsIcon(void*, uint64_t id) {
+    return Flow::Exists(IconCachePath(id)) ? 0 : 1;
+}
+void EachInstalled(void* ctx, uint64_t id, int kind, int where, const uint8_t* nacp, const uint8_t* icon, size_t icon_size) {
+    InstalledTitle t;
+    t.id = id, t.kind = kind, t.where = where;
+    if (nacp) {
+        Nup::FromNacp(std::vector<std::uint8_t>(nacp, nacp + 0x4000), t.title, t.publisher, t.version);
+    }
+    // (a JPEG: kept where a game folder's icon is kept, so the shelf draws it the same way)
+    if (icon && icon_size > 3 && icon[0] == 0xFF && icon[1] == 0xD8) {
+        Flow::MakeFolders(Flow::kCache);
+        const std::string path = Flow::OnCard(IconCachePath(id));
+        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+            const bool ok = std::fwrite(icon, 1, icon_size, f) == icon_size;
+            if (std::fclose(f) != 0 || !ok) {
+                std::remove(path.c_str());
+            }
+        }
+    }
+    static_cast<std::vector<InstalledTitle>*>(ctx)->push_back(std::move(t));
+}
+} // namespace
+
+std::vector<InstalledTitle> InstalledTitles() {
+    std::vector<InstalledTitle> out;
+    lfs_installed(EachInstalled, WantsIcon, &out);
+    return out;
+}
+
+int ConsoleSaves(std::uint64_t title) {
+    return lfs_console_saves(title);
+}
+
+int CopyConsoleSaves(std::uint64_t title, const std::string& card_folder, std::string& message) {
+    char msg[400] = {0};
+    const int n = lfs_copy_saves(title, Flow::OnCard(card_folder).c_str(), msg, sizeof msg);
+    message = msg;
+    return n;
 }
 
 std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int kind, int aspace, std::uint64_t game, bool self) {
@@ -743,9 +793,9 @@ bool FileThere(const char* path) {
 } // namespace
 
 int main(int, char**) {
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padConfigureInput(8, HidNpadStyleSet_NpadStandard);
     PadState pad;
-    padInitializeDefault(&pad);
+    padInitializeAny(&pad); // (any controller, as hbmenu: one that the console counts as player 2 or later too)
 
     Flow::SetCardRoot("sdmc:");
     auto canvas = std::make_unique<Canvas>();
