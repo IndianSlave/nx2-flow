@@ -334,6 +334,8 @@ void nx2_remote_stop(void) {
     kind = NONE_THERE;
 }
 
+int nx2_remote_net(void) { return worker_up && kind == NET; }
+
 static const char *inner(const char *path) { return nx2_remote_named(path) ? path + 4 : path; }
 
 int nx2_remote_open(const char *path, u64 *size) {

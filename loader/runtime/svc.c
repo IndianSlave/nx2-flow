@@ -9,6 +9,7 @@
 #include "spinlock.h"
 #include "preselected.h"
 #include "bcat_offline.h"
+#include "remote.h"
 
 static Nx2BcatState bcat_state;
 
@@ -925,7 +926,11 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     const int bytes = bytes_wanted(who, type, cmd);
     if (bytes) nx2_log("[ipc] %s (handle %x) type %u command %d:\n", who, (u64)h, (u64)type, (s64)(s32)cmd), bytes_said("asked", m);
     u8 asked[0x100];
-    const int asks_service = is_sm && cmd == 1, forced = asks_service && nx2_refuse[0] && listed(nx2_refuse, text);
+    // (A game read from a PC: the sockets are the loader's, registered for this program, and a second registration from the same
+    // program, the game's own nn::socket, had the console's network process end in a fatal error as the game was closed (2162-0002,
+    // 2026-12-14; with the stand-in, three closes of three went well). So the game gets the stand-in: the network is down.)
+    const int own_net = is_sm && cmd == 1 && nx2_remote_net() && starts(text, "bsd:");
+    const int asks_service = is_sm && cmd == 1, forced = asks_service && (own_net || (nx2_refuse[0] && listed(nx2_refuse, text)));
     for (u32 k = 0; asks_service && k < 0x100; k++) asked[k] = m[k];
 #if defined(__SWITCH2__) && defined(NX2_LOADER)
     int compat_applet = 0;
@@ -1153,7 +1158,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
             // (said plainly and no louder: an SDK asks for the fuller forms of a service first and settles for the plain one, so
             // most of these are nothing; the one a game ends on is named in its report, below)
             nx2_log("[ipc] sm: the service \"%s\" isn't given to the title this was started over (result 1015, not allowed)%s\n", text,
-                    forced ? ": made so by <folder>/refuse" : "");
+                    own_net ? ": the loader reads the game through it" : forced ? ": made so by <folder>/refuse" : "");
             u32 mine = 0;
             u8 refusal[0x100];  // (sm:'s own answer, kept: the looks at the service's family write over it)
             for (u32 k = 0; k < 0x100; k++) refusal[k] = m[k];

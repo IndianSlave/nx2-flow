@@ -12,6 +12,8 @@ const char *nx2_remote_card_home(void);
 int nx2_remote_start(const char *path);
 // The drive or the PC let go and the thread ended: before the loader goes back to the menu, which runs in this same process.
 void nx2_remote_stop(void);
+// 1: the game is read from a PC, so the program's one registration for sockets is the loader's (svc.c).
+int nx2_remote_net(void);
 
 // A file there (an image of parts, as romfs.bin may be, is one file): a number for it, or -1. Its size in *size.
 int nx2_remote_open(const char *path, u64 *size);

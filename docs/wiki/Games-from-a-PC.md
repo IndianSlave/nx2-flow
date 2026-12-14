@@ -103,6 +103,8 @@ What was measured, on one console and one computer:
 
 So:
 
+- **With the game loader, the game itself has no network** while it is read from a PC (local play, for example): the loader uses
+  the one connection the console gives a program. From the SD card or a USB drive it keeps its own.
 - **This is for games of the first Switch above all**: at these speeds they load as from their own card.
 - **Some Switch 2 games work**, loading slowly; they are made for storage that reads hundreds of MB/s, which no home
   network link to the console gives. Some may not work at all.
