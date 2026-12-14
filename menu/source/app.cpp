@@ -2311,10 +2311,11 @@ void App::BeginDump(bool layered) {
 // ---------------------------------------------------------------------------------------------
 // Starting a game
 
-// An NSP of a Switch game's (not a game card's dump, not a 32-bit game): the game loader can run it in place, with its update NSP
-// beside it, through the Switch 2's own code for Switch games (/nx2-flow/compat/, the console's keys). Experimental.
+// An NSP of a Switch game's, or a game card's dump (not a 32-bit game's): the game loader can run it in place, with its update NSP
+// beside it, through the Switch 2's own code for Switch games (/nx2-flow/compat/, the console's keys). A dump only once it is known
+// which game it holds (CardGames, with the keys).
 static bool NspByLoader(const Game& game) {
-    return game.form == Game::Form::Nsp && game.kind == 1 && !game.card_dump;
+    return game.form == Game::Form::Nsp && game.kind == 1 && (!game.card_dump || game.title_id);
 }
 // An unpacked game (a folder with exefs/main and romfs.bin, not a 32-bit game's): the game loader reads its files where they are.
 static bool FolderByLoader(const Game& game) {
@@ -2509,7 +2510,7 @@ Request App::StartGame(Game& game) {
     }
     if (game.form == Game::Form::Nsp) {  // (a Switch game's NSP, read in place: the console's keys and the compat code needed)
         if (!Exists(kKeys)) {
-            Notice(std::string{"Keys missing: "} + kKeys + " (the game loader opens the NSP with them)", true);
+            Notice(std::string{"Keys missing: "} + kKeys + " (the game loader opens the file with them)", true);
             return {};
         }
         if (!CompatReady(game)) {
@@ -4144,7 +4145,7 @@ std::vector<App::Row> App::SheetRows() {
                                  : game->Remote()
                                      ? "Read straight from where it is, with the game loader. For LayeredFS, copy it to the SD card."
                                  : game->form == Game::Form::Nsp
-                                     ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp file (and its update beside it) with the "
+                                     ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp or .xci file (and its update beside it) with the "
                                        "game loader, through the Switch 2's compatibility modules in /nx2-flow/compat/. The game loader way is "
                                        "experimental."
                                  : game->form == Game::Form::Folder && !LoaderDup(*game)
@@ -4152,7 +4153,7 @@ std::vector<App::Row> App::SheetRows() {
                                        "Switch game's through the Switch 2's compatibility modules in /nx2-flow/compat/). The game loader way "
                                        "is experimental for unpacked games."
                                  : game->form == Game::Form::Folder && LoaderDup(*game)->form == Game::Form::Nsp
-                                     ? "Run via kaiHEN LayeredFS, or with the game loader from the game's .nsp file beside this folder "
+                                     ? "Run via kaiHEN LayeredFS, or with the game loader from the game's own file beside this folder "
                                        "(experimental)."
                                      : "Run via kaiHEN LayeredFS (unpacks once) or straight from its file with the game loader.";
     if (!lfs.usable) {
