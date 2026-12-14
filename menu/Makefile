@@ -28,7 +28,7 @@ endif
 TARGET   := nx2-flow
 VERSION  := 0.7.5
 OUT      := out
-SOURCES  := app covers diagnostics images library nup transfer nup_health extract main_switch gpu style sound parts usb_switch pc_switch media
+SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
@@ -50,16 +50,20 @@ LDFLAGS  := -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(OUT)/$(TARGET).ma
 TOOLS    := $(DEVKITPRO)/tools/bin
 # The console's own C: a game started through kaiHEN's LayeredFS (source/lfs/, shared with nx2-layered), and the zstd that
 # unpacks a NUP file's game into a folder for it (the game loader's copy).
-ZSTD     := ../loader/third_party/zstd
+# (Zstandard 1.5.7, whole: its compressor writes the modules compat_extract.cpp takes out)
+ZSTD     := third_party/zstd
 ZSTD_C   := common/entropy_common common/error_private common/fse_decompress common/zstd_common common/xxhash \
-            decompress/huf_decompress decompress/zstd_ddict decompress/zstd_decompress decompress/zstd_decompress_block
+            decompress/huf_decompress decompress/zstd_ddict decompress/zstd_decompress decompress/zstd_decompress_block \
+            common/debug compress/fse_compress compress/hist compress/huf_compress compress/zstd_compress \
+            compress/zstd_compress_literals compress/zstd_compress_sequences compress/zstd_compress_superblock \
+            compress/zstd_double_fast compress/zstd_fast compress/zstd_lazy compress/zstd_ldm compress/zstd_opt compress/zstd_preSplit
 CFLAGS   := -g -O2 -Wall -ffunction-sections $(ARCH) $(DEFINES) $(INCLUDES) -std=gnu11 -DZSTD_DISABLE_ASM -DXXH_NAMESPACE=ZSTD_
 # The styles' JavaScript (style/): QuickJS-ng, MIT (third_party/quickjs, its LICENSE).
 QJS      := third_party/quickjs
 QJS_C    := quickjs libregexp libunicode dtoa
 # A USB drive (experimental): usb/, its reader, with FatFs (BSD-style, usb/fatfs/LICENSE.txt), read-only.
 USB_C    := usbms usbms_hs fatfs/ff fatfs/ffunicode
-OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/lfs_run.o $(foreach u,$(USB_C),$(OUT)/usb/$(u).o) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
+OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/lfs_run.o $(OUT)/compat_core.o $(foreach u,$(USB_C),$(OUT)/usb/$(u).o) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
 HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
 .DEFAULT_GOAL := all
 
@@ -73,6 +77,9 @@ source/styles_builtin.h: tools/embed_styles.py $(wildcard styles/*/*)
 
 $(OUT)/lfs_run.o: source/lfs/lfs_run.c $(wildcard source/lfs/*.h) | $(OUT)
 	$(CC) $(CFLAGS) -Wno-format-truncation -c $< -o $@
+
+$(OUT)/compat_core.o: source/compat_core.c source/compat_core.h | $(OUT)
+	$(CC) $(CFLAGS) -Wno-format-truncation -I$(ZSTD) -c $< -o $@
 
 $(OUT)/usb/fatfs/%.o: source/usb/fatfs/%.c source/usb/ffconf.h
 	mkdir -p $(dir $@)

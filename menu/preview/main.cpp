@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "compat_extract.h"
 #include "app.h"
 #include "platform.h"
 #include "transfer.h"
@@ -216,6 +217,17 @@ std::vector<std::pair<std::uint64_t, std::string>> DonorTitles(int, int, std::ui
 } // namespace Platform
 
 // (unpacking is the console's too: zstd and its AES)
+namespace CompatExtract {
+bool Start(std::string& error) {
+    error = "not on a PC";
+    return false;
+}
+State Look() {
+    return {};
+}
+void Clear() {}
+} // namespace CompatExtract
+
 namespace Extract {
 bool StartNup(const std::vector<Nup::Part>&, const std::string&, std::string& error) {
     error = "not on a PC";

@@ -16,6 +16,7 @@
 
 #include <sys/stat.h>
 
+#include "compat_extract.h"
 #include "covers.h"
 #include "media.h"
 #include "platform.h"
@@ -58,28 +59,34 @@ struct CfgOption {
     bool switch1_only;
 };
 constexpr CfgOption kCfgOptions[] = {
+    // (a help's part after a \x02 is its warning, drawn in the warnings' colours: DrawHelp)
     {kCatPerf, "framerate", "Frame rate", 3, {"", "unlocked", "120"}, {"Game's own", "Unlocked", "120 Hz (experimental)"},
-     "The game's frame rate from the start. Unlocked: as fast as it goes. 120 Hz: the screen is asked for 120 Hz too.", false},
+     "The game's frame rate from the start. Unlocked: as fast as the screen shows frames, 60 on a 60 Hz screen. 120 Hz: the screen is "
+     "asked for 120 Hz too, and it must be able to."
+     "\x02Many games count their time in frames: they run too fast, or misbehave. Set it back if this one does.", false},
     {kCatPerf, "boost", "CPU boost", 2, {"", "always"}, {"Game's own", "Always"},
-     "Always: a faster CPU all the time, not only while the game loads, but the console slows the GPU down for it. "
-     "Most games lose frames with it: leave it as the game has it unless the CPU is what holds the game back.", false},
+     "A faster CPU all the time, not only while the game loads."
+     "\x02The console slows the GPU down for it, so most games LOSE frames. Only for a game held back by the CPU.", false},
     {kCatPerf, "cores", "CPU cores", 2, {"", "wide"}, {"Three (as made)", "Six (wide)"},
-     "A Switch game is made for three cores. Six: its main thread keeps a core to itself and its other threads also run on "
-     "the Switch 2's cores 3 to 5, which may help a game that is slow on the CPU. The overlay switches it too (More CPU cores).",
-     true},
+     "A Switch game is made for three cores. Six: its main thread keeps a core to itself and its other threads also run on the Switch "
+     "2's cores 3 to 5. The overlay switches it too (More CPU cores)."
+     "\x02If the game doesn't start, or crashes, with Six, set it back to Three.", true},
     {kCatPerf, "mode", "Console mode", 3, {"", "handheld", "docked"}, {"Console's", "Handheld", "Docked"},
-     "What the game is told of the console's mode: handheld or docked, whatever the console is.", false},
-    {kCatPerf, "handheldboost", "Handheld boost", 2, {"", "on"}, {"Off", "On a charger"},
-     "In handheld with a charger, the speeds the console uses docked: a faster GPU, more heat. On the battery it does nothing: "
-     "the console would slow the CPU down to half. New: try it from the overlay first.", false},
+     "What the game is told of the console's mode, whatever the console is."
+     "\x02Docked while in handheld: the game draws more than the handheld speeds are made for. Expect fewer frames.", false},
+    {kCatPerf, "handheldboost", "Docked speeds in handheld", 2, {"", "on"}, {"Off", "On a charger"},
+     "In handheld on a charger, the speeds the console uses docked: a faster GPU. It does nothing docked or on the battery, and it "
+     "isn't Nintendo's Handheld Mode Boost."
+     "\x02More heat, and the charger may not keep the battery up.", false},
     {kCatPerf, "fsr", "FSR 1 (sharper picture)", 4, {"", "on", "sharper", "none"}, {"Off", "On", "On, sharper", "Off, no memory kept"},
      "AMD's FSR 1 on the finished picture: a game that shows 720p is made 1080p and sharpened, one at 1080p is sharpened only. "
      "It costs some GPU. The overlay switches it too; the last choice gives the game the 16 MB it keeps ready.", true},
     {kCatPerf, "compat_memory", "Compat memory", 3, {"", "2048", "1536"}, {"Automatic (up to 3072 MB)", "2048 MB", "1536 MB"},
-     "Memory kept for the Switch 2's Switch graphics code. Less gives the game more, for heavy texture mods; it adds no frames. "
-     "Warning: too little may cause broken graphics or a crash, even hours into a game: save often. Set at the start only.", true},
+     "Memory kept for the Switch 2's Switch graphics code. Less gives the game more, for heavy texture mods; it adds no frames."
+     "\x02Too little may break the graphics or CRASH the game, even hours into it: save often.", true},
     {kCatPerf, "vrr", "Variable refresh (VRR)", 3, {"", "on", "off"}, {"Unchanged", "On", "Off"},
-     "The screen's variable refresh while the game runs.", false},
+     "The screen's variable refresh while the game runs."
+     "\x02Some screens flicker with it when the frame rate jumps: set it to Off then.", false},
     {kCatOverlay, "fps", "Frame rate panel", 2, {"", "on"}, {"Off", "On"},
      "Shows the panel with the frame rate at the top left from the start.", false},
     {kCatOverlay, "panelshown", "Panel on the screen", 2, {"", "off"}, {"Shown", "Hidden"},
@@ -242,12 +249,56 @@ static std::string folder_of_set(const Game& game, const std::string& set) {
 constexpr int kSheetModItem = 200;  // (a row for each mod set: kSheetModItem + its place in mod_sets)
 constexpr int kSheetSdSaves = 150;  // (the game's saves straight on the card, or swapped with the title's)
 constexpr int kSheetStandin = 151;  // (the service stand-in module, put in the game's code or not)
+constexpr int kSheetLanguage = 153;  // (the language the game is told of, game.cfg's language=; the game loader)
+constexpr int kSheetDlc = 154;       // (its add-on content, given to it or not)
+constexpr int kSheetPerfReset = 155; // (the performance options back to their defaults)
 constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: the game's own, or forced; LayeredFS)
 // (Graphics memory, forced: the numbers offered, in MB; 0 the game's own)
 constexpr int kGpuChoices[] = {0, 32, 48, 64, 96, 128, 192, 256, 384, 512};
 int GpuForced(const std::string& said) {
     const int mb = std::atoi(said.c_str());
     return mb > 0 && mb <= 4096 ? mb : 0;
+}
+// The languages offered for Game language (menu.cfg's language=, a game's own in its game.cfg): the console's language codes. Only
+// the game loader answers the game's question of its language, so only its starts follow this. (From pull request #120.)
+struct GameLanguage {
+    const char* code;
+    const char* name;
+};
+constexpr GameLanguage kGameLanguages[] = {
+    {"", "Default"},      // (a game's own row only: it follows Settings)
+    {"system", "System"}, // (the host game's own answer)
+    {"ja", "Japanese"},
+    {"en-US", "English (US)"},
+    {"en-GB", "English (UK)"},
+    {"fr", "French"},
+    {"fr-CA", "French (Canada)"},
+    {"de", "German"},
+    {"it", "Italian"},
+    {"es", "Spanish"},
+    {"es-419", "Spanish (Latin America)"},
+    {"nl", "Dutch"},
+    {"pt", "Portuguese"},
+    {"pt-BR", "Portuguese (Brazil)"},
+    {"ru", "Russian"},
+    {"ko", "Korean"},
+    {"zh-Hans", "Chinese (Simplified)"},
+    {"zh-Hant", "Chinese (Traditional)"},
+};
+constexpr int kGameLanguageCount = static_cast<int>(sizeof kGameLanguages / sizeof *kGameLanguages);
+// Where a language= is in the list; -1 for one put in by hand that isn't there.
+static int GameLanguageAt(const std::string& said) {
+    for (int k = 0; k < kGameLanguageCount; ++k) {
+        if (said == kGameLanguages[k].code) {
+            return k;
+        }
+    }
+    return -1;
+}
+// The menu's own choice, named: nothing said is the host game's answer.
+static std::string GameLanguageName(const std::string& said) {
+    const int at = said.empty() ? 1 : GameLanguageAt(said);
+    return at >= 0 ? std::string{kGameLanguages[at].name} : said;
 }
 // The service stand-in (game.cfg's standin=on|off): on by default (since the module loads in native games too: tried with
 // several, 2026-12-01), and to be turned off for a game that closes as it starts. Never for a 32-bit game (the module is
@@ -275,7 +326,7 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
-enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
+enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
                   kSetOverlayKeys, kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
@@ -287,6 +338,8 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatSources,  // kSetSource
     kSetCatSources,  // kSetSources
     kSetCatStart,    // kSetStart
+    kSetCatStart,    // kSetStart1
+    kSetCatStart,    // kSetLanguage
     kSetCatStart,    // kSetWhole
     kSetCatLook,     // kSetShelf
     kSetCatLook,     // kSetCovers
@@ -623,6 +676,8 @@ void App::LoadSettings() {
         list = comma == std::string::npos ? std::string{} : list.substr(comma + 1);
     }
     start_layered = Value(cfg, "start") != "loader";
+    start1_layered = Value(cfg, "start_switch") == "layered";
+    game_language = Value(cfg, "language");
     source_usb = Value(cfg, "source") == "usb";
     source_pc = Value(cfg, "source") == "pc";
     pc_host = Value(cfg, "pc_host");
@@ -667,6 +722,12 @@ void App::SaveSettings() {
     Settings cfg = ReadSettings(kMenuCfg); // (a key this version doesn't know is kept)
     cfg["games"] = games_folder;
     cfg["start"] = start_layered ? "layered" : "loader";
+    cfg["start_switch"] = start1_layered ? "layered" : "loader";
+    if (game_language.empty() || game_language == "system") {
+        cfg.erase("language");
+    } else {
+        cfg["language"] = game_language;
+    }
     cfg["source"] = source_pc ? "pc" : source_usb ? "usb" : "sd";
     cfg["pc_host"] = pc_host;
     if (sources_known) {
@@ -1408,6 +1469,25 @@ Request App::Update(const Input& in, float dt) {
 Request App::UpdateInner(const Input& in, float dt) {
     time += dt;
     last_dt = dt;
+    if (compat_running) { // (the Switch modules being taken out: nothing else until then)
+        const CompatExtract::State now = CompatExtract::Look();
+        if (!now.finished) {
+            busy = "Getting the Switch modules ready... " + std::to_string(now.percent) + "%";
+            return {};
+        }
+        compat_running = false;
+        busy.clear();
+        CompatExtract::Clear();
+        if (now.error.empty()) {
+            PutQuestion(Ask::Told, "Switch modules ready",
+                        "The three modules the game loader needs for Switch games were not on the card. nx2-flow took them out of your console's "
+                        "memory, checked them and put them in /nx2-flow/compat/. It won't be needed again. Now start the game once more.",
+                        "OK", "Back", false);
+        } else {
+            PutQuestion(Ask::NoCompat, "Switch modules not written", "They couldn't be put on the card: " + now.error + ".", "", "Back", true);
+        }
+        return {};
+    }
     // the pointer: shown while it is used, hidden after a while still or when the pad is used
     if (in.pointer && (in.px != pointer_x || in.py != pointer_y || in.click || in.right_click || in.wheel)) {
         pointer_on = true;
@@ -2201,7 +2281,43 @@ bool App::StartsLayered(const Game& game) const {
         return true;
     }
     const std::string said = game.id.empty() ? std::string{} : Value(ReadSettings(game.Folder() + "/game.cfg"), "start");
-    return said.empty() ? start_layered : said == "layered";
+    return said.empty() ? DefaultLayered(game) : said == "layered";
+}
+
+// How a game starts when its options don't say: a Switch game with the game loader, a Switch 2 game through LayeredFS, unless
+// Settings say otherwise. (A 32-bit Switch game only has LayeredFS: ByLoader.)
+bool App::DefaultLayered(const Game& game) const {
+    return IsSwitch1(game) ? start1_layered : start_layered;
+}
+
+// The console's modules for Switch games, which the game loader needs for one. Not on the card: taken out of this program's own
+// memory when the menu was opened over a Switch game (the only place the console puts them), else how to do it is said.
+bool App::CompatReady(const Game&) {
+    if (std::all_of(std::begin(kCompatFiles), std::end(kCompatFiles), [](const char* file) { return Exists(file); })) {
+        return true;
+    }
+    if (ClassifyHost(host) == HostKind::Switch1Title) {
+        std::string error;
+        if (CompatExtract::Start(error)) {
+            compat_running = true;
+            busy = "Getting the Switch modules ready...";
+            return false;
+        }
+        PutQuestion(Ask::NoCompat, "Switch modules not found",
+                    "The game loader runs Switch games with three modules of your own console. They couldn't be taken out: " + error + ".",
+                    "", "Back", true);
+    } else {
+        PutQuestion(Ask::NoCompat, "Switch modules needed (only once)",
+                    "The game loader runs Switch games with three modules of your own console, which it only loads with a SWITCH game. "
+                    "Now nx2-flow is open over a Switch 2 game. Close it (HOME, X), start any Switch game holding R, open nx2-flow there and start "
+                    "this game again: nx2-flow takes the modules out and keeps them on the card. nx2-compat-extract.nro, run the same way, "
+                    "does it too.",
+                    "", "Back", true);
+    }
+    if (lfs.usable) {
+        ask_x = "Use LayeredFS";
+    }
+    return false;
 }
 
 Request App::StartGame(Game& game) {
@@ -2279,11 +2395,8 @@ Request App::StartGame(Game& game) {
             Notice(std::string{"Keys missing: "} + kKeys + " (the game loader opens the NSP with them)", true);
             return {};
         }
-        for (const char* file : kCompatFiles) {
-            if (!Exists(file)) {
-                Notice(std::string{"Switch compatibility modules missing: "} + file, true);
-                return {};
-            }
+        if (!CompatReady(game)) {
+            return {};
         }
         Finish();
         return BuildLaunchRequest(game);
@@ -2294,13 +2407,8 @@ Request App::StartGame(Game& game) {
                                          : "The PC's games are still being read: try again in a moment", true);
             return {};
         }
-        if ((game.title_id >> 56) == 0x01) {
-            for (const char* file : kCompatFiles) {
-                if (!Exists(file)) {
-                    Notice(std::string{"Switch compatibility modules missing: "} + file, true);
-                    return {};
-                }
-            }
+        if ((game.title_id >> 56) == 0x01 && !CompatReady(game)) {
+            return {};
         }
         Finish();
         return BuildLaunchRequest(game);
@@ -2686,7 +2794,7 @@ void App::AskUnpack(const Game& game) {
                     (keep ? (card && unpack_games > 1 ? " (source multi-game XCI is kept)."
                                                       : " (source " + what + " is kept per Extraction settings).")
                           : " and deletes the source " + what +
-                                (nsp || card ? " afterward." : " afterward (NUP DLC is not extracted).")) +
+                                (nsp || card ? " afterward." : " afterward, its DLC too.")) +
                     in_parts,
                 "Unpack", "Back");
 }
@@ -3431,6 +3539,16 @@ Request App::UpdateAsk(const Input& in) {
     if (in.x && !ask_x.empty()) {
         const Ask what = ask;
         ask = Ask::None;
+        if (what == Ask::NoCompat) {
+            if (Game* game = Selected()) { // (this game through LayeredFS from now on: its option says it)
+                Settings cfg = ReadSettings(game->Folder() + "/game.cfg");
+                cfg["start"] = "layered";
+                MakeFolders(game->Folder());
+                WriteSettings(game->Folder() + "/game.cfg", cfg);
+                return StartGame(*game);
+            }
+            return {};
+        }
         if (what == Ask::Dump) {
             BeginDump(true);
             return {};
@@ -3662,6 +3780,7 @@ Request App::UpdateAsk(const Input& in) {
         game_cfg["overlay"] = "on";
         WriteGameCfg();
         break;
+    case Ask::NoCompat:
     case Ask::Told:
     case Ask::BitsSure:
     case Ask::DeleteFileSure:
@@ -3875,7 +3994,7 @@ std::vector<App::Row> App::SheetRows() {
     const bool only_layered = !ByLoader(*game);
     const std::string said = Value(game_cfg, "start");
     std::string start = only_layered      ? "LayeredFS"
-                        : said.empty()    ? std::string{"Default ("} + (start_layered ? "LayeredFS)" : "Game loader)")
+                        : said.empty()    ? std::string{"Default ("} + (DefaultLayered(*game) ? "LayeredFS)" : "Game loader)")
                         : said == "layered" ? "LayeredFS"
                                             : "Game loader";
     std::string start_help = only_layered
@@ -3937,6 +4056,12 @@ std::vector<App::Row> App::SheetRows() {
             {"Whole RomFS",
              whole.empty() ? std::string{"Default ("} + (whole_romfs ? "On)" : "Off)") : whole == "on" ? "On" : "Off", kWholeHelp, true});
     } else {
+        const std::string lang = Value(game_cfg, "language");
+        add(kCatStart, kSheetLanguage,
+            {"Game language", lang.empty() ? "Default (" + GameLanguageName(game_language) + ")" : GameLanguageName(lang),
+             "The language this game is told the console has. Default: the one in Settings. System: what the game nx2-flow is open over "
+             "answers. The game must have the language.",
+             true});
         // (the game loader's overlay: on by default for a Switch game, off for a Switch 2 game's)
         const bool s1 = !IsSwitch2(*game) || Exists(folder + "/compat");
         const std::string ov = Value(game_cfg, "overlay");
@@ -3947,13 +4072,20 @@ std::vector<App::Row> App::SheetRows() {
                 add(kCatPerf, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], o.help, true});
             }
         }
+        add(kCatPerf, kSheetPerfReset,
+            {"Restore defaults", "A",
+             std::string{"All the options of this page back to their defaults. Nothing else of the game is changed."} +
+                 (s1 ? "" : "\x02Switch 2 games: few have been tried with these options. Change one at a time, and come back here if the game "
+                            "misbehaves.")});
         add(kCatOverlay, kSheetOverlay,
             {"Overlay",
              ov.empty() ? std::string{"Default ("} + (s1 ? "On)" : "Off)") : ov == "on" ? "On" : "Off",
              s1 ? "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. On by default "
                   "for Switch games."
                 : "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. Off by default "
-                  "for Switch 2 games: not yet tried with them, and it takes " + std::to_string(kOverlayMb) + " MB of the game's memory.",
+                  "for Switch 2 games."
+                  "\x02It takes " + std::to_string(kOverlayMb) + " MB of the game's own memory: a game with little to spare may stutter or "
+                  "close. Set it back to Off if it does.",
              true});
         // (the panel's choices, while the overlay is on: off, it shows nothing)
         if (ov == "on" || (ov.empty() && s1)) {
@@ -3965,6 +4097,16 @@ std::vector<App::Row> App::SheetRows() {
                 }
             }
         }
+    }
+    if (!layered || game_kind != 4) {
+        // (given by the game loader, or through LayeredFS by the stand-in module)
+        const bool dlc_on = Value(game_cfg, layered ? "aoc" : "dlc") != "off";
+        add(kCatStart, kSheetDlc,
+            {"Add-on content (DLC)", layered && !standin_now ? "The donor title's" : dlc_on ? "On" : "Off",
+             layered ? "Gives the game the DLC unpacked in its folder (aoc/), through the Service stand-in. Off: it sees the donor title's DLC, if "
+                       "that has any."
+                     : "Gives the game the DLC in its own file, or beside it. Off: it is told it has none.",
+             !layered || standin_now});
     }
     {
         // (the button of the page: A on it, or + anywhere in the options, starts the game)
@@ -4142,6 +4284,47 @@ void App::ChangeSheet(int row, int dir, bool press) {
             game_cfg["gpu"] = std::to_string(to);
         } else {
             game_cfg.erase("gpu");
+        }
+        WriteGameCfg();
+        return;
+    }
+    if (row == kSheetPerfReset) {
+        if (!press) {
+            return;
+        }
+        bool any = false;
+        for (const CfgOption& o : kCfgOptions) {
+            if (o.cat == kCatPerf) {
+                any = game_cfg.erase(o.key) != 0 || any;
+            }
+        }
+        if (any) {
+            WriteGameCfg();
+        }
+        Notice(any ? "Performance options back to their defaults" : "The performance options are the defaults already");
+        return;
+    }
+    if (row == kSheetDlc) {
+        const bool layered = StartsLayered(*game);
+        if (layered && !standin_on(Value(game_cfg, "standin"), game->kind ? game->kind : 1)) {
+            return;
+        }
+        const char* key = layered ? "aoc" : "dlc";
+        if (Value(game_cfg, key) == "off") {
+            game_cfg.erase(key);
+        } else {
+            game_cfg[key] = "off";
+        }
+        WriteGameCfg();
+        return;
+    }
+    if (row == kSheetLanguage) {
+        const int now = std::max(0, GameLanguageAt(Value(game_cfg, "language")));
+        const int to = (now + (dir < 0 ? kGameLanguageCount - 1 : 1)) % kGameLanguageCount;
+        if (to) {
+            game_cfg["language"] = kGameLanguages[to].code;
+        } else {
+            game_cfg.erase("language");
         }
         WriteGameCfg();
         return;
@@ -4372,7 +4555,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         const bool s1 = !IsSwitch2(*game) || Exists(game->Folder() + "/compat");
         if (!s1 && at == 1) {  // (on, for a Switch 2 game: asked first, with what its last run says of its memory)
             PutQuestion(Ask::OverlaySure, "Overlay on a Switch 2 game?",
-                        "Not yet tried with Switch 2 games. " + OverlayRisk(*game) + " You can turn it off here again.", "Turn on",
+                        OverlayRisk(*game) + " You can turn it off here again.", "Turn on",
                         "Back", true);
             break;
         }
@@ -5172,12 +5355,20 @@ std::vector<App::Row> App::SettingsRows() {
                     "Games from a USB drive, or from a PC on the same network that serves them with the nx2-flow companion: "
                     "each turned on or off, their speed and the PC's address. A to open.",
                     false});
-    std::string start_help = "Default launch method for .nup games. LayeredFS: in place of an installed title (the NUP is unpacked once, then deleted). "
-                             "Game loader: straight from the .nup file.";
+    std::string start_help = "How Switch 2 games start unless their own options say otherwise. LayeredFS: in place of an installed title (a NUP is "
+                             "unpacked once). Game loader: straight from the file or folder.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
-    rows.push_back({"Start games", start_layered ? "LayeredFS" : "Game loader", start_help, true});
+    rows.push_back({"Switch 2 games", start_layered ? "LayeredFS" : "Game loader", start_help, true});
+    rows.push_back({"Switch games", start1_layered ? "LayeredFS" : "Game loader",
+                    "How Switch games start unless their own options say otherwise. Game loader: from the NSP, XCI or folder as it is, with the "
+                    "overlay and the performance options. 32-bit games always start through LayeredFS.",
+                    true});
+    rows.push_back({"Game language", GameLanguageName(game_language),
+                    "The language games are told the console has, with the game loader, unless a game's own options say another. System: what "
+                    "the game nx2-flow is open over answers. The game must have the language.",
+                    true});
     rows.push_back({"Whole RomFS", whole_romfs ? "On" : "Off", kWholeHelp, true});
     rows.push_back({"Style", styles.empty() ? std::string{"-"} : CurStyle().name,
                     "Library layout and theme. Press A to manage styles or export one to /nx2-flow/styles/.", true});
@@ -5318,6 +5509,17 @@ void App::ChangeSetting(int row, int dir, bool press) {
     case kSetStart:
         start_layered = !start_layered;
         break;
+    case kSetStart1:
+        start1_layered = !start1_layered;
+        break;
+    case kSetLanguage: {
+        // (the entries from System on: Default is for a game's own row)
+        const int n = kGameLanguageCount - 1;
+        const int now = game_language.empty() ? 1 : std::max(1, GameLanguageAt(game_language));
+        const int to = 1 + ((now - 1) + (dir < 0 ? n - 1 : 1)) % n;
+        game_language = to == 1 ? std::string{} : std::string{kGameLanguages[to].code};
+        break;
+    }
     case kSetWhole:
         whole_romfs = !whole_romfs;
         break;
@@ -8770,10 +8972,33 @@ void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows,
     }
 }
 
+// A help text's height: its lines, and those of its warning (what follows a \x02) in their box.
+int App::HelpHeight(const std::string& text, int w) {
+    const std::size_t at = text.find('\x02');
+    int h = static_cast<int>(WrapLines(font, text.substr(0, at), 16, w).size()) * 21;
+    if (at != std::string::npos) {
+        h += 14 + static_cast<int>(WrapLines(font, text.substr(at + 1), 16, w - 56).size()) * 21;
+    }
+    return h;
+}
+
 void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text) {
-    for (const std::string& line : WrapLines(font, text, 16, w)) {
+    const std::size_t at = text.find('\x02');
+    for (const std::string& line : WrapLines(font, text.substr(0, at), 16, w)) {
         font.Draw(c, x, y, line, 16, kColTextDim);
         y += 21;
+    }
+    if (at != std::string::npos) {
+        const std::vector<std::string> lines = WrapLines(font, text.substr(at + 1), 16, w - 56);
+        const int h = static_cast<int>(lines.size()) * 21 + 14;
+        y -= 10;
+        c.FillRoundRect(x - 6, y, w + 12, h, 8, kColWarnBg);
+        DrawIcon(c, Icon::Warning, x + 16.0f, y + h / 2.0f, 22.0f, kColWarnText);
+        y += 22;
+        for (const std::string& line : lines) {
+            font.Draw(c, x + 40, y, line, 16, kColWarnText);
+            y += 21;
+        }
     }
 }
 
@@ -8923,7 +9148,12 @@ void App::DrawSheet(Canvas& c) {
     const bool facts_shown = sheet_cat == kCatTrouble;
     const int button_y = y + h - 16 - kRowH;
     const int bottom = button ? button_y - 6 : facts_shown ? y + h - 124 : y + h - 14;
-    const int visible = std::max(2, (bottom - top - 58) / (kRowH + kRowGap));
+    // (room under the list for the page's longest help, so that the list keeps its size as the focus moves)
+    int help_room = 46;
+    for (const Row& row : list) {
+        help_room = std::max(help_room, HelpHeight(row.help, rw - 12));
+    }
+    const int visible = std::max(3, (bottom - top - help_room - 12) / (kRowH + kRowGap));
     const int cursor = sheet_on_cats ? -1 : sheet_cursor;
     const bool on_button = button && cursor >= static_cast<int>(list.size());
     DrawRows(c, rx, top, rw, list, on_button ? -1 : cursor, visible);

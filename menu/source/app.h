@@ -101,7 +101,7 @@ private:
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
-                     RestoreBackup, DeleteBackup, RestoreAside };
+                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat };
 
     struct Row {
         std::string label;
@@ -147,6 +147,8 @@ private:
     // Starting a game through kaiHEN's LayeredFS, and unpacking one for it.
     /// Whether the game is to start through LayeredFS (its settings, else the menu's; a game folder and an NSP always are).
     bool StartsLayered(const Game& game) const;
+    bool DefaultLayered(const Game& game) const;
+    bool CompatReady(const Game& game);
     /// A press of A on the shelf: the game started, or what it needs first asked.
     Request StartGame(Game& game);
     Platform::LayeredStart LayeredFor(const Game& game) const;
@@ -298,6 +300,7 @@ private:
     void DrawBusy(SwitchFrontend::Ui::Canvas& c);
     /// `visible`: how many rows fit; more than that scroll, the focused one kept in sight.
     void DrawRows(SwitchFrontend::Ui::Canvas& c, int x, int y, int w, const std::vector<Row>& rows, int cursor, int visible = 0);
+    int HelpHeight(const std::string& text, int w);
     void DrawHelp(SwitchFrontend::Ui::Canvas& c, int x, int y, int w, const std::string& text);
     /// `primary`: which of them is the action to use, drawn in the accent colour (-1: none).
     void DrawHints(SwitchFrontend::Ui::Canvas& c, const std::vector<std::pair<const char*, const char*>>& hints, int primary = -1);
@@ -577,7 +580,10 @@ private:
 
     // kaiHEN's LayeredFS (asked once at startup), and menu.cfg's "start": games start through it, or with the game loader.
     Platform::LayeredSupport lfs;
-    bool start_layered{true};
+    bool start_layered{true};  // (Switch 2 games)
+    bool start1_layered{};     // (Switch games: menu.cfg's "start_switch")
+    std::string game_language; // (menu.cfg's "language", a console language code; empty: the host game's own answer)
+    bool compat_running{};     // (the Switch modules being taken out: compat_extract.h)
     // menu.cfg's "whole": a game started through LayeredFS gets romfs.whole (its romfs.bin served as the whole RomFS, by a kaiHEN
     // fork) unless its game.cfg says otherwise. On unless it says "off" (nx2-layered's default too).
     bool whole_romfs{true};
