@@ -55,8 +55,9 @@ What the companion's server does, and doesn't:
 
 ## 2. On the console: Games from PC
 
-Open **Settings** (the gear on the shelf), go down to **Games from**, the second row, and press **Right** until it says
-**PC (network)**.
+Open **Settings** (the gear on the shelf), choose the **USB drive and PC** category, turn **PC on the network** on (the
+menu also asks this the first time a version with it starts), then press **Right** on **Games from** until it says
+**PC (network)**. **Y** anywhere in Settings goes to the next source too.
 
 ![Settings: Games from, on PC](images/games-from-pc.png)
 

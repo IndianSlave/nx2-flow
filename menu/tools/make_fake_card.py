@@ -138,7 +138,7 @@ def main():
     # (the pretend game card's own picture too: the preview's launch screen opens on it)
     picture(11, (1280, 720), "A game card's title").save(os.path.join(card, 'nx2-flow', 'backgrounds', '0100f00000003000.jpg'), quality=85)
     # (the previews walk through the styles from the first of the list, which is not the one the menu starts with)
-    open(os.path.join(card, 'nx2-flow', 'menu.cfg'), 'w', newline='\n').write('style=Coverflow\n')
+    open(os.path.join(card, 'nx2-flow', 'menu.cfg'), 'w', newline='\n').write('style=Coverflow\nusb=on\nnetwork=on\n')
     open(os.path.join(games, 'not a container.nup'), 'wb').write(b'this is not a NUP container' * 8)
     # an NSP in two parts (its ticket's name gives its title id) and a game card's dump, for the extraction screen
     tik = b'0100f000000020000000000000000000.tik\0'

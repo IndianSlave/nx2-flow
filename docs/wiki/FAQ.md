@@ -53,14 +53,15 @@ duplicates** lists them all, to delete at once. See [Settings](Settings.md#check
 
 ### Can I play games from a USB drive, or from my computer?
 
-From 0.7.0 (a pre-release), yes: **Settings > Games from**. It is **highly experimental and at your own risk**, and it
+From 0.7.0 (a pre-release), yes: **Settings > USB drive and PC** (turn one on, then **Games from**). It is **highly experimental and at your own risk**, and it
 needs the nx2 fork's kaiHEN files (two files, in a zip with the release). See
 [Games from a USB drive](Games-from-a-USB-drive.md) and [Games from a PC](Games-from-a-PC.md). It suits games of the first
 Switch above all; some Switch 2 games work, loading slowly.
 
 ### "Games from" won't change to USB drive or PC.
 
-The kaiHEN on the card reads games from the SD card only: the nx2 fork's two files (`/kaihen/bin/hen/main` and
+First, turn it on: **Settings > USB drive and PC**, **USB drive** or **PC on the network**. Games from passes over the ones
+that are off. If it is on, the kaiHEN on the card reads games from the SD card only: the nx2 fork's two files (`/kaihen/bin/hen/main` and
 `/kaihen/bin/ro/main`) aren't both there, or the console wasn't restarted since they were copied. The menu works as
 before from the SD card. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed).
 

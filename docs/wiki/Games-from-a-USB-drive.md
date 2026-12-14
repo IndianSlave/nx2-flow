@@ -70,7 +70,8 @@ companion writes it so). The folders are looked for at the drive's root and a fe
 
 ## Turning it on
 
-Open **Settings** (the gear on the shelf) and go down to **Games from**, the second row.
+Open **Settings** (the gear on the shelf), choose the **USB drive and PC** category, and turn **USB drive** on (the
+menu also asks this the first time a version with it starts). Then go to **Games from**.
 
 ![Settings: Games from, on SD card](images/games-from-sd.png)
 

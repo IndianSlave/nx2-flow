@@ -90,10 +90,13 @@ public:
     }
     /// Focuses the first row matching `label` (exact or prefix) in the active list screen (the PC's previews).
     bool SelectRow(std::string_view label);
+    /// Settings > USB drive and PC: which of them may be read games from. `welcome`: asked as the menu first starts (a
+    /// version that hadn't asked yet), with a Continue.
+    void OpenSources(bool welcome);
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -250,7 +253,11 @@ private:
     std::vector<Row> SheetRows();
     std::vector<Row> AdvancedRows();
     std::vector<Row> SaveRows();
-    std::vector<Row> SettingsRows();
+    std::vector<Row> SettingsRows(); // (every category's; a row's id: SettingRow, or kSetSourceRow + SourceRow)
+    std::vector<Row> SettingsPage(); // (the category shown)
+    std::vector<int> SettingsCats();
+    void StepSettingsCat(int dir);
+    void OpenSettings();
     void ChangeSheet(int row, int dir, bool press);
     void ChangeAdvanced(int row, int dir);
     void ChangeSetting(int row, int dir, bool press);
@@ -361,6 +368,18 @@ private:
     void SetSource(int which, int step = 1);
     /// Whether games can be run from there with the kaiHEN on the card (the nx2 fork's, for a USB drive or a PC).
     bool SourceAllowed(int which) const;
+    // Which sources are turned on (menu.cfg's usb and network): the others are passed over by Games from. The SD card is
+    // always on. sources_known: menu.cfg says (else the menu asks, as it starts).
+    bool use_usb{}, use_net{}, sources_known{}, sources_welcome{};
+    int sources_cursor{};
+    bool SourceOn(int which) const { return which == 0 || (which == 1 ? use_usb : use_net); }
+    /// The next source turned on, either way (R in the settings, the shelf's source button); said when there is none.
+    void CycleSource(int dir);
+    std::string SourcesText() const;
+    std::vector<Row> SourcesRows();
+    void ChangeSources(int id, int dir, bool press);
+    void UpdateSources(const Input& in);
+    void DrawSources(SwitchFrontend::Ui::Canvas& c);
     int style{};                 // (its index in styles)
     std::string style_wanted;    // (menu.cfg's, until the styles are read)
     std::set<std::string> styles_off; // (the ids L and R don't go through)
@@ -520,7 +539,9 @@ private:
     Nup::HealthReport health_report;
 
     // The settings page and its folder picker.
-    int settings_cursor{};
+    int settings_cursor{};       // (in the category shown)
+    int settings_cat{};
+    bool settings_on_cats{};     // (the focus on the categories, at the left)
     std::string picker_path;
     std::vector<std::string> picker_folders;
     int picker_nups{}; // The games in the folder shown.

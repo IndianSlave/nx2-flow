@@ -260,9 +260,41 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 }
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
-enum SettingRow { kSetFolder, kSetSource, kSetUsbSpeed, kSetPcHost, kSetStart, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
+enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
+enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
-                  kSetOverlayKeys };
+                  kSetOverlayKeys, kSetRowCount };
+constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
+// The settings' categories, and where each row is
+enum SetCat { kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatLook, kSetCatSound, kSetCatTransfer, kSetCatCount };
+constexpr const char* kSetCatNames[kSetCatCount] = {"Library", "USB drive and PC", "Starting games", "Look", "Sound", "Transfer"};
+constexpr int kSetCatOf[kSetRowCount] = {
+    kSetCatLibrary,  // kSetFolder
+    kSetCatSources,  // kSetSource
+    kSetCatSources,  // kSetSources
+    kSetCatStart,    // kSetStart
+    kSetCatStart,    // kSetWhole
+    kSetCatLook,     // kSetShelf
+    kSetCatLook,     // kSetCovers
+    kSetCatLook,     // kSetCases
+    kSetCatLook,     // kSetTheme
+    kSetCatLibrary,  // kSetDownload
+    kSetCatTransfer, // kSetTransfer
+    kSetCatTransfer, // kSetCap
+    kSetCatLibrary,  // kSetRescan
+    kSetCatLibrary,  // kSetDups
+    kSetCatLibrary,  // kSetFiles
+    kSetCatLook,     // kSetRenderer
+    kSetCatLook,     // kSetFps
+    kSetCatLook,     // kSetEndless
+    kSetCatLibrary,  // kSetViews
+    kSetCatLibrary,  // kSetDump
+    kSetCatSound,    // kSetSounds
+    kSetCatSound,    // kSetMusic
+    kSetCatLook,     // kSetLabels
+    kSetCatStart,    // kSetProgress
+    kSetCatStart,    // kSetOverlayKeys
+};
 
 // The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
 // loader reads, loader/runtime/game.c), what they are called on screen, and the controller's bit for each.
@@ -529,6 +561,9 @@ void App::Start() {
     }
     NoteCard(true);
     ResumeCut();
+    if (!sources_known) {
+        OpenSources(true); // (asked once: where the games are)
+    }
 }
 
 void App::NoteCard(bool ask) {
@@ -577,6 +612,10 @@ void App::LoadSettings() {
     source_usb = Value(cfg, "source") == "usb";
     source_pc = Value(cfg, "source") == "pc";
     pc_host = Value(cfg, "pc_host");
+    // (the sources turned on: one in use from before is on)
+    sources_known = !Value(cfg, "usb").empty() || !Value(cfg, "network").empty();
+    use_usb = Value(cfg, "usb") == "on" || source_usb;
+    use_net = Value(cfg, "network") == "on" || source_pc;
     whole_romfs = Value(cfg, "whole") != "off";
     renderer = Value(cfg, "renderer");
     if (renderer != "gpu" && renderer != "software") {
@@ -616,6 +655,10 @@ void App::SaveSettings() {
     cfg["start"] = start_layered ? "layered" : "loader";
     cfg["source"] = source_pc ? "pc" : source_usb ? "usb" : "sd";
     cfg["pc_host"] = pc_host;
+    if (sources_known) {
+        cfg["usb"] = use_usb ? "on" : "off";
+        cfg["network"] = use_net ? "on" : "off";
+    }
     cfg["whole"] = whole_romfs ? "on" : "off";
     cfg["renderer"] = renderer;
     cfg["fps"] = show_fps ? "on" : "off";
@@ -1027,10 +1070,17 @@ bool App::SourceAllowed(int which) const {
 
 void App::SetSource(int which, int step) {
     // a USB drive or a PC only with the kaiHEN that reads games from it: passed over otherwise, and said
+    // (one turned off in Settings > USB drive and PC: passed over without a word)
     bool passed = false;
-    for (int tries = 0; tries < 2 && !SourceAllowed(which); ++tries) {
-        passed = true;
+    for (int tries = 0; tries < 3; ++tries) {
+        if (SourceOn(which) && SourceAllowed(which)) {
+            break;
+        }
+        passed = passed || SourceOn(which);
         which = (which + (step < 0 ? 2 : 1)) % 3;
+    }
+    if (!SourceOn(which) || !SourceAllowed(which)) {
+        which = 0;
     }
     if (passed) {
         Notice("Not with this card's kaiHEN: a USB drive or a PC needs the nx2 fork's hen/main and ro/main", true);
@@ -1513,6 +1563,9 @@ Request App::UpdateInner(const Input& in, float dt) {
         break;
     case Mode::OverlayKeys:
         UpdateOverlayKeys(in);
+        break;
+    case Mode::Sources:
+        UpdateSources(in);
         break;
     case Mode::ComboButtons:
         UpdateComboButtons(in);
@@ -4933,47 +4986,14 @@ std::vector<App::Row> App::SettingsRows() {
     std::vector<Row> rows;
     rows.push_back({"Games folder", games_folder, "SD card folder scanned for games (.nup, .nsp, .xci, and unpacked folders).", false});
     rows.push_back({"Games from", source_pc ? "PC (network)" : source_usb ? "USB drive" : "SD card",
-                    std::string{"Where the games listed are: the card's games folder, a USB drive, or a PC on the same network that "
-                                "serves them with the nx2-flow companion (game folders: exefs/ and romfs.bin), read from there as "
-                                "they run. Highly experimental, at your own risk. A USB drive or a PC needs the nx2 fork's kaiHEN "
-                                "files on the card (hen/main and ro/main, with this release)."} +
-                        (!SourceAllowed(1) || !SourceAllowed(2) ? " Now: this card's kaiHEN reads games from the SD card only." : "") +
+                    std::string{"Where the games listed are: the card's games folder, or a USB drive or a PC turned on in "
+                                "USB drive and PC (the next row). R anywhere in the settings goes to the next."} +
+                        (!use_usb && !use_net ? " Now: only the SD card is turned on." : "") +
                         ((source_usb || source_pc) && !usb_why.empty() ? " Now: " + usb_why + "." : ""),
                     true});
-    if (source_pc) {
-        std::string value = "No PC";
-        std::string help = "How fast the PC serves this console, measured each time its games are listed, as a game reads: what "
-                           "games may be run from it. Under " + SpeedText(kUsbTooSlow) + " is too slow for any game. A measures "
-                           "it again.";
-        if (usb_scanning) {
-            value = "Measuring...";
-        } else if (usb_speed.row > 0) {
-            value = SpeedText(usb_speed.row) + (pc_wifi ? " (Wi-Fi)" : " (cable)");
-            help = "Now: " + SpeedText(usb_speed.row) + (pc_wifi ? " over Wi-Fi. " : " over the cable. ") +
-                   UsbSpeedVerdict(usb_speed.row) + " " + help;
-        }
-        rows.push_back({"PC speed", value, help, false});
-    } else {
-        std::string value = source_usb ? "No drive" : "Not in use";
-        std::string help = "How fast the USB drive reads, measured each time it is opened: what games may be run from it. Games of "
-                           "the first Switch are the ones advised from a USB drive; Switch 2 games are made for storage many "
-                           "times faster, and from most drives they load slowly and may fail. Under " +
-                           SpeedText(kUsbTooSlow) + " is too slow for any game. A measures it again.";
-        if (usb_scanning) {
-            value = "Measuring...";
-        } else if (source_usb && usb_speed.row > 0) {
-            const std::string link = UsbLinkName(usb_speed.packet);
-            value = SpeedText(usb_speed.row) + (link.empty() ? "" : " (" + link + ")");
-            help = "Now: " + SpeedText(usb_speed.row) + " in a row" +
-                   (usb_speed.apart > 0 ? ", " + SpeedText(usb_speed.apart) + " at places apart" : "") + ". " +
-                   UsbSpeedVerdict(usb_speed.row) + " " + help;
-        }
-        rows.push_back({"USB drive speed", value, help, false});
-    }
-    rows.push_back({"PC address", !pc_host.empty() ? pc_host : pc_found.empty() ? "Found by itself" : pc_found + " (found)",
-                    "The PC that serves games (Games from: PC). Left to itself, the console asks the network which PC is "
-                    "serving, each time the games are listed. A types an address instead, like 192.168.0.67 (with :port after "
-                    "it when the companion says another than 28380); typing auto leaves it to itself again.",
+    rows.push_back({"USB drive and PC", SourcesText(),
+                    "Games from a USB drive, or from a PC on the same network that serves them with the nx2-flow companion: "
+                    "each turned on or off, their speed and the PC's address. A to open.",
                     false});
     std::string start_help = "Default launch method for .nup games. LayeredFS: in place of an installed title (the NUP is unpacked once, then deleted). "
                              "Game loader: straight from the .nup file.";
@@ -5034,10 +5054,76 @@ std::vector<App::Row> App::SettingsRows() {
                     "The buttons that open the game loader's overlay menu while a game runs, each held for a time of its own "
                     "(none, or up to 10 seconds). For games started with the game loader. A to change them.",
                     false});
-    return rows;
+    // (pushed in SettingRow's order: each its id and its category; Games from and USB drive and PC give way to the rows of
+    // the sources, in their own category)
+    std::vector<Row> out;
+    for (std::size_t k = 0; k < rows.size() && k < static_cast<std::size_t>(kSetRowCount); ++k) {
+        const int id = static_cast<int>(k);
+        if (id == kSetSource || id == kSetSources) {
+            continue;
+        }
+        rows[k].id = id;
+        rows[k].cat = kSetCatOf[id];
+        out.push_back(std::move(rows[k]));
+    }
+    const bool welcome = sources_welcome;
+    sources_welcome = false;
+    for (Row& row : SourcesRows()) {
+        row.id += kSetSourceRow;
+        row.cat = kSetCatSources;
+        out.push_back(std::move(row));
+    }
+    sources_welcome = welcome;
+    return out;
+}
+
+std::vector<int> App::SettingsCats() {
+    std::vector<int> cats;
+    for (const Row& row : SettingsRows()) {
+        if (std::find(cats.begin(), cats.end(), row.cat) == cats.end()) {
+            cats.push_back(row.cat);
+        }
+    }
+    std::sort(cats.begin(), cats.end());
+    return cats;
+}
+
+std::vector<App::Row> App::SettingsPage() {
+    std::vector<Row> page;
+    for (Row& row : SettingsRows()) {
+        if (row.cat == settings_cat) {
+            page.push_back(std::move(row));
+        }
+    }
+    return page;
+}
+
+void App::StepSettingsCat(int dir) {
+    const std::vector<int> cats = SettingsCats();
+    if (cats.empty()) {
+        return;
+    }
+    auto at = std::find(cats.begin(), cats.end(), settings_cat);
+    int k = at == cats.end() ? 0 : static_cast<int>(at - cats.begin());
+    k = std::clamp(k + dir, 0, static_cast<int>(cats.size()) - 1);
+    if (cats[k] != settings_cat) {
+        settings_cat = cats[k];
+        settings_cursor = 0;
+        Sound::Effect("move");
+    }
+}
+
+void App::OpenSettings() {
+    mode = Mode::Settings;
+    settings_cursor = 0;
+    settings_on_cats = true; // (the categories first)
 }
 
 void App::ChangeSetting(int row, int dir, bool press) {
+    if (row >= kSetSourceRow) {
+        ChangeSources(row - kSetSourceRow, dir, press);
+        return;
+    }
     switch (row) {
     case kSetFolder:
         if (press) {
@@ -5045,30 +5131,11 @@ void App::ChangeSetting(int row, int dir, bool press) {
         }
         return;
     case kSetSource:
-        SetSource(press || dir > 0 ? (Source() + 1) % 3 : (Source() + 2) % 3, press || dir > 0 ? 1 : -1);
-        break;
-    case kSetUsbSpeed:
-        if (press) {
-            if (!source_usb && !source_pc) {
-                Notice("Games from is the SD card: set it to USB drive or PC to measure one");
-            } else if (!usb_scanning) {
-                if (source_usb) {
-                    Platform::UsbClose(); // (opened again: measured again)
-                }
-                StartUsbScan();
-            }
-        }
+        CycleSource(press || dir > 0 ? 1 : -1);
         return;
-    case kSetPcHost:
+    case kSetSources:
         if (press) {
-            std::string typed;
-            if (Platform::AskText("The PC's address (auto: found by itself)", pc_host, typed)) {
-                pc_host = typed == "auto" || typed == "Auto" || typed == "AUTO" ? std::string{} : typed;
-                settings_changed = true;
-                if (source_pc) {
-                    StartUsbScan(); // (its games listed again, from there)
-                }
-            }
+            OpenSources(false);
         }
         return;
     case kSetStart:
@@ -5217,10 +5284,43 @@ void App::ChangeSetting(int row, int dir, bool press) {
 }
 
 void App::UpdateSettings(const Input& in) {
-    const int count = static_cast<int>(SettingsRows().size());
-    if (in.b || in.minus) {
+    const std::vector<int> cats = SettingsCats();
+    if (!cats.empty() && std::find(cats.begin(), cats.end(), settings_cat) == cats.end()) {
+        settings_cat = cats.front();
+        settings_cursor = 0;
+    }
+    const std::vector<Row> rows = SettingsPage();
+    const int count = static_cast<int>(rows.size());
+    settings_cursor = std::clamp(settings_cursor, 0, std::max(0, count - 1));
+    if (in.minus || (in.b && settings_on_cats)) {
         mode = Mode::Shelf;
         Finish();
+        return;
+    }
+    if (in.b) {
+        settings_on_cats = true; // (from the rows, B goes to the categories first)
+        return;
+    }
+    if (in.y) {
+        CycleSource(1); // (the corner's: where the games are from)
+        return;
+    }
+    if (in.l || in.r || in.zl || in.zr) {
+        StepSettingsCat(in.r || in.zr ? 1 : -1);
+        return;
+    }
+    if (settings_on_cats) {
+        if (in.up) {
+            StepSettingsCat(-1);
+        }
+        if (in.down) {
+            StepSettingsCat(1);
+        }
+        if ((in.a || in.right) && count > 0) {
+            settings_on_cats = false;
+            settings_cursor = 0;
+            Sound::Effect("select");
+        }
         return;
     }
     if (in.up && settings_cursor > 0) {
@@ -5229,14 +5329,239 @@ void App::UpdateSettings(const Input& in) {
     if (in.down && settings_cursor < count - 1) {
         ++settings_cursor;
     }
+    if (count == 0) {
+        return;
+    }
+    const Row& row = rows[settings_cursor];
     if (in.left) {
-        ChangeSetting(settings_cursor, -1, false);
+        if (row.arrows) {
+            ChangeSetting(row.id, -1, false);
+        } else {
+            settings_on_cats = true; // (a row that changes with A alone: left goes to the categories)
+        }
     }
     if (in.right) {
-        ChangeSetting(settings_cursor, 1, false);
+        ChangeSetting(row.id, 1, false);
     }
     if (in.a) {
-        ChangeSetting(settings_cursor, 1, true);
+        ChangeSetting(row.id, 1, true);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings > USB drive and PC: which sources may be read games from (asked once, as the menu first starts)
+
+void App::CycleSource(int dir) {
+    if (!use_usb && !use_net) {
+        Notice("Games from the SD card only: turn on a USB drive or a PC in Settings, USB drive and PC");
+        return;
+    }
+    SetSource(((Source() + dir) % 3 + 3) % 3, dir);
+}
+
+std::string App::SourcesText() const {
+    return !use_usb && !use_net ? std::string{"Off (SD card only)"} : use_usb && use_net ? std::string{"USB drive, PC"}
+                                                                     : use_usb           ? std::string{"USB drive"}
+                                                                                         : std::string{"PC"};
+}
+
+void App::OpenSources(bool welcome) {
+    sources_welcome = welcome;
+    sources_cursor = 0;
+    mode = Mode::Sources;
+}
+
+std::vector<App::Row> App::SourcesRows() {
+    std::vector<Row> rows;
+    const auto add = [&](int id, Row row) {
+        row.id = id;
+        rows.push_back(std::move(row));
+    };
+    const std::string fork = " Highly experimental, at your own risk. It needs the nx2 fork's kaiHEN files on the card (hen/main and "
+                             "ro/main, with this release)";
+    add(kSrcUsb, {"USB drive", use_usb ? "On" : "Off",
+                  "Games from a USB drive: game folders (exefs/ and romfs.bin), read from the drive as they run." + fork +
+                      (SourceAllowed(1) ? std::string{"."} : std::string{": this card's kaiHEN reads games from the SD card only."}),
+                  true});
+    add(kSrcNet, {"PC on the network", use_net ? "On" : "Off",
+                  "Games from a PC on the same network that serves them with the nx2-flow companion, read from there as they "
+                  "run. A cable is advised; Wi-Fi is slow for most games." + fork +
+                      (SourceAllowed(2) ? std::string{"."} : std::string{": this card's kaiHEN reads games from the SD card only."}),
+                  true});
+    if (sources_welcome) {
+        Row go{"Continue", "", "Both can be turned on or off later, with their speed and the PC's address: Settings, USB drive and PC.",
+               false};
+        go.primary = true;
+        add(kSrcDone, go);
+        return rows; // (asked as the menu first starts: only which)
+    }
+    if (use_usb || use_net) {
+        add(kSrcFrom, {"Games from", source_pc ? "PC (network)" : source_usb ? "USB drive" : "SD card",
+                       "Where the games listed now are: the SD card or one of those turned on. R anywhere in the settings goes "
+                       "to the next.",
+                       true});
+    }
+    if (use_usb) {
+        std::string value = source_usb ? "No drive" : "Not in use";
+        std::string help = "How fast the USB drive reads, measured each time it is opened: what games may be run from it. Games of "
+                           "the first Switch are the ones advised from a USB drive; Switch 2 games are made for storage many "
+                           "times faster, and from most drives they load slowly and may fail. Under " +
+                           SpeedText(kUsbTooSlow) + " is too slow for any game. A measures it again.";
+        if (source_usb && usb_scanning) {
+            value = "Measuring...";
+        } else if (source_usb && usb_speed.row > 0) {
+            const std::string link = UsbLinkName(usb_speed.packet);
+            value = SpeedText(usb_speed.row) + (link.empty() ? "" : " (" + link + ")");
+            help = "Now: " + SpeedText(usb_speed.row) + " in a row" +
+                   (usb_speed.apart > 0 ? ", " + SpeedText(usb_speed.apart) + " at places apart" : "") + ". " +
+                   UsbSpeedVerdict(usb_speed.row) + " " + help;
+        }
+        add(kSrcUsbSpeed, {"USB drive speed", value, help, false});
+    }
+    if (use_net) {
+        std::string value = source_pc ? "No PC" : "Not in use";
+        std::string help = "How fast the PC serves this console, measured each time its games are listed, as a game reads: what "
+                           "games may be run from it. Under " + SpeedText(kUsbTooSlow) + " is too slow for any game. A measures "
+                           "it again.";
+        if (source_pc && usb_scanning) {
+            value = "Measuring...";
+        } else if (source_pc && usb_speed.row > 0) {
+            value = SpeedText(usb_speed.row) + (pc_wifi ? " (Wi-Fi)" : " (cable)");
+            help = "Now: " + SpeedText(usb_speed.row) + (pc_wifi ? " over Wi-Fi. " : " over the cable. ") +
+                   UsbSpeedVerdict(usb_speed.row) + " " + help;
+        }
+        add(kSrcPcSpeed, {"PC speed", value, help, false});
+        add(kSrcPcHost, {"PC address", !pc_host.empty() ? pc_host : pc_found.empty() ? "Found by itself" : pc_found + " (found)",
+                         "The PC that serves games. Left to itself, the console asks the network which PC is serving, each "
+                         "time the games are listed. A types an address instead, like 192.168.0.67 (with :port after it when "
+                         "the companion says another than 28380); typing auto leaves it to itself again.",
+                         false});
+    }
+    return rows;
+}
+
+void App::ChangeSources(int id, int dir, bool press) {
+    switch (id) {
+    case kSrcUsb:
+    case kSrcNet: {
+        bool& on = id == kSrcUsb ? use_usb : use_net;
+        on = !on;
+        sources_known = true;
+        settings_changed = true;
+        Sound::Effect("toggle");
+        if (!on && Source() == (id == kSrcUsb ? 1 : 2)) {
+            SetSource(0); // (the one turned off was in use: the SD card's games)
+        } else if (on && !SourceAllowed(id == kSrcUsb ? 1 : 2)) {
+            Notice("Not with this card's kaiHEN: a USB drive or a PC needs the nx2 fork's hen/main and ro/main", true);
+        }
+        return;
+    }
+    case kSrcFrom:
+        CycleSource(press || dir > 0 ? 1 : -1);
+        return;
+    case kSrcUsbSpeed:
+    case kSrcPcSpeed:
+        if (press) {
+            if (Source() != (id == kSrcUsbSpeed ? 1 : 2)) {
+                Notice(id == kSrcUsbSpeed ? "Games from is not the USB drive: set it to the drive to measure it"
+                                          : "Games from is not the PC: set it to the PC to measure it");
+            } else if (!usb_scanning) {
+                if (source_usb) {
+                    Platform::UsbClose(); // (opened again: measured again)
+                }
+                StartUsbScan();
+            }
+        }
+        return;
+    case kSrcPcHost:
+        if (press) {
+            std::string typed;
+            if (Platform::AskText("The PC's address (auto: found by itself)", pc_host, typed)) {
+                pc_host = typed == "auto" || typed == "Auto" || typed == "AUTO" ? std::string{} : typed;
+                settings_changed = true;
+                if (source_pc) {
+                    StartUsbScan(); // (its games listed again, from there)
+                }
+            }
+        }
+        return;
+    default:
+        return;
+    }
+}
+
+void App::UpdateSources(const Input& in) {
+    const std::vector<Row> rows = SourcesRows();
+    const int count = static_cast<int>(rows.size());
+    sources_cursor = std::clamp(sources_cursor, 0, count - 1);
+    const bool done = (sources_welcome && (in.plus || (in.a && rows[sources_cursor].id == kSrcDone))) || in.b;
+    if (done) {
+        sources_known = true;
+        settings_changed = true;
+        if (sources_welcome) {
+            SaveSettings(); // (asked once: the answer kept at once)
+            settings_changed = false;
+            mode = Mode::Shelf;
+            sources_welcome = false;
+        } else {
+            mode = Mode::Settings;
+        }
+        return;
+    }
+    if ((in.r || in.l) && !sources_welcome) {
+        CycleSource(in.r ? 1 : -1);
+    }
+    if (in.up && sources_cursor > 0) {
+        --sources_cursor;
+        Sound::Effect("move");
+    }
+    if (in.down && sources_cursor < count - 1) {
+        ++sources_cursor;
+        Sound::Effect("move");
+    }
+    const Row& row = rows[sources_cursor];
+    if (in.left || in.right) {
+        if (row.arrows) {
+            ChangeSources(row.id, in.left ? -1 : 1, false);
+        }
+    } else if (in.a) {
+        ChangeSources(row.id, 1, true);
+    }
+}
+
+void App::DrawSources(Canvas& c) {
+    Dim(c);
+    const int W = c.Width();
+    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    font.Draw(c, x + 28, y + 46, sources_welcome ? "Where are your games?" : "USB drive and PC", 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    int top = y + 76;
+    if (sources_welcome) {
+        top += DrawBanner(c, font, x + 28, top, w - 56, "The SD card is always read",
+                          "nx2-flow lists the games of the card's games folder. It can also list games from a USB drive, or from "
+                          "a PC on the same network that serves them with the nx2-flow companion. Turn on what you use; it can "
+                          "be changed later in Settings.") +
+               14;
+    }
+    const std::vector<Row> rows = SourcesRows();
+    const int cursor = std::clamp(sources_cursor, 0, static_cast<int>(rows.size()) - 1);
+    const int visible = sources_welcome ? 5 : kSettingsVisible;
+    DrawRows(c, x + 28, top, w - 56, rows, mode == Mode::Sources ? cursor : -1, visible);
+    const int shown = std::min(visible, static_cast<int>(rows.size()));
+    DrawHelp(c, x + 34, top + shown * (kRowH + kRowGap) + 14, w - 68, rows[cursor].help);
+    if (mode == Mode::Sources) {
+        std::vector<std::pair<const char*, const char*>> hints;
+        if (rows[cursor].arrows) {
+            hints.push_back({"< >", "Change"});
+        } else {
+            hints.push_back({"A", rows[cursor].primary ? "Continue" : "Select"});
+        }
+        if ((use_usb || use_net) && !sources_welcome) {
+            hints.push_back({"L R", "Games from"});
+        }
+        hints.push_back({"B", sources_welcome ? "Continue" : "Back"});
+        DrawHints(c, hints);
     }
 }
 
@@ -5554,6 +5879,9 @@ void App::Draw(Canvas& c) {
             break;
         case Mode::OverlayKeys:
             DrawOverlayKeys(c);
+            break;
+        case Mode::Sources:
+            DrawSources(c);
             break;
         case Mode::ComboButtons:
             DrawComboButtons(c);
@@ -6027,6 +6355,7 @@ void App::DrawShelfScreen(Canvas& c) {
     if (!look || look->show_corners) {
         DrawRoundButton(c, font, Icon::Gear, 26 + radius, bar_y, radius, "",
                         mode == Mode::Settings || mode == Mode::Picker || mode == Mode::OverlayKeys || mode == Mode::ComboButtons ||
+                            mode == Mode::Sources ||
                             Focused(26.0f + radius, static_cast<float>(bar_y)));
         DrawRoundButton(c, font, Icon::Link, 26 + radius + 2 * radius + 22, bar_y, radius, "", Focused(26.0f + 3 * radius + 22, static_cast<float>(bar_y)));
         DrawRoundButton(c, font, Icon::Power, W - 26 - radius, bar_y, radius, "", Focused(static_cast<float>(W - 26 - radius), static_cast<float>(bar_y)));
@@ -7109,8 +7438,7 @@ Request App::DoAction(const std::string& action) {
         StepStyle(1);
         Notice(std::string{"Style: "} + CurStyle().name);
     } else if (action == "settings") {
-        mode = Mode::Settings;
-        settings_cursor = 0;
+        OpenSettings();
     } else if (action == "transfer") {
         OpenTransfer();
     } else if (action == "exit") {
@@ -7118,7 +7446,7 @@ Request App::DoAction(const std::string& action) {
     } else if (action == "extraction") {
         OpenFiles();
     } else if (action == "source") {
-        SetSource((Source() + 1) % 3);
+        CycleSource(1);
     } else if (action == "views") {
         StepView(1);
     } else if (action == "dump") {
@@ -7782,7 +8110,7 @@ App::SoundState App::SoundNow() const {
     s.focus = focus_action + "@" + std::to_string(static_cast<int>(focus_cx)) + "," + std::to_string(static_cast<int>(focus_cy));
     s.focus_on = focus_buttons;
     s.cursors = styles_cursor + 7L * views_cursor + 31L * place_cursor + 131L * sheet_cursor + 8191L * (sheet_cat + 1) * (sheet_on_cats ? -1 : 1) + 3L * zoom_focus + 521L * advanced_cursor + 2053L * saves_cursor +
-                8209L * settings_cursor + 32771L * picker_cursor + 131101L * pick_cursor + 524309L * dup_cursor;
+                8209L * settings_cursor + 92821L * (settings_cat + 1) * (settings_on_cats ? -1 : 1) + 32771L * picker_cursor + 131101L * pick_cursor + 524309L * dup_cursor;
     return s;
 }
 
@@ -8631,39 +8959,97 @@ void App::DrawSaves(Canvas& c) {
 void App::DrawSettings(Canvas& c) {
     Dim(c);
     const int W = c.Width();
-    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
+    const int x = 36, w = W - 72, y = 20, h = 628;
     c.FillRoundRect(x, y, w, h, 16, kColBg);
-    font.Draw(c, x + 28, y + 46, "Settings", 26, kColText);
-    const std::string version = std::string{kName} + " " + kVersion;
-    font.Draw(c, x + w - 28 - font.Measure(version, 16), y + 44, version, 16, kColTextDim);
-    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    c.FillRoundRect(x, y, w, 96, 16, kColRail);
+    c.FillRect(x, y + 80, w, 16, kColRail);
+    c.FillRect(x, y + 96, w, 1, kColLine);
+    font.Draw(c, x + 28, y + 50, "Settings", 28, kColText);
+    font.Draw(c, x + 28, y + 78, std::string{kName} + " " + kVersion, 16, kColTextDim);
+    // (the corner: where the games listed are from; Y for the next turned on)
+    const bool more = use_usb || use_net;
+    const std::string from = source_pc ? "PC" : source_usb ? "USB drive" : "SD card";
+    const int chip_w = 76 + font.Measure(from, 18) + (more && Labels() ? 40 : 0), chip_h = 42;
+    const int chip_x = x + w - 28 - chip_w, chip_y = y + (96 - chip_h) / 2;
+    c.FillRoundRect(chip_x, chip_y, chip_w, chip_h, chip_h / 2, kColSurface);
+    DrawIcon(c, Icon::Refresh, chip_x + 26.0f, chip_y + chip_h / 2.0f, 22.0f, more ? kColAccent : kColTextDim);
+    font.Draw(c, chip_x + 48, CenterBaseline(chip_y, chip_h, 18), from, 18, kColText);
+    if (more && Labels()) {
+        const int bx = chip_x + chip_w - 34;
+        c.FillRoundRect(bx - 4, chip_y + 9, 26, 24, 12, kColSurfaceHi);
+        font.Draw(c, bx + (18 - font.Measure("Y", 15)) / 2, CenterBaseline(chip_y + 9, 24, 15), "Y", 15, kColText);
+    }
+    const std::string where = "Games from";
+    font.Draw(c, chip_x - 14 - font.Measure(where, 15), CenterBaseline(chip_y, chip_h, 15), where, 15, kColTextDim);
 
-    const std::vector<Row> rows = SettingsRows();
-    const int rows_y = y + 76;
-    DrawRows(c, x + 28, rows_y, w - 56, rows, mode == Mode::Settings ? settings_cursor : -1, kSettingsVisible);
-    // (a row's help of more than two lines takes the room of the two lines about the host and the loader)
+    // The categories, on the left: the one shown marked, ringed while the focus is on them
+    const std::vector<int> cats = SettingsCats();
+    const int cx = x + 16, cw = 252, ch = 54;
+    int cy = y + 96 + 16;
+    for (const int cat : cats) {
+        const bool shown = cat == settings_cat;
+        if (shown && settings_on_cats && mode == Mode::Settings) {
+            DrawFocusRing(c, cx, cy, cw, ch - 6, 10, time, kColSurfaceHi);
+        } else if (shown) {
+            c.FillRoundRect(cx, cy, cw, ch - 6, 10, kColSurface);
+        }
+        if (shown) {
+            c.FillRoundRect(cx + 8, cy + 12, 4, ch - 30, 2, kColAccent);
+        }
+        font.Draw(c, cx + 24, CenterBaseline(cy, ch - 6, 19), kSetCatNames[cat], 19, shown ? kColAccent : kColText);
+        cy += ch;
+    }
+    if (Labels()) {
+        font.Draw(c, cx + 24, y + h - 22, "L / R: category", 15, kColTextDim);
+    }
+    c.FillRect(cx + cw + 14, y + 96 + 16, 1, h - 96 - 32, kColLine);
+
+    // The rows of the category shown, on the right
+    const int rx = cx + cw + 30, rw = x + w - 28 - rx;
+    const int top = y + 96 + 16;
+    const std::vector<Row> rows = SettingsPage();
+    const int cursor = std::clamp(settings_cursor, 0, std::max(0, static_cast<int>(rows.size()) - 1));
+    DrawRows(c, rx, top, rw, rows, mode == Mode::Settings && !settings_on_cats ? cursor : -1, kSettingsVisible);
+    const int shown = std::min(kSettingsVisible, static_cast<int>(rows.size()));
     bool room = true;
-    if (settings_cursor < static_cast<int>(rows.size())) {
-        DrawHelp(c, x + 34, rows_y + kSettingsVisible * (kRowH + kRowGap) + 14, w - 68, rows[settings_cursor].help);
-        room = WrapLines(font, rows[settings_cursor].help, 16, w - 68).size() <= 2;
+    if (!rows.empty() && !settings_on_cats) {
+        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 14, rw - 12, rows[cursor].help);
+        room = WrapLines(font, rows[cursor].help, 16, rw - 12).size() <= 2;
     }
     if (const std::string host_line = FormatHostSummary(host); room && !host_line.empty()) {
-        font.Draw(c, x + 34, y + h - 38, font.Truncate(host_line, 15, w - 68), 15, HostNeedsWarning(host) ? kColWarnText : kColTextDim);
+        font.Draw(c, rx + 6, y + h - 38, font.Truncate(host_line, 15, rw - 12), 15, HostNeedsWarning(host) ? kColWarnText : kColTextDim);
     }
     if (room && !Exists(kGameNro)) {
         const std::string loader = std::string{"Missing "} + kGameNro;
-        font.Draw(c, x + 34, y + h - 16, font.TruncateFront(loader, 15, w - 68), 15, kColError);
+        font.Draw(c, rx + 6, y + h - 16, font.TruncateFront(loader, 15, rw - 12), 15, kColError);
     }
     if (mode == Mode::Settings) {
-        if (settings_cursor == kSetShelf) {
-            DrawHints(c, {{"< >", "Change"}, {"A", "Manage"}, {"B", "Back"}});
-        } else if (settings_cursor < static_cast<int>(rows.size()) && rows[settings_cursor].arrows) {
-            DrawHints(c, {{"< >", "Change"}, {"B", "Back"}});
-        } else {
-            const bool opens = settings_cursor == kSetFolder || settings_cursor == kSetTransfer || settings_cursor == kSetDups ||
-                               settings_cursor == kSetFiles || settings_cursor == kSetViews || settings_cursor == kSetDump;
-            DrawHints(c, {{"A", opens ? "Open" : "Select"}, {"B", "Back"}});
+        const char* from_hint = more ? "Games from" : nullptr;
+        if (settings_on_cats || rows.empty()) {
+            std::vector<std::pair<const char*, const char*>> hints{{"A", "Open"}, {"L R", "Category"}};
+            if (from_hint) {
+                hints.push_back({"Y", from_hint});
+            }
+            hints.push_back({"B", "Back"});
+            DrawHints(c, hints);
+            return;
         }
+        const Row& row = rows[cursor];
+        std::vector<std::pair<const char*, const char*>> hints;
+        if (row.id == kSetShelf) {
+            hints = {{"< >", "Change"}, {"A", "Manage"}};
+        } else if (row.arrows) {
+            hints = {{"< >", "Change"}};
+        } else {
+            const bool opens = row.id == kSetFolder || row.id == kSetTransfer || row.id == kSetDups || row.id == kSetFiles ||
+                               row.id == kSetViews || row.id == kSetDump || row.id == kSetOverlayKeys;
+            hints = {{"A", opens ? "Open" : "Select"}};
+        }
+        if (from_hint) {
+            hints.push_back({"Y", from_hint});
+        }
+        hints.push_back({"B", "Categories"});
+        DrawHints(c, hints);
     }
 }
 
@@ -8987,8 +9373,20 @@ bool App::SelectRow(std::string_view label) {
         return pick(AdvancedRows(), advanced_cursor);
     case Mode::Saves:
         return pick(SaveRows(), saves_cursor);
-    case Mode::Settings:
-        return pick(SettingsRows(), settings_cursor);
+    case Mode::Settings: {
+        const int was_cat = settings_cat;
+        for (const Row& row : SettingsRows()) {
+            if (row.label == label || row.label.rfind(label, 0) == 0) {
+                settings_cat = row.cat;
+                settings_on_cats = false;
+                if (pick(SettingsPage(), settings_cursor)) {
+                    return true;
+                }
+            }
+        }
+        settings_cat = was_cat;
+        return false;
+    }
     case Mode::Styles: {
         for (std::size_t k = 0; k < styles.size(); ++k) {
             if (styles[k].name == label || styles[k].id == label) {

@@ -169,8 +169,8 @@ Needs a nx2-flow newer than 0.6.4: the card's type from the console, NSP and XCI
 ![Serve games](images/companion-serve.png)
 
 Serves a folder of game folders of this computer (each with its `exefs/` and `romfs.bin`: what
-[Unpack](#unpack-layeredfs) writes to a folder) to a console on the same local network. In nx2-flow, **Settings > Games
-from: PC (network)** lists them; a game's small files are copied to the card, and its RomFS is read from the computer as
+[Unpack](#unpack-layeredfs) writes to a folder) to a console on the same local network. In nx2-flow, **Settings > USB drive and PC**
+(PC on the network on, Games from: PC) lists them; a game's small files are copied to the card, and its RomFS is read from the computer as
 it plays.
 
 - **The folder**: the page lists the games it finds in it.
@@ -179,7 +179,7 @@ it plays.
 - **Serve the games**, and **Stop serving**. While it serves, the page shows the consoles connected, what they read and
   how fast, and a log. The computer is kept awake.
 - nx2-flow finds the computer by itself; where it doesn't, type one of the addresses the page shows in nx2-flow's
-  Settings > PC address.
+  Settings > USB drive and PC > PC address.
 - The server only reads, only under that folder, and only answers addresses of a local network. It has no password:
   anyone on the networks ticked can read the folder while it is served.
 - While a game runs, don't stop serving, close the companion or unplug the cable: the game's reads fail, and the game

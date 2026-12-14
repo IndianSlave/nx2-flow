@@ -825,6 +825,7 @@ int main(int argc, char** argv) {
     // views: the next one with the left stick (homebrew among them), and the views screen
     scripts.Press(Key('b'), 30);
     scripts.Press(Key('b'), 30);
+    scripts.Press(Key('b'), 30);
     for (int k = 0; k < 4; ++k) {
         scripts.Press(Key('r'), 90);
         char name[64];
@@ -853,6 +854,7 @@ int main(int argc, char** argv) {
     scripts.Shot("53-views");
     scripts.Press(Key('b'), 30);
     scripts.Press(Key('b'), 30);
+    scripts.Press(Key('b'), 30);
     // where the games are read from: the SD card, a (pretend) USB drive, a (pretend) PC on the network
     {
         Run from;
@@ -860,7 +862,7 @@ int main(int argc, char** argv) {
         from.app.Start();
         from.Press({}, 240);
         from.Act("settings", 30);
-        from.Press(Key('D'), 1, 20);
+        from.ToRow("Games from", 20);
         from.Shot("70-games-from-sd");
         // with a kaiHEN that reads games from the SD card only: neither can be chosen, and it is said
         Platform::g_pretend_stock = true;
@@ -872,25 +874,27 @@ int main(int argc, char** argv) {
         Platform::g_pretend_drive = true;
         from.Press(Key('R'), 240); // (a USB drive: read on its thread, then listed)
         from.Shot("71-games-from-usb");
-        from.Press(Key('D'), 1, 20);
+        from.ToRow("USB drive speed", 20);
         from.Shot("72-usb-speed");
-        from.Press(Key('U'), 1, 20);
+        from.ToRow("Games from", 20);
         Platform::g_pretend_pc = true;
         from.Press(Key('R'), 240); // (a PC)
         from.Shot("73-games-from-pc");
-        from.Press(Key('D'), 1, 20);
+        from.ToRow("PC speed", 20);
         from.Shot("74-pc-speed");
-        from.Press(Key('D'), 1, 20);
+        from.ToRow("PC address", 20);
         from.Shot("75-pc-address");
+        from.Press(Key('b'), 20);
         from.Press(Key('b'), 60);
         from.Press({}, 400);
         from.Shot("76-shelf-from-pc");
         // over Wi-Fi: measured again, and asked before a start
         Platform::g_pretend_wifi = true;
         from.Act("settings", 30);
-        from.Press(Key('D'), 2, 20);
+        from.ToRow("PC speed", 20);
         from.Press(Key('a'), 240);
         from.Shot("77-pc-speed-wifi");
+        from.Press(Key('b'), 20);
         from.Press(Key('b'), 60);
         from.Press(Key('L'), 3, 30); // (onto one of the PC's games)
         from.Press({}, 400);
@@ -905,6 +909,28 @@ int main(int argc, char** argv) {
         scripts.app.UseStyleNamed(id);
         scripts.Press({}, 120);
         scripts.Shot((std::string{"54-"} + id).c_str());
+    }
+    // the sources: asked as the menu first starts (the USB drive turned on, the PC left off), then the settings' corner
+    {
+        scripts.app.OpenSources(true);
+        scripts.Press({}, 30);
+        scripts.Shot("92-sources-welcome");
+        scripts.Press(Key('R'), 20);
+        scripts.Press(Key('D'), 1, 20);
+        scripts.Press(Key('R'), 20);
+        scripts.Shot("92b-sources-welcome-usb-off-pc-on");
+        scripts.Press(Key('L'), 20);
+        scripts.Press(Key('U'), 1, 20);
+        scripts.Press(Key('L'), 20);
+        scripts.Press(Key('b'), 30);
+        scripts.Act("settings", 30);
+        scripts.Shot("93-settings-categories");
+        scripts.Press(Key('D'), 3, 20);
+        scripts.Shot("93a-settings-look");
+        scripts.ToRow("USB drive", 20);
+        scripts.Shot("93b-settings-sources");
+        scripts.Press(Key('b'), 20);
+        scripts.Press(Key('b'), 30);
     }
     // the launch screens: Channels' banner (a game with a picture of its own, then the next, with its icon floating), its
     // Start (the intro, halfway), then each other kind of intro halfway, stopped with B before the start
