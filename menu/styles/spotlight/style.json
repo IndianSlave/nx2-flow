@@ -3,5 +3,10 @@
   "author": "nx2-flow",
   "description": "Large center cover with small neighbors.",
   "native": "spotlight",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }

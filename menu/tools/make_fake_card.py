@@ -126,12 +126,17 @@ def main():
             packages.append((title_id + 0x1001 + a, 0, 2, {}))
         open(os.path.join(games, f'{title} [{title_id:016X}].nup'), 'wb').write(nup(packages))
         code = f'ZZ{k:02d}A'  # (a made-up code, in the shape of the ones GameTDB uses)
+        if k % 2 == 1:  # (a game's own picture, for the launch screens: every other game has one)
+            os.makedirs(os.path.join(card, 'nx2-flow', 'backgrounds'), exist_ok=True)
+            picture(k + 7, (1280, 720), title).save(os.path.join(card, 'nx2-flow', 'backgrounds', f'{title_id:016x}.jpg'), quality=85)
         if cover == 'front':
             picture(k, (384, 624), title).save(os.path.join(covers, f'{title_id:016x}.jpg'), quality=88)
         elif cover == 'full':
             picture(k, (808, 624), title, wrap=True).save(os.path.join(covers, 'full', f'{code}.jpg'), quality=88)
             ids.append(f'{title_id:016x}={code}')
     open(os.path.join(covers, 'ids.txt'), 'w', newline='\n').write('\n'.join(ids) + '\n')
+    # (the pretend game card's own picture too: the preview's launch screen opens on it)
+    picture(11, (1280, 720), "A game card's title").save(os.path.join(card, 'nx2-flow', 'backgrounds', '0100f00000003000.jpg'), quality=85)
     # (the previews walk through the styles from the first of the list, which is not the one the menu starts with)
     open(os.path.join(card, 'nx2-flow', 'menu.cfg'), 'w', newline='\n').write('style=Coverflow\n')
     open(os.path.join(games, 'not a container.nup'), 'wb').write(b'this is not a NUP container' * 8)

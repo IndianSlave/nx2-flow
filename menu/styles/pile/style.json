@@ -3,5 +3,10 @@
   "author": "nx2-flow",
   "description": "Stacked cases with selected cover beside it.",
   "native": "pile",
-  "endless": false
+  "endless": false,
+  "launch": {
+    "screen": "zoom",
+    "intro": "fade",
+    "seconds": 0.9
+  }
 }

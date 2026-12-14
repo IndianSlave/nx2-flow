@@ -366,5 +366,10 @@
       }
     ],
     "corners": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "insert",
+    "seconds": 1.4
   }
 }

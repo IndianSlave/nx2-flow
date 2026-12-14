@@ -106,5 +106,10 @@
       }
     ],
     "corners": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "hero",
+    "seconds": 1.6
   }
 }

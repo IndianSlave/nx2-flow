@@ -3,5 +3,10 @@
   "author": "nx2-flow",
   "description": "Upright 3D cases on a reflective floor.",
   "native": "shelf",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }

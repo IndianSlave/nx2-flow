@@ -259,5 +259,14 @@
     "player": true,
     "playerText": "P1",
     "playerColor": "#1FB2EE"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "fade",
+    "seconds": 1.0,
+    "frameTop": "#EAF4FB",
+    "frameBottom": "#B9D7EA",
+    "bar": "#D6E4EE",
+    "ring": "#2FA8E0"
   }
 }

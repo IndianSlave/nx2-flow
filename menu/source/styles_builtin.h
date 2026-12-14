@@ -14,7 +14,12 @@ inline const BuiltinStyle kBuiltinStyles[] = {
   "author": "nx2-flow",
   "description": "3D cases angled toward the center.",
   "native": "showroom",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Showroom (nx2-flow's own style): A row of cases, each turned towards the one in the middle.
@@ -59,7 +64,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "3D angled cover flow.",
   "native": "coverflow",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Coverflow (nx2-flow's own style): The side covers turn away from you and close ranks.
@@ -105,7 +115,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Upright 3D cases on a reflective floor.",
   "native": "shelf",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Shelf (nx2-flow's own style): Upright cases side by side, the outer ones turned a little towards the middle.
@@ -151,7 +166,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Flat covers scaled by distance.",
   "native": "carousel",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Carousel (nx2-flow's own style): Flat, shrinking with distance.
@@ -198,7 +218,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Curved horizontal row.",
   "native": "arc",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Arc (nx2-flow's own style): Flat, rising towards the sides like the rim of a bowl.
@@ -245,7 +270,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Fanned card stack.",
   "native": "stack",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "fade",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Stack (nx2-flow's own style): A fanned hand of cards.
@@ -292,7 +322,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Large center cover with small neighbors.",
   "native": "spotlight",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Spotlight (nx2-flow's own style): One large case, the rest small along the floor.
@@ -339,7 +374,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Row of 3D spines; selected case pulls out.",
   "native": "bookshelf",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Bookshelf (nx2-flow's own style): A row of spines that never moves aside; the selected game is lifted out and turned to show its front.
@@ -388,7 +428,12 @@ function layout(ctx) {
   "author": "nx2-flow",
   "description": "Stacked cases with selected cover beside it.",
   "native": "pile",
-  "endless": false
+  "endless": false,
+  "launch": {
+    "screen": "zoom",
+    "intro": "fade",
+    "seconds": 0.9
+  }
 }
 )NX2STYLE",
      R"NX2STYLE(// Pile (nx2-flow's own style): Cases lying flat one on another; the selected game is drawn out of the pile and stood up beside it.
@@ -650,6 +695,11 @@ function layout(ctx) {
     "player": true,
     "playerText": "P1",
     "playerColor": "#34BEED"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "fade",
+    "seconds": 1.0
   }
 }
 )NX2STYLE",
@@ -795,6 +845,11 @@ function layout(ctx) {
       }
     ],
     "corners": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "waves",
+    "seconds": 1.8
   }
 }
 )NX2STYLE",
@@ -929,6 +984,11 @@ function layout(ctx) {
       }
     ],
     "corners": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "hero",
+    "seconds": 1.6
   }
 }
 )NX2STYLE",
@@ -1213,6 +1273,15 @@ function layout(ctx) {
     "player": true,
     "playerText": "P1",
     "playerColor": "#1FB2EE"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "fade",
+    "seconds": 1.0,
+    "frameTop": "#EAF4FB",
+    "frameBottom": "#B9D7EA",
+    "bar": "#D6E4EE",
+    "ring": "#2FA8E0"
   }
 }
 )NX2STYLE",
@@ -1455,6 +1524,15 @@ function layout(ctx) {
     "player": true,
     "playerText": "P1",
     "playerColor": "#2F7BF6"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "zoom",
+    "seconds": 1.0,
+    "frameTop": "#FFF6FA",
+    "frameBottom": "#F2D9E6",
+    "bar": "#F4E7EE",
+    "ring": "#E46FA4"
   }
 }
 )NX2STYLE",
@@ -1558,6 +1636,11 @@ function layout(ctx) {
         "exit"
       ]
     }
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.9
   }
 }
 )NX2STYLE",
@@ -1609,6 +1692,11 @@ function layout(ctx) {
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "fade",
+    "seconds": 0.8
   }
 }
 )NX2STYLE",
@@ -1649,6 +1737,11 @@ function layout(ctx) {
     "header": true,
     "host": true,
     "counter": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.8
   }
 }
 )NX2STYLE",
@@ -1732,6 +1825,11 @@ function layout(ctx) {
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "fade",
+    "seconds": 0.8
   }
 }
 )NX2STYLE",
@@ -1808,6 +1906,11 @@ function layout(ctx) {
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "fade",
+    "seconds": 0.8
   }
 }
 )NX2STYLE",
@@ -1893,6 +1996,11 @@ function layout(ctx) {
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "hero",
+    "seconds": 1.2
   }
 }
 )NX2STYLE",
@@ -2401,6 +2509,11 @@ function layout(ctx) {
   "buttons": {
     "pills": false,
     "corners": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "insert",
+    "seconds": 1.4
   }
 }
 )NX2STYLE",
@@ -2512,6 +2625,11 @@ function layout(ctx) {
       }
     ],
     "corners": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "flash",
+    "seconds": 1.0
   }
 }
 )NX2STYLE",
@@ -2901,6 +3019,11 @@ function layout(ctx) {
       }
     ],
     "corners": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "insert",
+    "seconds": 1.4
   }
 }
 )NX2STYLE",
@@ -2975,6 +3098,11 @@ function layout(ctx) {
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.8
   }
 }
 )NX2STYLE",
@@ -3218,6 +3346,11 @@ function layout(ctx) {
   },
   "cursor": {
     "shape": "arrow"
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "hero",
+    "seconds": 1.6
   }
 }
 )NX2STYLE",

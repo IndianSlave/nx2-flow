@@ -416,6 +416,35 @@ How the pointer looks (when a controller is used as a mouse). `"cursor"` is an o
 
 ![The hand cursor with its badge](images/style-pointer-hand.png)
 
+### Launch screen
+
+What the style shows once a game is chosen, before it starts. `"launch"` is an object:
+
+| key | type | default | description |
+|---|---|---|---|
+| `launch.screen` | string | see below | `"banner"`: the game's own screen first (its picture, or its icon floating, its name and facts, then Back, Start and an options button); Start plays the intro. `"intro"`: the intro at once. `"zoom"`: the case brought forward (on a shelf that goes from side to side; elsewhere the intro). `"none"`: the game starts at once. Left out: zoom on a side-to-side shelf, else the intro |
+| `launch.intro` | string | `"fade"` | `"fade"`, `"zoom"` (the game's face grows), `"waves"` (ribbons of light, the face and name at the left), `"hero"` (the picture full screen, a ring turning), `"insert"` (put in from above, as a cartridge, then a flash), `"flash"` (a flash, then a blink), or `"none"` |
+| `launch.seconds` | number | `1.2` | the intro's length (0.2..6) |
+| `launch.images` | string | `"/nx2-flow/backgrounds"` | where a game's own pictures are: `<title id or name>.jpg/.png/.gif`, or a folder of that name (one of its pictures at random). A path without a leading `/` is in the style's folder |
+| `launch.fallback` | string | `"icon"` | without a picture: `"icon"` floats the game's icon, `"cover"` its cover |
+| `launch.backdrop` | colour | `#000000` | around the banner's frame |
+| `launch.frameTop`, `launch.frameBottom` | colour | `#F4F6F8`, `#C9D3DC` | behind the floating icon |
+| `launch.border` | colour | `#E6E6E6` | the frame's edge |
+| `launch.bar` | colour | `#DCDDDF` | the band the buttons are on |
+| `launch.button`, `launch.buttonText` | colour | `#FFFFFF`, `#4A4A4A` | the buttons |
+| `launch.ring` | colour | `#34BEED` | the focused button's ring and the arrows |
+| `launch.text`, `launch.textDim` | colour | `#2E3238`, `#6A717A` | the name and facts under the floating icon |
+| `launch.startLabel`, `launch.backLabel` | string | `"Start"`, `"Back"` | the buttons' words |
+| `launch.arrows` | bool | `true` | arrows at the sides; L and R go to the previous and next game |
+| `launch.info` | bool | `true` | the game's name and facts |
+| `launch.gear` | bool | `true` | the options button (Y does the same) |
+| `launch.sound` | string | `"start"` | the effect played as the intro begins |
+
+B on the banner goes back to the shelf; B during an intro stops it. After the intro comes the menu's own confirmation, as
+before. One game can skip all of this: its options, Troubleshooting, **Launch screen: Skipped**.
+
+![A banner, with the game's picture](images/style-launch-banner.png)
+
 ### Models
 
 `"models"` is an object of names to 3D models (at most 32), used by layout items with `model: "<name>"` instead of a case.

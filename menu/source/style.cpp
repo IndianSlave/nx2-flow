@@ -802,6 +802,34 @@ bool ParseStyle(const std::string& text, Style& out) {
         } else {
             JS_FreeValue(ctx, mus);
         }
+        if (JSValue la = r.Get("launch"); JS_IsObject(la)) {
+            const Reader l{ctx, la};
+            StyleLaunch& L = out.launch;
+            L.screen = l.Str("screen", "");
+            L.intro = l.Str("intro", "fade");
+            L.seconds = std::clamp(static_cast<float>(l.Num("seconds", 1.2)), 0.2f, 6.0f);
+            L.images = l.Str("images", L.images);
+            L.fallback = l.Str("fallback", "icon");
+            L.backdrop = l.Color("backdrop", L.backdrop);
+            L.frame_top = l.Color("frameTop", L.frame_top);
+            L.frame_bottom = l.Color("frameBottom", L.frame_bottom);
+            L.border = l.Color("border", L.border);
+            L.bar = l.Color("bar", L.bar);
+            L.button = l.Color("button", L.button);
+            L.button_text = l.Color("buttonText", L.button_text);
+            L.ring = l.Color("ring", L.ring);
+            L.text = l.Color("text", L.text);
+            L.text_dim = l.Color("textDim", L.text_dim);
+            L.start_label = l.Str("startLabel", L.start_label);
+            L.back_label = l.Str("backLabel", L.back_label);
+            L.arrows = l.Bool("arrows", true);
+            L.info = l.Bool("info", true);
+            L.gear = l.Bool("gear", true);
+            L.sound = l.Str("sound", "start");
+            JS_FreeValue(ctx, la);
+        } else {
+            JS_FreeValue(ctx, la);
+        }
         if (JSValue cursor = r.Get("cursor"); JS_IsObject(cursor)) {
             const Reader c{ctx, cursor};
             out.cursor_file = c.Str("image");
@@ -1362,6 +1390,80 @@ void ApplyStyleColors(const Style& style) {
             *slot = color;
         }
     }
+}
+
+const Image* LaunchPicture(Style& style, const StyleSelected& sel, float time) {
+    StyleLaunch& L = style.launch;
+    const std::string key = sel.id + "|" + sel.name;
+    if (key != L.shown_for) {
+        L.shown_for = key;
+        L.frames.clear();
+        L.delays_ms.clear();
+        L.total_ms = 0;
+        const std::string folder = L.images.empty() || L.images[0] == '/' ? L.images : style.folder + "/" + L.images;
+        const std::string file = GamePicture(folder, sel);
+        if (!file.empty()) {
+            if (file.size() > 4 && (file.substr(file.size() - 4) == ".gif" || file.substr(file.size() - 4) == ".GIF")) {
+                Images::LoadAnimation(OnCard(file), L.frames, L.delays_ms, 1280);
+                for (int d : L.delays_ms) {
+                    L.total_ms += d;
+                }
+            } else {
+                Image img;
+                if (Images::LoadPicture(OnCard(file), img, 1920)) {
+                    L.frames.push_back(std::move(img));
+                }
+            }
+        }
+    }
+    if (L.frames.empty()) {
+        return nullptr;
+    }
+    std::size_t frame = 0;
+    if (L.frames.size() > 1 && L.total_ms > 0) {
+        int at = static_cast<int>(std::fmod(time * 1000.0f, static_cast<float>(L.total_ms)));
+        while (frame + 1 < L.frames.size() && at >= L.delays_ms[frame]) {
+            at -= L.delays_ms[frame++];
+        }
+    }
+    return &L.frames[frame];
+}
+
+void DrawFitted(Canvas& c, const Image& img, float x0, float y0, float x1, float y1, float alpha, bool cover) {
+    if (img.Empty() || x1 <= x0 || y1 <= y0) {
+        return;
+    }
+    const float rw = x1 - x0, rh = y1 - y0, ia = static_cast<float>(img.w) / img.h, ra = rw / rh;
+    if (cover) {
+        // (the middle of the picture, as much of it as has the rectangle's shape)
+        float u0 = 0, u1 = 1, v0 = 0, v1 = 1;
+        if (ia > ra) {
+            const float keep = ra / ia;
+            u0 = (1 - keep) / 2, u1 = 1 - u0;
+        } else {
+            const float keep = ia / ra;
+            v0 = (1 - keep) / 2, v1 = 1 - v0;
+        }
+        Picture(c, img, x0, y0, x1, y1, u0, v0, u1, v1, alpha);
+        return;
+    }
+    float w = rw, h = rh;
+    if (ia > ra) {
+        h = rw / ia;
+    } else {
+        w = rh * ia;
+    }
+    const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    Picture(c, img, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 0, 0, 1, 1, alpha);
+}
+
+void DrawSoftDisc(Canvas& c, float cx, float cy, float r, u32 inner, u32 outer) {
+    SoftDisc(c, cx, cy, r, inner, outer);
+}
+
+void DrawLayerAlone(Canvas& c, StyleLayer& layer, float time) {
+    static Style none;
+    DrawLayer(c, none, layer, time, static_cast<float>(c.Height()), {});
 }
 
 bool DrawStyleBackground(Canvas& c, Style& style, float time, float floor, const StyleSelected& selected) {

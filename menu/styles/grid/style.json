@@ -17,5 +17,10 @@
     "header": true,
     "host": true,
     "counter": true
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.8
   }
 }

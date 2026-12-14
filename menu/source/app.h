@@ -93,7 +93,7 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -598,6 +598,21 @@ private:
     float zoom_flip{};
     bool zoom_flipped{};
     float zoom_x0{}, zoom_y0{}, zoom_x1{}, zoom_y1{}; // (where the case was on the shelf as it was chosen)
+    // The launch screen (Mode::Launch), as the style says (style.json's "launch"): the chosen game's own screen (its picture
+    // or its icon floating, Back, Start and its options), or the intro played before it starts (launch_intro).
+    std::string LaunchScreen(const Game& game);
+    void OpenLaunch();
+    Request BeginIntro(Game& game);
+    Request UpdateLaunch(const Input& in);
+    Request LaunchAt(int x, int y);
+    void DrawLaunch(SwitchFrontend::Ui::Canvas& c);
+    void DrawIntro(SwitchFrontend::Ui::Canvas& c, Game& game, const SwitchFrontend::Ui::Image* picture,
+                   const SwitchFrontend::Ui::Image* face);
+    bool launch_intro{}, launch_from_banner{};
+    float launch_at{};
+    int launch_focus{1}; // (0 Back, 1 Start, 2 its options)
+    SwitchFrontend::Ui::Image launch_icon; // (the game's icon as a picture, for the GPU)
+    std::string launch_icon_for;
     std::string zoom_mods;                            // (what is on of its mods, said beside it)
     /// What the shelf shows of a game (its cover, its icon, its facts on its back); `held` keeps its cover until it is drawn.
     SwitchFrontend::Ui::ShelfItem ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held);

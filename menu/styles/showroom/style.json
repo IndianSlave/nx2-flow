@@ -3,5 +3,10 @@
   "author": "nx2-flow",
   "description": "3D cases angled toward the center.",
   "native": "showroom",
-  "endless": true
+  "endless": true,
+  "launch": {
+    "screen": "zoom",
+    "intro": "zoom",
+    "seconds": 0.9
+  }
 }

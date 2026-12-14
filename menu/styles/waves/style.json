@@ -90,5 +90,10 @@
       }
     ],
     "corners": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "waves",
+    "seconds": 1.8
   }
 }

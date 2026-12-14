@@ -27,5 +27,10 @@
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "fade",
+    "seconds": 0.8
   }
 }

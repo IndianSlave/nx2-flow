@@ -906,6 +906,38 @@ int main(int argc, char** argv) {
         scripts.Press({}, 120);
         scripts.Shot((std::string{"54-"} + id).c_str());
     }
+    // the launch screens: Channels' banner (a game with a picture of its own, then the next, with its icon floating), its
+    // Start (the intro, halfway), then each other kind of intro halfway, stopped with B before the start
+    {
+        scripts.app.UseStyleNamed("channels");
+        scripts.Press({}, 60);
+        scripts.Press(Key('a'), 40);
+        scripts.Shot("90-launch-banner");
+        scripts.Press(Key('r'), 40);
+        scripts.Shot("90b-launch-banner-next");
+        scripts.Press(Key('R'), 10);
+        scripts.Shot("90c-launch-banner-options-focused");
+        scripts.Press(Key('L'), 10);
+        scripts.Press(Key('a'), 25);
+        scripts.Shot("90d-launch-intro-fade");
+        scripts.Press(Key('b'), 20);
+        scripts.Press(Key('b'), 30);
+        const std::pair<const char*, int> kIntros[] = {{"waves", 50}, {"tiles", 45}, {"cartridges", 32}, {"pixel-list", 20}, {"grid", 22}};
+        for (const auto& [id, frames] : kIntros) {
+            scripts.app.UseStyleNamed(id);
+            scripts.Press({}, 60);
+            scripts.Press(Key('a'), frames);
+            scripts.Shot((std::string{"91-intro-"} + id).c_str());
+            scripts.Press(Key('b'), 30);
+        }
+        // (a shelf's: its case brought forward first, then the intro)
+        scripts.app.UseStyleNamed("coverflow");
+        scripts.Press({}, 60);
+        scripts.Press(Key('a'), 60);
+        scripts.Press(Key('a'), 25);
+        scripts.Shot("91-intro-coverflow");
+        scripts.Press(Key('b'), 30);
+    }
     // a folder made on an empty place of Glass, then a game carried onto it (A held, then A on the folder)
     {
         scripts.app.UseStyleNamed("glass");

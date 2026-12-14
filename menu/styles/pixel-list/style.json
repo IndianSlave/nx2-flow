@@ -76,5 +76,10 @@
       }
     ],
     "corners": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "flash",
+    "seconds": 1.0
   }
 }

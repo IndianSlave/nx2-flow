@@ -47,5 +47,10 @@
     "counter": true,
     "title": false,
     "subtitle": false
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.8
   }
 }

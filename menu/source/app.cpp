@@ -86,6 +86,8 @@ constexpr CfgOption kCfgOptions[] = {
      "How see-through the panel is.", false},
     {kCatOverlay, "gputime", "GPU frame time", 2, {"", "off"}, {"Measured", "Not measured"},
      "Not measured: the GPU's time for each frame isn't timed (the panel shows no GPU time).", false},
+    {kCatTrouble, "launch_screen", "Launch screen", 2, {"", "off"}, {"Shown", "Skipped"},
+     "The style's screen and intro when this game is chosen. Skipped: A on it starts it at once.", false},
 };
 constexpr int kCfgCount = static_cast<int>(sizeof kCfgOptions / sizeof *kCfgOptions);
 
@@ -1366,6 +1368,20 @@ Request App::UpdateInner(const Input& in, float dt) {
             // (a finger on the screen: nothing else this frame)
         }
     }
+    if (mode == Mode::Launch && !launch_intro && pointer_on && ask == Ask::None) {
+        for (const Hit& h : hits) {
+            if (pointer_x >= h.x0 && pointer_x <= h.x1 && pointer_y >= h.y0 && pointer_y <= h.y1) {
+                launch_focus = h.action == "launch_back" ? 0 : h.action == "launch_start" ? 1 : h.action == "launch_options" ? 2 : launch_focus;
+            }
+        }
+        if (in.click) {
+            return LaunchAt(pointer_x, pointer_y);
+        }
+        if (in.right_click) {
+            mode = Mode::Shelf;
+            return {};
+        }
+    }
     if (mode == Mode::Zoom && pointer_on && ask == Ask::None) {
         // (a game brought forward: the button pointed at has the focus; a click on one presses it, beside them goes back)
         for (const Hit& h : hits) {
@@ -1481,6 +1497,8 @@ Request App::UpdateInner(const Input& in, float dt) {
         return UpdateSheet(in);
     case Mode::Zoom:
         return UpdateZoom(in);
+    case Mode::Launch:
+        return UpdateLaunch(in);
     case Mode::Advanced:
         UpdateAdvanced(in);
         break;
@@ -3541,7 +3559,7 @@ void App::OpenSheet(int cat, bool on_start) {
         Notice("Unreadable game file", true);
         return;
     }
-    sheet_back = mode == Mode::Zoom ? Mode::Zoom : Mode::Shelf;
+    sheet_back = mode == Mode::Zoom ? Mode::Zoom : mode == Mode::Launch ? Mode::Launch : Mode::Shelf;
     game_cfg = ReadSettings(game->Folder() + "/game.cfg");
     mod_sets = ModSets(*game);
     donors.clear();
@@ -3950,6 +3968,14 @@ std::vector<App::Row> App::SheetRows() {
              "larger: the game's own, the default. Forced: exactly that many MB, larger or smaller, in any title's place "
              "(kaiHEN 20261201 or later). Too little closes the game as it starts (at 1 MB a game did); nothing else is harmed.",
              true});
+    }
+
+    for (int k = 0; k < kCfgCount; ++k) {
+        const CfgOption& o = kCfgOptions[k];
+        if (o.cat == kCatTrouble) {
+            const int at = CfgChoice(game_cfg, o);
+            add(kCatTrouble, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], o.help, true});
+        }
     }
 
     // ---- Library
@@ -5502,7 +5528,11 @@ void App::Draw(Canvas& c) {
         DrawBackdrop(c);
         DrawTransfer(c);
     } else {
-        DrawShelfScreen(c);
+        if (mode == Mode::Launch || (mode == Mode::Sheet && sheet_back == Mode::Launch)) {
+            DrawLaunch(c);
+        } else {
+            DrawShelfScreen(c);
+        }
         if (mode == Mode::Zoom || (mode == Mode::Sheet && sheet_back == Mode::Zoom)) {
             DrawZoom(c);
         }
@@ -6060,11 +6090,404 @@ bool App::ZoomStyle() const {
 }
 
 Request App::ChooseGame(Game& game) {
-    if (!game.IsGame() || !game.error.empty() || !ZoomStyle()) {
+    if ((!game.IsGame() && game.form != Game::Form::Installed) || !game.error.empty()) {
         return StartGame(game); // (a folder opened, a program started, a game that can't be: said)
     }
-    OpenZoom();
+    const std::string screen = LaunchScreen(game);
+    if (screen == "none") {
+        return StartGame(game);
+    }
+    if (screen == "banner") {
+        OpenLaunch();
+        return {};
+    }
+    if (screen == "zoom") {
+        OpenZoom();
+        return {};
+    }
+    launch_from_banner = false;
+    return BeginIntro(game);
+}
+
+// What a game chosen shows first: the style's launch screen (banner, intro, zoom, none), "none" for a game whose options
+// skip it.
+std::string App::LaunchScreen(const Game& game) {
+    if (Value(ReadSettings(game.Folder() + "/game.cfg"), "launch_screen") == "off" || styles.empty()) {
+        return "none";
+    }
+    const std::string& screen = CurStyle().launch.screen;
+    if (screen == "banner" || screen == "intro" || screen == "none") {
+        return screen;
+    }
+    if (screen == "zoom") {
+        return Arranged() ? "intro" : "zoom";
+    }
+    return ZoomStyle() ? "zoom" : "intro";
+}
+
+void App::OpenLaunch() {
+    launch_intro = false;
+    launch_from_banner = true;
+    launch_focus = 1;
+    launch_at = time;
+    focus_buttons = false;
+    flipped = false;
+    mode = Mode::Launch;
+    Sound::Effect("open");
+}
+
+// The intro before the start (the style's), then the start itself; none, at once.
+Request App::BeginIntro(Game& game) {
+    zoom = 0.0f;
+    const std::string intro = styles.empty() ? std::string{"none"} : CurStyle().launch.intro;
+    if (intro == "none" || intro.empty() || Value(ReadSettings(game.Folder() + "/game.cfg"), "launch_screen") == "off") {
+        mode = Mode::Shelf;
+        return StartGame(game);
+    }
+    launch_intro = true;
+    launch_at = time;
+    mode = Mode::Launch;
+    Sound::Effect(CurStyle().launch.sound.empty() ? std::string{"start"} : CurStyle().launch.sound);
     return {};
+}
+
+Request App::UpdateLaunch(const Input& in) {
+    Game* game = Selected();
+    if (!game) {
+        mode = Mode::Shelf;
+        return {};
+    }
+    if (launch_intro) {
+        if (in.b) { // (stopped: back where it was chosen)
+            launch_intro = false;
+            mode = launch_from_banner ? Mode::Launch : Mode::Shelf;
+            return {};
+        }
+        if (time - launch_at >= CurStyle().launch.seconds) {
+            launch_intro = false;
+            mode = Mode::Shelf;
+            return StartGame(*game);
+        }
+        return {};
+    }
+    const StyleLaunch& L = CurStyle().launch;
+    if (in.b) {
+        mode = Mode::Shelf;
+        Sound::Effect("close");
+        return {};
+    }
+    if (L.arrows && (in.l || in.r || in.zl || in.zr)) {
+        const int dir = in.r || in.zr ? 1 : -1;
+        if (Arranged() && !slots.empty()) {
+            const int n = static_cast<int>(slots.size());
+            for (int step = 1; step < n; ++step) {
+                const int at = ((slot_sel + dir * step) % n + n) % n;
+                if (slots[at] >= 0) {
+                    slot_sel = at;
+                    selected = slots[at];
+                    break;
+                }
+            }
+        } else {
+            Jump(dir);
+        }
+        launch_at = time;
+        Sound::Effect("move");
+        if (Game* now = Selected(); now && ((!now->IsGame() && now->form != Game::Form::Installed) || !now->error.empty())) {
+            mode = Mode::Shelf; // (a folder, a program: not one of the games)
+        }
+        return {};
+    }
+    const int last = L.gear ? 2 : 1;
+    if (in.left && launch_focus > 0) {
+        --launch_focus;
+        Sound::Effect("focus");
+    }
+    if (in.right && launch_focus < last) {
+        ++launch_focus;
+        Sound::Effect("focus");
+    }
+    if (in.y || (in.a && launch_focus == 2)) {
+        OpenSheet(); // (its options; B there comes back here)
+        return {};
+    }
+    if (in.a && launch_focus == 0) {
+        mode = Mode::Shelf;
+        Sound::Effect("close");
+        return {};
+    }
+    if (in.a || in.plus) {
+        launch_from_banner = true;
+        return BeginIntro(*game);
+    }
+    return {};
+}
+
+Request App::LaunchAt(int x, int y) {
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (x < it->x0 || x > it->x1 || y < it->y0 || y > it->y1 || it->action.rfind("launch_", 0) != 0) {
+            continue;
+        }
+        Pressed(it->x0, it->y0, it->x1, it->y1);
+        Input press;
+        if (it->action == "launch_prev" || it->action == "launch_next") {
+            press.l = it->action == "launch_prev";
+            press.r = it->action == "launch_next";
+        } else {
+            launch_focus = it->action == "launch_back" ? 0 : it->action == "launch_start" ? 1 : 2;
+            press.a = true;
+        }
+        return UpdateLaunch(press);
+    }
+    return {};
+}
+
+namespace {
+float Ease(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// (a see-through shade from top to bottom, always on the canvas: over the pictures the GPU draws under it)
+void ShadeV(Canvas& c, int x, int y, int w, int h, u32 top, u32 bottom) {
+    for (int row = 0; row < h; ++row) {
+        c.FillRect(x, y + row, w, 1, MixColor(top, bottom, h <= 1 ? 0.0f : row / float(h - 1)));
+    }
+}
+// (a triangle filled on the canvas, row by row: the banner's arrows)
+void FillTriangle(Canvas& c, float ax, float ay, float bx, float by, float cx, float cy, u32 color) {
+    const float y0 = std::min({ay, by, cy}), y1 = std::max({ay, by, cy});
+    for (int y = static_cast<int>(y0); y <= static_cast<int>(y1); ++y) {
+        float lo = 1e9f, hi = -1e9f;
+        const float py = y + 0.5f;
+        const float xs[3][4] = {{ax, ay, bx, by}, {bx, by, cx, cy}, {cx, cy, ax, ay}};
+        for (const auto& e : xs) {
+            if ((py >= e[1] && py <= e[3]) || (py >= e[3] && py <= e[1])) {
+                if (std::abs(e[3] - e[1]) < 1e-3f) {
+                    continue;
+                }
+                const float x = e[0] + (e[2] - e[0]) * (py - e[1]) / (e[3] - e[1]);
+                lo = std::min(lo, x), hi = std::max(hi, x);
+            }
+        }
+        if (hi >= lo) {
+            c.FillRect(static_cast<int>(lo), y, std::max(1, static_cast<int>(hi - lo)), 1, color);
+        }
+    }
+}
+// (the corners of a rounded frame cut out: what is outside the rounding painted over, and its edge drawn)
+void FrameCorners(Canvas& c, int x, int y, int w, int h, int r, u32 outside, u32 edge, int edge_w) {
+    for (int k = 0; k < 4; ++k) {
+        const int ox = k % 2 ? x + w - r : x, oy = k / 2 ? y + h - r : y;
+        const float cx = k % 2 ? static_cast<float>(x + w - r) : static_cast<float>(x + r);
+        const float cy = k / 2 ? static_cast<float>(y + h - r) : static_cast<float>(y + r);
+        for (int py = oy; py < oy + r; ++py) {
+            for (int px = ox; px < ox + r; ++px) {
+                const float d = std::hypot(px + 0.5f - cx, py + 0.5f - cy);
+                if (d > r) {
+                    c.Blend(px, py, outside, static_cast<u8>(std::clamp((d - r) * 255.0f, 0.0f, 255.0f)));
+                }
+                if (edge_w > 0 && d > r - edge_w && d <= r + 0.5f) {
+                    c.Blend(px, py, edge, 0xFF);
+                }
+            }
+        }
+    }
+    if (edge_w > 0) {
+        c.FillRect(x + r, y, w - 2 * r, edge_w, edge);
+        c.FillRect(x + r, y + h - edge_w, w - 2 * r, edge_w, edge);
+        c.FillRect(x, y + r, edge_w, h - 2 * r, edge);
+        c.FillRect(x + w - edge_w, y + r, edge_w, h - 2 * r, edge);
+    }
+}
+} // namespace
+
+void App::DrawLaunch(Canvas& c) {
+    Game* game = Selected();
+    if (!game || styles.empty()) {
+        return;
+    }
+    Style& st = CurStyle();
+    StyleLaunch& L = st.launch;
+    const int W = c.Width(), H = c.Height();
+    int budget = 1;
+    std::vector<std::shared_ptr<const Covers::Art>> held;
+    const ShelfItem item = ItemFor(*game, budget, held);
+    StyleSelected sel;
+    sel.cover = item.cover;
+    sel.id = game->id;
+    sel.name = game->title;
+    const Image* picture = LaunchPicture(st, sel, time);
+    // (its face without a picture: its icon, as a picture of its own for the GPU; else its cover)
+    LoadIcon(*game, budget);
+    if (launch_icon_for != game->path) {
+        launch_icon = {};
+        launch_icon_for = game->path;
+        if (!game->icon.empty() && game->icon_size > 0) {
+            launch_icon.w = launch_icon.h = game->icon_size;
+            launch_icon.px = game->icon;
+        }
+    }
+    const Image* face = !launch_icon.Empty() && L.fallback != "cover" ? &launch_icon : item.cover && !item.cover->Empty() ? item.cover
+                        : !launch_icon.Empty()                        ? &launch_icon
+                                                                      : nullptr;
+    if (launch_intro) {
+        DrawIntro(c, *game, picture, face);
+        return;
+    }
+
+    // ---- the banner: the game's picture in a rounded frame (or its icon floating), and its buttons on a band below
+    const float in_t = Ease((time - launch_at) / 0.35f);
+    FillGradientV(c, 0, 0, W, H, L.backdrop, L.backdrop);
+    const int fx = 22, fy = 16, fw = W - 44, fh = H - 196, fr = 46;
+    if (picture) {
+        DrawFitted(c, *picture, static_cast<float>(fx), static_cast<float>(fy), static_cast<float>(fx + fw), static_cast<float>(fy + fh), in_t);
+    } else {
+        FillGradientV(c, fx, fy, fw, fh, L.frame_top, L.frame_bottom);
+        if (face) {
+            const float size = 250.0f, bob = std::sin(time * 1.7f) * 10.0f;
+            const float cx = W / 2.0f, mid = fy + fh * (L.info ? 0.36f : 0.5f), cy = mid + bob;
+            ShadeV(c, static_cast<int>(cx - size * 0.32f), static_cast<int>(mid + size / 2 + 14), static_cast<int>(size * 0.64f), 6,
+                          MakeColor(0, 0, 0, static_cast<u8>(0x30 - bob)), MakeColor(0, 0, 0, 0));
+            DrawFitted(c, *face, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, in_t, false);
+        }
+    }
+    FrameCorners(c, fx, fy, fw, fh, fr, L.backdrop, L.border, 5);
+    if (L.info) {
+        std::string facts = game->publisher;
+        if (!game->version.empty()) {
+            facts += (facts.empty() ? "v" : "   v") + game->version;
+        }
+        if (picture) {
+            // (on a band at the frame's foot, so that the picture shows above it)
+            ShadeV(c, fx + 5, fy + fh - 130, fw - 10, 125, MakeColor(0, 0, 0, 0), MakeColor(0, 0, 0, 0xB0));
+            font.Draw(c, fx + 60, fy + fh - 56, font.Truncate(game->title, 30, fw - 120), 30, 0xFFFFFFFFu);
+            font.Draw(c, fx + 60, fy + fh - 24, font.Truncate(facts, 18, fw - 120), 18, MakeColor(0xE0, 0xE4, 0xEA));
+        } else {
+            const std::string title = font.Truncate(game->title, 34, fw - 120);
+            font.Draw(c, (W - font.Measure(title, 34)) / 2, fy + static_cast<int>(fh * 0.36f) + 190, title, 34, L.text);
+            font.Draw(c, (W - font.Measure(facts, 19)) / 2, fy + static_cast<int>(fh * 0.36f) + 226, facts, 19, L.text_dim);
+        }
+    }
+    if (L.arrows && games.size() > 1) {
+        const float ay = fy + fh / 2.0f, pulse = 4.0f * std::sin(time * 3.0f);
+        FillTriangle(c, 62 - pulse, ay, 88 - pulse, ay - 26, 88 - pulse, ay + 26, L.ring);
+        FillTriangle(c, W - 62 + pulse, ay, W - 88 + pulse, ay - 26, W - 88 + pulse, ay + 26, L.ring);
+        hits.push_back({40.0f, ay - 40, 110.0f, ay + 40, -1, -1, "launch_prev"});
+        hits.push_back({W - 110.0f, ay - 40, W - 40.0f, ay + 40, -1, -1, "launch_next"});
+    }
+    // the band and its buttons
+    const int by = fy + fh + 14, bh = H - by;
+    c.FillRect(0, by, W, bh, L.bar);
+    const int pw = 330, ph = 92, py = by + (bh - ph) / 2 - 6;
+    const int gap = 60, px0 = W / 2 - gap / 2 - pw, px1 = W / 2 + gap / 2;
+    const auto button = [&](int x, int y, int w, int h, int r, const std::string& label, bool focused) {
+        c.FillRoundRect(x + 2, y + 5, w, h, r, MakeColor(0, 0, 0, 0x28));
+        if (focused) {
+            c.FillRoundRect(x - 6, y - 6, w + 12, h + 12, r + 6, L.ring);
+        }
+        c.FillRoundRect(x, y, w, h, r, L.button);
+        if (!label.empty()) {
+            font.Draw(c, x + (w - font.Measure(label, 32)) / 2, CenterBaseline(y, h, 32), label, 32, L.button_text);
+        }
+    };
+    button(px0, py, pw, ph, ph / 2, L.back_label, launch_focus == 0);
+    button(px1, py, pw, ph, ph / 2, L.start_label, launch_focus == 1);
+    hits.push_back({static_cast<float>(px0), static_cast<float>(py), static_cast<float>(px0 + pw), static_cast<float>(py + ph), -1, -1, "launch_back"});
+    hits.push_back({static_cast<float>(px1), static_cast<float>(py), static_cast<float>(px1 + pw), static_cast<float>(py + ph), -1, -1, "launch_start"});
+    if (L.gear) {
+        const int gs = 76, gx = W - 60 - gs, gy = by + (bh - gs) / 2 - 6;
+        button(gx, gy, gs, gs, gs / 2, "", launch_focus == 2);
+        DrawIcon(c, Icon::Gear, gx + gs / 2.0f, gy + gs / 2.0f, gs * 0.52f, L.button_text);
+        hits.push_back({static_cast<float>(gx), static_cast<float>(gy), static_cast<float>(gx + gs), static_cast<float>(gy + gs), -1, -1, "launch_options"});
+    }
+    if (L.arrows && games.size() > 1 && Labels()) {
+        const std::string other = "L / R  other games";
+        font.Draw(c, 60, by + bh - 18, other, 16, L.text_dim);
+    }
+}
+
+// The intro as the game starts: the style's kind of it, over `seconds`.
+void App::DrawIntro(Canvas& c, Game& game, const Image* picture, const Image* face) {
+    const StyleLaunch& L = CurStyle().launch;
+    const int W = c.Width(), H = c.Height();
+    const float p = std::clamp((time - launch_at) / std::max(0.2f, L.seconds), 0.0f, 1.0f);
+    const float out = Ease((p - 0.7f) / 0.3f); // (the last part: to black)
+    const std::string& kind = L.intro;
+    FillGradientV(c, 0, 0, W, H, 0xFF000000u, 0xFF000000u);
+    const auto face_at = [&](float cx, float cy, float size, float alpha) {
+        if (face) {
+            DrawFitted(c, *face, cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, alpha, false);
+        }
+    };
+    if (kind == "zoom") {
+        // (its face grows from the middle to past the screen's edges)
+        const float s = Ease(p / 0.85f);
+        const float size = 220.0f + (H * 2.4f - 220.0f) * s * s;
+        face_at(W / 2.0f, H / 2.0f, size, 1.0f - Ease((p - 0.55f) / 0.35f));
+    } else if (kind == "waves") {
+        // (ribbons of light, the game's picture over them, its icon and its name at the left)
+        static StyleLayer grad, waves;
+        grad.type = "gradient", grad.top = MakeColor(0x0A, 0x1A, 0x48), grad.bottom = MakeColor(0x02, 0x06, 0x18);
+        waves.type = "waves", waves.color = MakeColor(0xB8, 0xD8, 0xFF, 0x70), waves.count = 4, waves.y = 0.55f, waves.speed = 1.6f;
+        DrawLayerAlone(c, grad, time);
+        DrawLayerAlone(c, waves, time);
+        if (picture) {
+            DrawFitted(c, *picture, 0, 0, static_cast<float>(W), static_cast<float>(H), 0.75f * Ease(p / 0.4f));
+        }
+        const float slide = (1.0f - Ease(p / 0.35f)) * 80.0f;
+        face_at(230.0f - slide, H / 2.0f, 210.0f, Ease(p / 0.3f));
+        font.Draw(c, static_cast<int>(370 - slide), H / 2 - 4, font.Truncate(game.title, 34, W - 420), 34,
+                  WithAlpha(0xFFFFFFFFu, static_cast<u8>(255 * Ease(p / 0.3f))));
+        font.Draw(c, static_cast<int>(370 - slide), H / 2 + 34, game.publisher, 19,
+                  WithAlpha(MakeColor(0xC8, 0xD4, 0xEC), static_cast<u8>(255 * Ease(p / 0.3f))));
+    } else if (kind == "hero") {
+        // (its picture full, its icon and name at the foot, and a ring turning: starting)
+        if (picture) {
+            DrawFitted(c, *picture, 0, 0, static_cast<float>(W), static_cast<float>(H), Ease(p / 0.3f));
+        } else {
+            FillGradientV(c, 0, 0, W, H, MakeColor(0x16, 0x1A, 0x24), MakeColor(0x05, 0x06, 0x0A));
+        }
+        ShadeV(c, 0, H - 260, W, 260, MakeColor(0, 0, 0, 0), MakeColor(0, 0, 0, 0xE0));
+        face_at(150.0f, H - 130.0f, 150.0f, Ease(p / 0.25f));
+        font.Draw(c, 250, H - 140, font.Truncate(game.title, 34, W - 520), 34, 0xFFFFFFFFu);
+        font.Draw(c, 250, H - 104, "Starting...", 20, MakeColor(0xC8, 0xCC, 0xD4));
+        for (int k = 0; k < 10; ++k) {
+            const float a = time * 6.0f + k * 0.628f;
+            const float alpha = 0.15f + 0.85f * k / 9.0f;
+            DrawSoftDisc(c, W - 110 + 26 * std::cos(a), H - 120 + 26 * std::sin(a), 5.0f, MakeColor(0xFF, 0xFF, 0xFF, static_cast<u8>(255 * alpha)),
+                         MakeColor(0xFF, 0xFF, 0xFF, 0));
+        }
+    } else if (kind == "insert") {
+        // (its face put in from above, as a cartridge is, then a flash)
+        const float drop = Ease(p / 0.45f);
+        const float bounce = p > 0.45f && p < 0.6f ? std::sin((p - 0.45f) / 0.15f * 3.14159f) * 14.0f : 0.0f;
+        const float cy = -200.0f + (H / 2.0f + 200.0f) * drop - bounce;
+        face_at(W / 2.0f, cy, 300.0f, 1.0f);
+        const float flash = p > 0.6f ? std::max(0.0f, 1.0f - (p - 0.6f) / 0.2f) : 0.0f;
+        if (flash > 0) {
+            c.FillRect(0, 0, W, H, WithAlpha(0xFFFFFFFFu, static_cast<u8>(255 * flash)));
+        }
+    } else if (kind == "flash") {
+        // (a white flash, then its face blinking twice)
+        const float flash = 1.0f - Ease(p / 0.25f);
+        const bool lit = p < 0.25f || static_cast<int>(p * 10) % 2 == 0;
+        if (lit) {
+            face_at(W / 2.0f, H / 2.0f, 260.0f, 1.0f);
+        }
+        if (flash > 0) {
+            c.FillRect(0, 0, W, H, WithAlpha(0xFFFFFFFFu, static_cast<u8>(255 * flash)));
+        }
+    } else {
+        // fade: its picture (else its face) brought up, then down to black
+        if (picture) {
+            DrawFitted(c, *picture, 0, 0, static_cast<float>(W), static_cast<float>(H), Ease(p / 0.3f));
+        } else {
+            face_at(W / 2.0f, H / 2.0f, 260.0f + 40.0f * p, Ease(p / 0.3f));
+        }
+    }
+    if (out > 0) {
+        c.FillRect(0, 0, W, H, MakeColor(0, 0, 0, static_cast<u8>(255 * out)));
+    }
 }
 
 void App::OpenZoom() {
@@ -6126,9 +6549,8 @@ Request App::UpdateZoom(const Input& in) {
         return {};
     }
     if (in.a) {
-        mode = Mode::Shelf;
-        zoom = 0.0f;
-        return StartGame(*game);
+        launch_from_banner = false;
+        return BeginIntro(*game);
     }
     return {};
 }
@@ -6759,7 +7181,11 @@ Request App::UpdatePointer(const Input& in) {
             SaveArrangement();
             return {};
         }
-        return slots[slot_sel] >= 0 ? StartGame(games[slots[slot_sel]]) : Request{};
+        if (slots[slot_sel] < 0) {
+            return {};
+        }
+        selected = slots[slot_sel];
+        return ChooseGame(games[selected]); // (the style's launch screen first)
     }
     const int chosen = selected + lap * count;
     if (under->place == chosen || hover_selects) {
@@ -7159,7 +7585,8 @@ Request App::UpdateArranged(const Input& in) {
         } else {
             a_armed = false;
             if (on_game) {
-                return StartGame(games[slots[slot_sel]]);
+                selected = slots[slot_sel];
+                return ChooseGame(games[selected]); // (the style's launch screen first)
             }
         }
     }

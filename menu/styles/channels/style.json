@@ -212,5 +212,10 @@
     "player": true,
     "playerText": "P1",
     "playerColor": "#34BEED"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "fade",
+    "seconds": 1.0
   }
 }

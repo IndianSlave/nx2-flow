@@ -51,5 +51,10 @@
         "exit"
       ]
     }
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.9
   }
 }

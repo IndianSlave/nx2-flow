@@ -188,5 +188,14 @@
     "player": true,
     "playerText": "P1",
     "playerColor": "#2F7BF6"
+  },
+  "launch": {
+    "screen": "banner",
+    "intro": "zoom",
+    "seconds": 1.0,
+    "frameTop": "#FFF6FA",
+    "frameBottom": "#F2D9E6",
+    "bar": "#F4E7EE",
+    "ring": "#E46FA4"
   }
 }

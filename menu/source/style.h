@@ -50,6 +50,35 @@ struct StyleLayer {
     int total_ms{};
 };
 
+/// What a style shows once a game is chosen, before it starts (style.json's "launch"): a screen of the game's own (a "banner":
+/// its picture, or its icon floating, its name, and Back, Start and Options), and an intro played as it starts.
+struct StyleLaunch {
+    // banner: the game's screen first, Start plays the intro; intro: the intro at once; zoom: its case brought forward, as
+    // WiiFlow (Start plays the intro); none: started at once, no intro. Empty: zoom on a shelf that goes from side to side,
+    // else the intro.
+    std::string screen;
+    std::string intro{"fade"}; // fade, zoom, waves, hero, insert, flash, none
+    float seconds{1.2f};       // (the intro's length)
+    std::string images{"/nx2-flow/backgrounds"}; // (where a game's own pictures are: <id or name>.jpg/.png/.gif, or a folder)
+    std::string fallback{"icon"};  // (without one: icon, the game's icon floating; cover, its cover)
+    u32 backdrop{0xFF000000u};     // (round the frame)
+    u32 frame_top{0xFFF4F6F8u}, frame_bottom{0xFFC9D3DCu}; // (behind the icon, when there is no picture)
+    u32 border{0xFFE6E6E6u};       // (the frame's edge)
+    u32 bar{0xFFDCDDDFu};          // (the band the buttons are on)
+    u32 button{0xFFFFFFFFu}, button_text{0xFF4A4A4Au}, ring{0xFF34BEEDu};
+    u32 text{0xFF2E3238u}, text_dim{0xFF6A717Au}; // (the game's name and facts, without a picture)
+    std::string start_label{"Start"}, back_label{"Back"};
+    bool arrows{true};             // (the next and the previous game, at the sides: L and R)
+    bool info{true};               // (the game's name and facts)
+    bool gear{true};               // (a button for its options)
+    std::string sound{"start"};    // (an effect played as the intro begins)
+    // (the picture of the game shown, loaded when the game changes)
+    std::string shown_for;
+    std::vector<Image> frames;
+    std::vector<int> delays_ms;
+    int total_ms{};
+};
+
 /// A button shown on the shelf: what it does stays the menu's (the button is fixed), the label is the style's.
 struct StylePill {
     std::string action; // play, flip, options, start_settings, shelf, views
@@ -158,6 +187,7 @@ struct Style {
     u32 cursor_player_color{0xFFE0B000u};
     bool cursor_loaded{};
     std::map<std::string, Model> models; // (style.json's "models": made of boxes, or read from an OBJ file of its folder)
+    StyleLaunch launch;
     Image cursor;
     std::string problem;        // what was wrong with it (it is listed, and not used)
 };
@@ -181,6 +211,20 @@ struct StyleSelected {
 
 /// The style's background, its layers back to front. False when it has none (the menu draws its own).
 bool DrawStyleBackground(Canvas& c, Style& style, float time, float floor, const StyleSelected& selected = {});
+
+/// The launch screen's picture of the selected game (style.launch.images), loaded when the game is another; its frame at
+/// `time` (a GIF moves), or null when the game has none.
+const Image* LaunchPicture(Style& style, const StyleSelected& selected, float time);
+
+/// A picture drawn into a rectangle, cut to fill it ("cover") or whole inside it ("contain"), as the backgrounds are drawn
+/// (by the GPU when it draws the screen, under what is drawn on the canvas).
+void DrawFitted(Canvas& c, const Image& img, float x0, float y0, float x1, float y1, float alpha, bool cover = true);
+
+/// A soft disc (a shadow, a glow), as the backgrounds draw them.
+void DrawSoftDisc(Canvas& c, float cx, float cy, float r, u32 inner, u32 outer);
+
+/// A style's background layer drawn on its own (the launch intro's waves), with the menu's defaults for what it doesn't say.
+void DrawLayerAlone(Canvas& c, StyleLayer& layer, float time);
 
 /// A picture of the style's folder (a panel's, a button's), loaded the first time; null when it isn't there.
 const Image* StylePicture(Style& style, const std::string& file, Image& img, bool& loaded);
