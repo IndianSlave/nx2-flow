@@ -94,7 +94,7 @@ $(OUT)/zstd/%.o: $(ZSTD)/%.c
 HOSTCXX  ?= g++
 PYTHON   ?= python
 
-.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck
+.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck kindtest
 all: $(OUT)/$(TARGET).nro
 
 # The test of the table of contents is built with the address and undefined-behaviour sanitizers, as the C side of the loader
@@ -191,6 +191,12 @@ initest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource preview/kaihen_ini_test.cpp -o $(OUT)/preview/kaihen_ini_test$(EXE)
 	$(OUT)/preview/kaihen_ini_test$(EXE)
+
+# Host unit tests for ClassifyKind (a game's kind from its program id, not its first word).
+kindtest:
+	mkdir -p $(OUT)/preview
+	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource preview/kind_test.cpp -o $(OUT)/preview/kind_test$(EXE)
+	$(OUT)/preview/kind_test$(EXE)
 
 font:
 	$(PYTHON) tools/bake_font.py
