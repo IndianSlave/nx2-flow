@@ -618,6 +618,11 @@ int nx2_aoc_ipc(u8 *m) {
     const int domain = rd32(d) != 0x49434653 && rd32(d + 16) == 0x49434653;
     const u8 *q = domain ? d + 16 : d;  // "SFCI", the command, then its data
     if (rd32(q) != 0x49434653 || (domain && d[0] != 1)) return 0;
+    if (domain) {  // (the service itself, the object its session began with: not one it made, whose commands have the same numbers)
+        static u32 root;
+        if (!root) root = rd32(d + 4);
+        if (rd32(d + 4) != root) return 0;
+    }
     const u32 cmd = rd32(q + 8), count = image_count > 1 ? image_count - 1 : 0;
     u8 raw[8] = {0};
     u32 raw_size = 0;

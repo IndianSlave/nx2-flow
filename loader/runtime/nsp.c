@@ -43,6 +43,7 @@
 #include "remote.h"
 void nx2_log(const char *fmt, ...);
 void *nx2_big_alloc(u64 size, int low);
+void nx2_big_free(void *p);
 #endif
 #include "spinlock.h"
 #include "lz4b.h"
@@ -665,11 +666,18 @@ static struct {
     u32 *children;  // (a folder's number, or NONE ^ a file's: told apart as the table is written)
     u32 nchildren, children_cap;
 } t;
+// (the table's parts grow in the memory kept for large pieces, not in the allocator's: a game of 187,000 files didn't fit there)
+static void *bigger(void *old, u64 was, u64 size) {
+    u8 *q = nx2_big_alloc(size, 0);
+    if (q && was) memcpy(q, old, was);
+    if (q && old) nx2_big_free(old);
+    return q;
+}
 static int grow(void **p, u32 *cap, u32 need, u32 each) {
     if (need <= *cap) return 0;
     u32 c = *cap ? *cap : 256;
     while (c < need) c *= 2;
-    void *q = realloc(*p, (size_t)c * each);
+    void *q = bigger(*p, (u64)*cap * each, (u64)c * each);
     if (!q) return -1;
     *p = q, *cap = c;
     return 0;
@@ -678,7 +686,7 @@ static u32 name_put(const void *s, u32 n) {
     if (t.pool_len + n > t.pool_cap) {
         u64 c = t.pool_cap ? t.pool_cap : 65536;
         while (c < t.pool_len + n) c *= 2;
-        u8 *q = realloc(t.pool, c);
+        u8 *q = bigger(t.pool, t.pool_len, c);
         if (!q) return NONE;
         t.pool = q, t.pool_cap = c;
     }
@@ -763,7 +771,7 @@ files:
     if (sec_logical(s, 0, (u8 *)h, 0x50)) return -1;
     const u64 dirs_at = h[3], dirs_size = h[4], files_at = h[7], files_size = h[8], data_at = h[9];
     if (dirs_size > (64u << 20) || files_size > (64u << 20)) return -1;
-    u8 *dt = malloc(dirs_size + 1), *ft = malloc(files_size + 1);
+    u8 *dt = nx2_big_alloc(dirs_size + 1, 0), *ft = nx2_big_alloc(files_size + 1, 0);
     Pending *queue = NULL;
     u32 qcap = 0, qn = 0, qi = 0;
     int bad = !dt || !ft || sec_logical(s, dirs_at, dt, dirs_size) || sec_logical(s, files_at, ft, files_size);
@@ -813,7 +821,7 @@ files:
         }
         t.dirs[p.dir].count = t.nchildren - t.dirs[p.dir].first;
     }
-    free(dt), free(ft), free(queue);
+    nx2_big_free(dt), nx2_big_free(ft), nx2_big_free(queue);
     return bad ? -1 : 0;
 }
 
@@ -1074,7 +1082,7 @@ static int toc_write(u32 np, const u64 *titles, const u32 *versions, const u8 *k
     if (!kept_facts) return -1;
     memcpy(kept_facts, facts, facts_len);
     free(facts), facts = kept_facts;
-    free(t.pool), free(t.dirs), free(t.files), free(t.children);
+    nx2_big_free(t.pool), nx2_big_free(t.dirs), nx2_big_free(t.files), nx2_big_free(t.children);
     memset(&t, 0, sizeof t);
     told_dirs = nd, told_files = nf;
     *toc_out = toc, *toc_size_out = toc_size, *npackages = np, *size_out = (u64)nstreams << STREAM_SHIFT;

@@ -175,6 +175,10 @@ static int session_kept(const char *n) {
            (n[0] == 'l' && n[1] == 'd' && n[2] == 'r') || (n[0] == 'b' && n[1] == 'c' && n[2] == 'a' && n[3] == 't') ||
            (n[0] == 's' && n[1] == 'm' && n[2] == ':') || n[0] == '~';
 }
+static int made_object(const char *n) {  // ("aoc:u.100": what a service's command 100 gave, not the service)
+    while (*n && *n != '.') n++;
+    return *n;
+}
 static void session_forget(u32 h) {  // the handle is being closed: its number may be another session's next
     sessions_take();
     for (u32 k = 0; h && k < SESSIONS; k++)
@@ -806,7 +810,9 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
         r[0] = 0;
         return;
     }
-    if (who[0] == 'a' && who[1] == 'o' && who[2] == 'c' && nx2_aoc_ipc(m)) {  // its add-on content, likewise
+    // (its add-on content, likewise. Not what is asked of the objects that service makes, "aoc:u.100" and "aoc:u.101", the event of a
+    // purchase: its commands have the same numbers, and an answer without the event left a game waiting on handle 0 for good)
+    if (who[0] == 'a' && who[1] == 'o' && who[2] == 'c' && !made_object(who) && nx2_aoc_ipc(m)) {
         r[0] = 0;
         return;
     }

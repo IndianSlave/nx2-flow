@@ -357,8 +357,21 @@ static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f) {
     return real_set_crop(window, x, y, w, h, f);
 }
 static void fps_window_made(u64 window, u64 builder) {
+    int known = 0;
     for (u32 k = 0; k < fps_wins_count; k++)
-        if (fps_wins[k].builder == builder) fps_wins[k].window = window;
+        if (fps_wins[k].builder == builder) fps_wins[k].window = window, known = 1;
+    if (known || !real_get || !fps_device) return;
+    // (a builder whose textures weren't set through this: a copy the game made of another. The newer drivers tell them)
+    const FnN how_many = (FnN)real_get(fps_device, "nvnWindowBuilderGetNumTextures"), one = (FnN)real_get(fps_device, "nvnWindowBuilderGetTexture");
+    const u32 n = how_many && one ? (u32)how_many(builder, 0, 0, 0, 0, 0) : 0;
+    nx2_log("[overlay] the window's textures weren't seen as they were set: its builder tells of %u\n", (u64)n);
+    if (!n || n > 8) return;
+    u32 k = 0;
+    while (k < fps_wins_count && fps_wins[k].window != window) k++;
+    if (k == fps_wins_count && k < 4) fps_wins_count++;
+    if (k == 4) return;
+    fps_wins[k].builder = builder, fps_wins[k].window = window, fps_wins[k].count = n, fps_wins[k].pf = 0;
+    for (u32 j = 0; j < n; j++) fps_wins[k].tex[j] = one(builder, j, 0, 0, 0, 0);
 }
 
 // The pool: lists of commands (two halves, used in turn), the lists that time the graphics processor and its timestamps, the menu's

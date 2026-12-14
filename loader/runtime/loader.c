@@ -379,6 +379,67 @@ void nx2_wait_say(void) {
 
 static int trace_budget = 30000;
 int nx2_net_on;  // (netwatch.c: a computer is being told; every call between modules is put in the ring it sends)
+// A game's SDK ends it (nn::diag's VAbortImpl): the words it was given are said, with what their %s and %d stand for. They name the
+// game's own reason, which nothing else in the log does. x: the call's x0 to x7.
+static void abort_words(const u64 *x) {
+    static u32 said;
+    if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) >= 4) return;
+    const char *fmt = (const char *)x[6];
+    const struct {
+        u64 *stack;
+        u8 *gr_top, *vr_top;
+        s32 gr_offs, vr_offs;
+    } *given = (const void *)x[7];
+    if (x[1] > 0x10000 && x[2] > 0x10000) nx2_log("[abort] in %s (%s:%u)\n", x[1], x[2], (u64)(u32)x[3]);
+    if ((u64)fmt < 0x10000 || (u64)given < 0x10000) return;
+    char line[400];
+    u32 n = 0;
+    const u64 *stack = given->stack;
+    s32 offs = given->gr_offs;
+    for (const char *f = fmt; *f && n < sizeof line - 24; f++) {
+        if (*f != '%' || f[1] == '%') {
+            line[n++] = *f == '\n' ? ' ' : *f;
+            if (*f == '%') f++;
+            continue;
+        }
+        int wide = 0;
+        for (f++; *f && strchr("-+ #0123456789.lhzjt", *f); f++) wide += *f == 'l';
+        if (!*f) break;
+        if (strchr("fFgGeEaA*", *f)) {  // (not followed further: what comes after would be read from the wrong place)
+            line[n++] = '?';
+            break;
+        }
+        u64 v;
+        if (offs < 0) v = *(const u64 *)(given->gr_top + offs), offs += 8;
+        else v = *stack++;
+        if (*f == 's') {
+            for (u32 k = 0; v > 0x10000 && n < sizeof line - 24; k++) {
+                const u32 ch = wide ? ((const u16 *)v)[k] : ((const u8 *)v)[k];
+                if (!ch) break;
+                line[n++] = ch == '\n' ? ' ' : ch < 128 || !wide ? (char)ch : '?';
+            }
+        } else {
+            char digits[20];
+            u32 d = 0;
+            const u32 base = *f == 'x' || *f == 'X' || *f == 'p' ? 16 : 10;
+            if (base == 10 && *f != 'u') {
+                const s64 w = wide ? (s64)v : (s64)(s32)v;
+                if (w < 0) line[n++] = '-';
+                v = (u64)(w < 0 ? -w : w);
+            }
+            do digits[d++] = "0123456789abcdef"[v % base], v /= base;
+            while (v && d < sizeof digits);
+            while (d) line[n++] = digits[--d];
+        }
+    }
+    line[n] = 0;
+    for (u32 k = 0; k < n; k += 290) {  // (the log takes 300 letters of a %s)
+        char part[292];
+        u32 l = n - k < 290 ? n - k : 290;
+        memcpy(part, line + k, l), part[l] = 0;
+        nx2_log("[abort] %s\n", part);
+    }
+}
 void *nx2_plt_called(u32 i, u64 from, const u64 *frame) {
 #ifdef __SWITCH2__  // (the ring is the Switch 2 port's: nvnwatch.c)
     if (nx2_net_on) {
@@ -463,6 +524,7 @@ void *nx2_plt_called(u32 i, u64 from, const u64 *frame) {
             nx2_log("[t] %s, from %s+%x, thread %x\n", plt[i].name, module, off - 4, (u64) * (const u32 *)(tp + 0x110));
         }
     }
+    if (plt_on && frame && !strncmp(plt[i].name, "_ZN2nn4diag6detail10VAbortImplEPKcS3_S3_i", 41)) abort_words(frame);
     if (nx2_slow[0] && plt_on) {
         const int not = nx2_slow[0] == '!';
         if ((strstr(plt[i].name, nx2_slow + not) != NULL) != not) {
