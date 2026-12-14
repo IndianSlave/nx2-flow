@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "usbms.h"
 #include "usbms_hs.h"
@@ -515,17 +516,35 @@ struct UsbmsImage {
     UsbmsFile* file[MAX_PARTS];
 };
 
+/* A game's file cut for a FAT32 drive: "Game.nsp.001", "Game.nsp.002", ...
+ * (as nx2-flow's companion and 7-Zip cut it) is read and listed as
+ * "Game.nsp". The whole file's name, its length; 0 when it is no such part. */
+static size_t cut_name(const char* name, unsigned* number) {
+    const size_t n = strlen(name);
+    if (n < 9 || name[n - 4] != '.') return 0;
+    *number = 0;
+    for (size_t k = n - 3; k < n; k++) {
+        if (name[k] < '0' || name[k] > '9') return 0;
+        *number = *number * 10 + (unsigned)(name[k] - '0');
+    }
+    const char* kind = name + n - 8;
+    return *number && (!strncasecmp(kind, ".nsp", 4) || !strncasecmp(kind, ".xci", 4) || !strncasecmp(kind, ".nup", 4)) ? n - 4 : 0;
+}
+
 UsbmsImage* usbms_image_open(const char* path, u64* size) {
     UsbmsImage* image = calloc(1, sizeof(*image));
     if (!image) return NULL;
     FILINFO info;
     mutexLock(&g_lock);
-    const bool folder = g_mounted && f_stat(path, &info) == FR_OK && (info.fattrib & AM_DIR);
+    const FRESULT there_is = g_mounted ? f_stat(path, &info) : FR_NOT_READY;
+    const bool cut = there_is == FR_NO_FILE;    /* (Game.nsp.001 and on, or nothing) */
+    const bool folder = cut || (there_is == FR_OK && (info.fattrib & AM_DIR));
     mutexUnlock(&g_lock);
     image->in_parts = folder;
     for (u32 k = 0; k < (folder ? MAX_PARTS : 1); k++) {
         char part[300];
-        if (folder) snprintf(part, sizeof(part), "%s/%02u", path, k);
+        if (cut) snprintf(part, sizeof(part), "%s.%03u", path, k + 1);
+        else if (folder) snprintf(part, sizeof(part), "%s/%02u", path, k);
         else snprintf(part, sizeof(part), "%s", path);
         if (folder) {   /* the parts end at the first name that is not there */
             mutexLock(&g_lock);
@@ -547,7 +566,7 @@ UsbmsImage* usbms_image_open(const char* path, u64* size) {
         image->count = k + 1;
     }
     if (!image->count) {
-        fail("the image folder has no part 00");
+        fail(cut ? "no such file" : "the image folder has no part 00");
         free(image);
         return NULL;
     }
@@ -590,6 +609,24 @@ int usbms_list(const char* path,
         count = 0;
         FILINFO info;
         while (f_readdir(&dir, &info) == FR_OK && info.fname[0]) {
+            unsigned number;
+            const size_t whole = (info.fattrib & AM_DIR) ? 0 : cut_name(info.fname, &number);
+            if (whole) {    /* a file in parts: told of once, by its first, as the one file */
+                char at[600];
+                FILINFO part;
+                const char* slash = path[strlen(path) - 1] == '/' ? "" : "/";
+                if (number != 1) continue;
+                u64 all = info.fsize;
+                for (unsigned k = 2; k <= MAX_PARTS; k++) {
+                    snprintf(at, sizeof(at), "%s%s%.*s.%03u", path, slash, (int)whole, info.fname, k);
+                    if (f_stat(at, &part) != FR_OK || (part.fattrib & AM_DIR)) break;
+                    all += part.fsize;
+                }
+                info.fname[whole] = 0;
+                if (each) each(info.fname, 0, all, context);
+                count++;
+                continue;
+            }
             if (each) each(info.fname, (info.fattrib & AM_DIR) != 0, info.fsize, context);
             count++;
         }

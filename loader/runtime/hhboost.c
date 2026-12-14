@@ -11,7 +11,7 @@
 //  - at 75 degrees, until it is under 65 again;
 //  - when the processor is found far slower than it should be all the same: then not again until the charger is taken off and put back.
 // Docked it has nothing to give: the console is on those speeds already. Nintendo's own "Handheld Mode Boost" (system version 22.0.0 and
-// later, Switch games only) works on the battery, and by what isn't known: of every number asked on 20.0.0 (2026-12-14) only 0x30000 to
+// later, Switch games only) works on the battery, and by what isn't known: of every number asked (2026-12-14, over a Switch 2 game) only 0x30000 to
 // 0x30005 are configurations, and none is a faster graphics processor without 0x30001's (2 to 5: the graphics processor at 300 MHz).
 // What was there before (the game's own, 0x20003) is what it is put back to. A game may say its own again at any time: looked at each round.
 #include <string.h>

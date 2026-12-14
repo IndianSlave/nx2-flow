@@ -8,7 +8,7 @@
 //   open at a time on a connection: a read of another opens it again first.
 //
 // Everything is done on a thread of its own (the drive's session, the socket, the C library): a game's thread that reads its
-// files (nsp.c, nx2_nsp_read) only hands it the job and waits on a kernel event, with no C library used on the game's side.
+// files (nsp.c, nx2_nsp_read) only hands it the job and waits for its end, with no C library used on the game's side.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,7 +153,17 @@ static struct {
     int nentries, room;
     int rc;
 } job;
-static Handle job_w, job_r, done_w, done_r;
+// (how many jobs were handed over, and how many are done: each waited on by the other side as it stands, WaitForAddress. Not two
+// kernel events, as it was: the call that makes one, CreateEvent, isn't given to this program, and the console ends a program at
+// once for a call it isn't given; seen on a console, 2026-12-14.)
+static u32 jobs_given, jobs_done;
+static void one_more(u32 *count) {
+    __atomic_add_fetch(count, 1, __ATOMIC_SEQ_CST);
+    svcSignalToAddress(count, SignalType_Signal, 0, INT32_MAX);
+}
+static void wait_past(u32 *count, u32 was) {
+    while (__atomic_load_n(count, __ATOMIC_SEQ_CST) == was) svcWaitForAddress(count, ArbitrationType_WaitIfEqual, was, 10000000000ll);
+}
 static u32 job_lock;
 static Thread worker;
 static int worker_up;
@@ -232,19 +242,17 @@ static void do_job(void) {
 }
 static void work(void *arg) {
     (void)arg;
-    for (;;) {
-        if (svcWaitSynchronizationSingle(job_r, UINT64_MAX)) continue;
-        svcClearEvent(job_r);
+    for (u32 done = 0;; done++) {
+        wait_past(&jobs_given, done);
         do_job();
-        svcSignalEvent(done_w);
+        one_more(&jobs_done);
     }
 }
 // a job handed to the thread and waited for: no C library on the caller's side (a game's thread may be the caller)
 static int run_job(void) {
-    svcClearEvent(done_r);
-    svcSignalEvent(job_w);
-    while (svcWaitSynchronizationSingle(done_r, 10000000000ull)) {
-    }  // (a slow drive or PC: waited for as long as it takes; its own reads time out)
+    const u32 was = __atomic_load_n(&jobs_done, __ATOMIC_SEQ_CST);
+    one_more(&jobs_given);
+    wait_past(&jobs_done, was);  // (a slow drive or PC: waited for as long as it takes; its own reads time out)
     return job.rc;
 }
 
@@ -299,10 +307,6 @@ int nx2_remote_start(const char *path) {
         }
         nx2_log("[remote] the PC at %s answers\n", pc_host);
     } else {
-        return -1;
-    }
-    if (svcCreateEvent(&job_w, &job_r) || svcCreateEvent(&done_w, &done_r)) {
-        nx2_log("[remote] no events for the reading thread\n");
         return -1;
     }
     // (the priority the loader's other threads of its own have, known to be allowed: it waits for the drive or the PC itself)

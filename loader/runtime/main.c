@@ -288,6 +288,12 @@ int main(int argc, char **argv) {
                 size_t n = strlen(named);
                 while (n && (named[n - 1] == 10 || named[n - 1] == 13 || named[n - 1] == ' ')) named[--n] = 0;
             }
+            // (a second line, "pc=<address>": where a "net:/..." game is read from)
+            static char from[80];
+            if (fgets(from, sizeof from, next) && !strncmp(from, "pc=", 3)) {
+                from[strcspn(from, "\r\n")] = 0;
+                nx2_remote_setup(from + 3, 0, 0, NULL);
+            }
             fclose(next);
         }
     }
