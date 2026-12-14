@@ -508,7 +508,7 @@ static int applet_ipc(u8 *m, u32 *h, u32 type, u32 cmd) {
 // the refusal stands, and the report says so.
 static int starts(const char *n, const char *with);
 char nx2_ipcbytes[12];  // (<folder>/ipcbytes: a service's name, or its beginning: the bytes of what is asked of it and answered are logged)
-static u32 bytes_budget = 240;  // (80 until 2026-12-12: Metroid Prime 4 used them all up before its crash)
+static u32 bytes_budget = 240;  // (80 until 2026-12-12: a game used them all up before its crash)
 #ifdef __SWITCH2__
 static void bytes_said(const char *what, const u8 *m);
 #else
@@ -519,7 +519,7 @@ static int bytes_wanted(const char *who, u32 type, u32 cmd) {
     if (!nx2_ipcbytes[0]) return 0;
     const char *n = who[0] == '~' ? who + 3 : who;
     if (!starts(n, nx2_ipcbytes)) return 0;
-    // (at most 8 of each kind: Metroid Prime 4's GPU requests, made by the hundred, used up the budget before its display's, 08:49)
+    // (at most 8 of each kind: a game's GPU requests, made by the hundred, used up the budget before its display's, 08:49)
     const u32 kind = type >= 16 ? (type & 2047) : 2048 + (cmd & 2047);
     if (bytes_kinds[kind] >= 8) return 0;
     bytes_kinds[kind]++;  // (two threads at once may log a ninth: no harm)
@@ -722,7 +722,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     const u32 type = rd32(m) & 0xFFFF;
     // (payload() finds an "SFCI" anywhere in the buffer, also one an earlier message left there: a message in the newer, shorter
     // form (TIPC, type 16 and up) was then read as the older one: its command and result read from the leftover, and sent the
-    // long way or the short by chance. Seen in Metroid Prime 4's log, 2026-12-12, where every answer of the GPU's sessions read
+    // long way or the short by chance. Seen in a game's log, 2026-12-12, where every answer of the GPU's sessions read
     // "result 0", a refusal too. For a game with compat the type decides; other games as before.)
     const u8 *q = COMPAT && type >= 16 ? NULL : payload(m, "SFCI");
     u32 cmd = q ? rd32(q + 8) : ~0u;
@@ -949,7 +949,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
         }
         compat_applet = 1;
     }
-    // (Metroid Prime 4, 2026-12-12: the GPU service's worker session refused nnCompat's request 103 (TIPC type 119) for the first
+    // (Seen on 2026-12-12: the GPU service's worker session refused nnCompat's request 103 (TIPC type 119) for the first
     // 8 KB it made GPU memory of (result 0x2f3, module 243 description 1), and the game crashed right after. 103 is not on
     // Switchbrew's list for that session; 101 (CreateGpuMemory) is, the same two addresses and two bytes, and it is what a Switch 2
     // game's own SDK asks, which the console grants. nnCompat's 103 differs in its last eight bytes: a byte at 0x18 (here 2, the
@@ -960,7 +960,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     // test of it. With "!q" here this never ran on the console, 08:43)
     const int gpu_103 = nx2_compat && type == 0x77 && (rd32(m + 4) & 0x3FF) == 6 && starts(who, "appletOE.");
     // (104 likewise, the memory given back: (its number, an event's number), as 102 DestroyGpuMemory, which the SDK asks; refused
-    // 0x2f3 after Metroid Prime 4's first movie, and nnCompat ended the game at once, 09:05. And the events' handles, from the
+    // 0x2f3 after a game's first movie, and nnCompat ended the game at once, 09:05. And the events' handles, from the
     // GPU session's 12 CreateEvent(number): 102 signals its event once the memory is given back, so the refusal's signal is
     // taken away first, and nnCompat waits for the right one.)
     const int gpu_104 = nx2_compat && type == 0x78 && (rd32(m + 4) & 0x3FF) == 2 && starts(who, "appletOE.");
