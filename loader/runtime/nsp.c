@@ -1,4 +1,4 @@
-// A Switch game's NSP, and its update's NSP beside it, read as the loader reads a NUP file (game.c): nothing is unpacked or written.
+// A Switch game's NSP or game card image (XCI), and its update's NSP beside it, read as the loader reads a NUP file (game.c): nothing is unpacked or written.
 //
 // game.c's NUP file is a table of contents and, for each file, where its bytes are. Here a table of that same kind is made in
 // memory from the NSPs, and each file's place is a place in one of a few "streams": 0 is memory of this file's own (each package's
@@ -17,6 +17,9 @@
 // Add-on content (DLC): NSPs beside the game's whose data NCAs are of the game's add-on titles (the game's id + 0x1000, its low
 // 12 bits the add-on's index, never 0). Each is a package of kind 2 with only a RomFS, as a NUP file's add-on content is; one NSP
 // may hold several. A patch of an add-on (its own update) isn't read: the add-on is given as first released.
+//
+// A game card's image may hold several games: "<path>#<16-digit title id>" says which, or the one with the largest program is
+// taken. One container may hold the game, its update and its add-on content together: they are looked for in it too.
 //
 // An unpacked game (a folder with exefs/ and romfs.bin, as nx2-flow's Unpack and nx2-layered make for LayeredFS) is read the same
 // way, as one package whose streams are its files on the card as they are (nx2_folder_build). Such a folder on a USB drive or on
@@ -60,7 +63,7 @@ typedef struct {
     u64 size;
     u32 lock;
 } NspFile;
-#define AOC_MAX 32
+#define AOC_MAX 128
 static NspFile files[2 + AOC_MAX];  // (0 the game's, 1 its update's, then the add-on content's NSPs)
 static int nfiles_open;
 
@@ -190,6 +193,44 @@ static int pfs0_list(ReadFn rd, void *ctx, PfsEntry *out, int max) {
     return count;
 }
 static u32 rd_file(void *ctx, u64 at, void *to, u64 size) { return file_read((NspFile *)ctx, at, to, size); }
+// HFS0: a game card's partitions and what is in them (its entries from `base`, their places from the file's start)
+static int hfs0_list(NspFile *f, u64 base, PfsEntry *out, int max) {
+    u8 head[16];
+    if (file_read(f, base, head, 16) || memcmp(head, "HFS0", 4)) return -1;
+    u32 n, strsize;
+    memcpy(&n, head + 4, 4), memcpy(&strsize, head + 8, 4);
+    if (n > 4096 || strsize > (1u << 20)) return -1;
+    const u64 tsize = (u64)n * 0x40 + strsize;
+    u8 *t = malloc(tsize + 1);
+    if (!t || file_read(f, base + 16, t, tsize)) return free(t), -1;
+    t[tsize] = 0;
+    int count = 0;
+    for (u32 k = 0; k < n && count < max; k++) {
+        u64 off, size;
+        u32 name;
+        memcpy(&off, t + k * 0x40, 8), memcpy(&size, t + k * 0x40 + 8, 8), memcpy(&name, t + k * 0x40 + 16, 4);
+        if (name >= strsize) continue;
+        snprintf(out[count].name, sizeof out[count].name, "%s", (const char *)t + (u64)n * 0x40 + name);
+        out[count].at = base + 16 + tsize + off, out[count].size = size, count++;
+    }
+    free(t);
+    return count;
+}
+// The files of an NSP, or of a game card's image (XCI): those of its "secure" partition. (Some images have the card's 4 KB key
+// area first: everything is that much further on.)
+static int container_list(NspFile *f, PfsEntry *out, int max) {
+    for (u64 from = 0; from <= 0x1000; from += 0x1000) {
+        u8 magic[4];
+        u64 root;
+        if (file_read(f, from + 0x100, magic, 4) || memcmp(magic, "HEAD", 4) || file_read(f, from + 0x130, &root, 8)) continue;
+        PfsEntry parts[8];
+        const int n = hfs0_list(f, from + root, parts, 8);
+        for (int k = 0; k < n; k++)
+            if (!strcmp(parts[k].name, "secure")) return hfs0_list(f, parts[k].at, out, max);
+        return -1;
+    }
+    return pfs0_list(rd_file, f, out, max);
+}
 
 // ---------------------------------------------------------------- NCAs and their sections
 typedef struct {
@@ -469,51 +510,116 @@ typedef struct {
     int has_exefs, has_romfs;
     u64 title;
     u32 version;
+    int games;  // (how many games were met that were each the largest so far: only for the log)
 } Opened;
 
-static int nsp_open(NspFile *f, Opened *o, u64 want_meta_title) {
-    memset(o, 0, sizeof *o);
-    static PfsEntry list[64];
-    const int n = pfs0_list(rd_file, f, list, 64);
-    if (n <= 0) return -1;
-    static u8 tickets[16][32];
-    int ntickets = 0;
-    for (int k = 0; k < n && ntickets < 16; k++) {
-        const size_t len = strlen(list[k].name);
-        if (len < 4 || strcmp(list[k].name + len - 4, ".tik") || list[k].size < 0x2C0) continue;
-        u8 t[0x2C0];
+static int ends_with(const char *s, const char *end) {
+    const size_t n = strlen(s), e = strlen(end);
+    return n >= e && !strcmp(s + n - e, end);
+}
+// A container's tickets with a title key that isn't tied to one console: the rights id and the key, as nca_open takes them
+static int tickets_read(NspFile *f, const PfsEntry *list, int n, u8 (*out)[32], int max) {
+    int count = 0;
+    for (int k = 0; k < n && count < max; k++) {
+        if (!ends_with(list[k].name, ".tik") || list[k].size < 0x2C0) continue;
+        u8 tk[0x2C0];
         u32 sig;
-        if (file_read(f, list[k].at, t, sizeof t)) continue;
-        memcpy(&sig, t, 4);
-        if (sig != 0x10004 || t[0x281] != 0) continue;  // (an RSA-2048 signature, and a common title key: not one tied to a console)
-        memcpy(tickets[ntickets], t + 0x2A0, 16), memcpy(tickets[ntickets] + 16, t + 0x180, 16), ntickets++;
+        if (file_read(f, list[k].at, tk, sizeof tk)) continue;
+        memcpy(&sig, tk, 4);
+        if (sig != 0x10004 || tk[0x281] != 0) continue;  // (an RSA-2048 signature, and a common title key)
+        memcpy(out[count], tk + 0x2A0, 16), memcpy(out[count] + 16, tk + 0x180, 16), count++;
     }
+    return count;
+}
+// What a content meta (a meta NCA's .cnmt) says: a title, its version and kind, and which NCAs are its own
+enum { META_GAME = 0x80, META_UPDATE = 0x81, META_ADDON = 0x82 };
+typedef struct {
+    u64 title;
+    u32 version;
+    u8 kind;
+    u32 n;
+    struct {
+        u8 id[16], type;
+        u64 size;
+    } own[64];
+} Meta;
+static int meta_read(Nca *n, Meta *m) {
+    Sec s;
+    PfsEntry in[4];
+    if (!n->has_key || sec_open(&s, n, 0)) return -1;
+    const int c = pfs0_list(rd_sec_data, &s, in, 4);
+    for (int k = 0; k < c; k++) {
+        static u8 b[0x20 + 0x400 + 64 * 0x38];
+        if (!ends_with(in[k].name, ".cnmt") || in[k].size < 0x20) continue;
+        const u64 size = in[k].size < sizeof b ? in[k].size : sizeof b;
+        if (sec_data(&s, in[k].at, b, size)) return -1;
+        u16 ext, count;
+        memset(m, 0, sizeof *m);
+        memcpy(&m->title, b, 8), memcpy(&m->version, b + 8, 4), memcpy(&ext, b + 0xE, 2), memcpy(&count, b + 0x10, 2);
+        m->kind = b[0xC];
+        for (u32 j = 0; j < count && m->n < 64; j++) {
+            const u64 at = 0x20 + (u64)ext + (u64)j * 0x38;
+            if (at + 0x38 > size) break;
+            memcpy(m->own[m->n].id, b + at + 0x20, 16);
+            memcpy(&m->own[m->n].size, b + at + 0x30, 5);
+            m->own[m->n].type = b[at + 0x36], m->n++;
+        }
+        return 0;
+    }
+    return -1;
+}
+static int meta_has(const Meta *m, const char *name) {  // (an NCA is named by its id)
+    u8 id[16];
+    if (strlen(name) < 36 || hex_bytes(name, id, 16)) return 0;
+    for (u32 k = 0; k < m->n; k++)
+        if (!memcmp(m->own[k].id, id, 16)) return 1;
+    return 0;
+}
+static u64 meta_program(const Meta *m) {  // (its program's size: 0 when it has none)
+    u64 most = 0;
+    for (u32 k = 0; k < m->n; k++)
+        if (m->own[k].type == 1 && m->own[k].size > most) most = m->own[k].size;
+    return most;
+}
+#define LIST_MAX 512
+// The title opened from a container, an NSP or a game card's image, that may hold several: `want` (an update's id for an update, a
+// game's for a game), or, 0, the game with the largest program. One whose metas can't be read, or that doesn't name its NCAs by
+// their ids, is taken as holding one title, as NSPs do.
+static int nsp_open(NspFile *f, Opened *o, u64 want) {
+    memset(o, 0, sizeof *o);
+    static PfsEntry list[LIST_MAX];
+    const int n = container_list(f, list, LIST_MAX);
+    if (n <= 0) return -1;
+    static u8 tickets[64][32];
+    const int ntickets = tickets_read(f, list, n, tickets, 64);
+    static Meta m, pick;
+    u64 largest = 0;
+    int picked = 0, metas = 0;
+    static Nca nca;
     for (int k = 0; k < n; k++) {
-        const size_t len = strlen(list[k].name);
-        if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
-        Nca nca;
+        if (!ends_with(list[k].name, ".nca")) continue;
         const int rc = nca_open(&nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets);
         if (rc == -2) {
             nx2_log("[nsp] %s: its header doesn't read as an NCA3 (prod.keys' header_key isn't this console's?)\n", list[k].name);
             return -1;
         }
-        if (rc) continue;
+        if (rc || nca.type != 1 || meta_read(&nca, &m)) continue;
+        metas++;
+        const u64 size = meta_program(&m);
+        const int ok = want ? m.title == want : m.kind == META_GAME && size > largest;
+        if (!ok || (picked && want && m.version < pick.version)) continue;
+        pick = m, picked = 1, largest = size, o->meta = nca, o->has_meta = 1, o->title = m.title, o->version = m.version;
+        if (m.kind == META_GAME) o->games++;
+    }
+    if (want && metas && !picked) return -1;
+    int by_id = 0;
+    for (int k = 0; k < n && picked && !by_id; k++) by_id = meta_has(&pick, list[k].name);
+    for (int k = 0; k < n; k++) {
+        if (!ends_with(list[k].name, ".nca") || (by_id && !meta_has(&pick, list[k].name))) continue;
+        if (nca_open(&nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets)) continue;
         if (nca.type == 0 && (!o->has_program || nca.size > o->program.size)) o->program = nca, o->has_program = 1;
         else if (nca.type == 2 && !o->has_control) o->control = nca, o->has_control = 1;
-        else if (nca.type == 1 && (!want_meta_title || nca.title == want_meta_title)) o->meta = nca, o->has_meta = 1;
-    }
-    if (o->has_meta) {  // (its version: the cnmt's, in the meta NCA's PFS0)
-        Sec m;
-        PfsEntry in[4];
-        if (!sec_open(&m, &o->meta, 0) && o->meta.has_key) {
-            const int c = pfs0_list(rd_sec_data, &m, in, 4);
-            for (int k = 0; k < c; k++) {
-                const size_t len = strlen(in[k].name);
-                u8 head[12];
-                if (len > 5 && !strcmp(in[k].name + len - 5, ".cnmt") && !sec_data(&m, in[k].at, head, 12))
-                    memcpy(&o->title, head, 8), memcpy(&o->version, head + 8, 4);
-            }
-        }
+        else if (nca.type == 1 && !o->has_meta) o->meta = nca, o->has_meta = 1;
     }
     return o->has_program ? 0 : -1;
 }
@@ -793,36 +899,66 @@ static const char *base_name(const char *p) {
     const char *s = strrchr(p, '/');
     return s ? s + 1 : p;
 }
-static int named_nsp(const char *p) {  // ("Game.nsp", or a part of one: "Game.nsp.001")
+static int named_nsp(const char *p) {  // ("Game.nsp", "Game.xci", or a part of one: "Game.nsp.001")
     const char *b = base_name(p);
     for (const char *c = b; *c; c++)
-        if (c[0] == '.' && (c[1] | 32) == 'n' && (c[2] | 32) == 's' && (c[3] | 32) == 'p' && (c[4] == 0 || c[4] == '.')) return 1;
+        if (c[0] == '.' && ((((c[1] | 32) == 'n' && (c[2] | 32) == 's' && (c[3] | 32) == 'p')) || ((c[1] | 32) == 'x' && (c[2] | 32) == 'c' && (c[3] | 32) == 'i')) &&
+            (c[4] == 0 || c[4] == '.'))
+            return 1;
     return 0;
 }
-int nx2_nsp_named(const char *path) { return named_nsp(path); }
+// "<path>#<16-digit title id>": which of a container's games is meant. The path alone into out, the id returned (0: not said).
+static u64 path_title(const char *path, char *out, size_t room) {
+    snprintf(out, room, "%s", path);
+    char *mark = strrchr(out, '#'), *end = NULL;
+    if (!mark || strlen(mark) != 17) return 0;
+    const u64 id = strtoull(mark + 1, &end, 16);
+    if (*end) return 0;
+    *mark = 0;
+    return id;
+}
+int nx2_nsp_named(const char *path) {
+    char p[1024];
+    path_title(path, p, sizeof p);
+    return named_nsp(p);
+}
 
-static int find_update(const char *game, u64 title, char *out, size_t room, Opened *upd) {
-    char dir[512];
-    snprintf(dir, sizeof dir, "%s", game);
-    char *slash = strrchr(dir, '/');
-    if (!slash) return -1;
+// The NSPs and game card images of the folder a game's is in (the card's, a USB drive's or a PC's), the game's own among them: a
+// container may hold its update and add-on content too. Of a file in parts, only the first.
+static int list_folder(const char *dir, void (*each)(const char *name, int is_dir, void *ctx), void *ctx);
+#define BESIDE_MAX 256
+static struct {
+    char dir[768], (*names)[256];
+    int n;
+} beside;
+static void beside_one(const char *name, int dir, void *ctx) {
+    (void)ctx;
+    if (dir || beside.n == BESIDE_MAX || strlen(name) >= sizeof *beside.names || !named_nsp(name)) return;
+    const char *dot = strrchr(name, '.');
+    if (dot && strcmp(dot, ".001") && dot[1] >= '0' && dot[1] <= '9') return;
+    snprintf(beside.names[beside.n++], sizeof *beside.names, "%s", name);
+}
+static void beside_listed(const char *game_path) {
+    beside.n = 0;
+    snprintf(beside.dir, sizeof beside.dir, "%s", game_path);
+    char *slash = strrchr(beside.dir, '/');
+    if (!beside.names) beside.names = malloc(BESIDE_MAX * sizeof *beside.names);
+    if (!slash || !beside.names) return;
     *slash = 0;
-    DIR *d = opendir(dir);
-    if (!d) return -1;
+    list_folder(beside.dir, beside_one, NULL);
+}
+
+static int find_update(u64 title, char *out, size_t room, Opened *upd) {
     u32 best = 0;
     int found = 0;
     const u64 want = (title & ~0xFFFull) | 0x800;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (!named_nsp(e->d_name) || !strcmp(e->d_name, base_name(game))) continue;
-        const char *dot = strrchr(e->d_name, '.');
-        if (dot && strcmp(dot, ".001") && dot[1] >= '0' && dot[1] <= '9') continue;  // (of parts: only the first)
+    for (int k = 0; k < beside.n; k++) {
         char path[1024];
-        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        snprintf(path, sizeof path, "%s/%s", beside.dir, beside.names[k]);
         NspFile f;
         memset(&f, 0, sizeof f);
         if (file_open(&f, path)) continue;
-        Opened o;
+        static Opened o;
         const int ok = !nsp_open(&f, &o, want) && o.has_meta && o.title == want;
         file_close(&f);
         if (ok && (!found || o.version > best)) {
@@ -831,7 +967,6 @@ static int find_update(const char *game, u64 title, char *out, size_t room, Open
             *upd = o;
         }
     }
-    closedir(d);
     return found ? 0 : -1;
 }
 
@@ -846,85 +981,60 @@ typedef struct {
 static Aoc aocs[AOC_MAX];
 static u32 naocs;
 
-static void find_addons(const char *game_path, u64 title) {
-    char dir[512];
-    snprintf(dir, sizeof dir, "%s", game_path);
-    char *slash = strrchr(dir, '/');
-    if (!slash) return;
-    *slash = 0;
-    DIR *d = opendir(dir);
-    if (!d) return;
+static void find_addons(u64 title) {
     const u64 base = (title & ~0xFFFull) + 0x1000;
-    struct dirent *e;
-    while ((e = readdir(d)) && naocs < AOC_MAX && nfiles_open < 2 + AOC_MAX) {
-        if (!named_nsp(e->d_name) || !strcmp(e->d_name, base_name(game_path))) continue;
-        const char *dot = strrchr(e->d_name, '.');
-        if (dot && strcmp(dot, ".001") && dot[1] >= '0' && dot[1] <= '9') continue;  // (of parts: only the first)
+    for (int at = 0; at < beside.n && naocs < AOC_MAX && nfiles_open < 2 + AOC_MAX; at++) {
+        const char *name = beside.names[at];
         char path[1024];
-        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        snprintf(path, sizeof path, "%s/%s", beside.dir, name);
         NspFile *f = &files[nfiles_open];
         memset(f, 0, sizeof *f);
         if (file_open(f, path)) continue;
-        static PfsEntry list[64];
-        const int n = pfs0_list(rd_file, f, list, 64);
-        static u8 tickets[16][32];
-        int ntickets = 0;
-        for (int k = 0; k < n && ntickets < 16; k++) {  // (as nsp_open reads them)
-            const size_t len = strlen(list[k].name);
-            if (len < 4 || strcmp(list[k].name + len - 4, ".tik") || list[k].size < 0x2C0) continue;
-            u8 tk[0x2C0];
-            u32 sig;
-            if (file_read(f, list[k].at, tk, sizeof tk)) continue;
-            memcpy(&sig, tk, 4);
-            if (sig != 0x10004 || tk[0x281] != 0) continue;
-            memcpy(tickets[ntickets], tk + 0x2A0, 16), memcpy(tickets[ntickets] + 16, tk + 0x180, 16), ntickets++;
-        }
-        u32 taken = 0, version = 0;
-        for (int k = 0; k < n; k++) {  // (its version: its meta's, when the NSP has one add-on)
-            const size_t len = strlen(list[k].name);
-            if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
-            Nca m;
-            if (nca_open(&m, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets) || m.type != 1 || (m.title & ~0xFFFull) != base) continue;
-            Sec ms;
-            PfsEntry in[4];
-            if (sec_open(&ms, &m, 0) || !m.has_key) continue;
-            const int c = pfs0_list(rd_sec_data, &ms, in, 4);
-            for (int j = 0; j < c; j++) {
-                const size_t l = strlen(in[j].name);
-                u8 head[12];
-                if (l > 5 && !strcmp(in[j].name + l - 5, ".cnmt") && !sec_data(&ms, in[j].at, head, 12)) memcpy(&version, head + 8, 4);
-            }
-        }
+        static PfsEntry list[LIST_MAX];
+        const int n = container_list(f, list, LIST_MAX);
+        static u8 tickets[64][32];
+        const int ntickets = tickets_read(f, list, n, tickets, 64);
+        u32 taken = 0;
+        static Meta metas[AOC_MAX];  // (for their versions)
+        u32 nmetas = 0;
+        static Nca nca;
+        for (int k = 0; k < n && nmetas < AOC_MAX; k++)
+            if (ends_with(list[k].name, ".nca") && !nca_open(&nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets) && nca.type == 1 &&
+                (nca.title & ~0xFFFull) == base && !meta_read(&nca, &metas[nmetas]))
+                nmetas++;
         for (int k = 0; k < n && naocs < AOC_MAX; k++) {
-            const size_t len = strlen(list[k].name);
-            if (len < 4 || strcmp(list[k].name + len - 4, ".nca")) continue;
+            if (!ends_with(list[k].name, ".nca")) continue;
             Aoc *a = &aocs[naocs];
             memset(a, 0, sizeof *a);
             // (data, 4, or public data, 5: an add-on's own content, of one of the game's add-on titles)
             if (nca_open(&a->nca, f, list[k].at, list[k].size, (const u8 (*)[32])tickets, ntickets) || (a->nca.type != 4 && a->nca.type != 5) ||
                 (a->nca.title & ~0xFFFull) != base || !(a->nca.title & 0xFFF))
                 continue;
+            int have = 0;  // (the same one in two files: the first)
+            for (u32 j = 0; j < naocs; j++) have |= aocs[j].title == a->nca.title;
+            if (have) continue;
             if (!a->nca.has_key) {
                 nx2_log("[nsp] add-on %x in %s: its key couldn't be had (its ticket isn't in the NSP, or prod.keys lacks keygen %u)\n", a->nca.title,
-                        e->d_name, (u64)a->nca.key_index + 1);
+                        name, (u64)a->nca.key_index + 1);
                 continue;
             }
             int i = 0;
             for (; i < 4; i++)
                 if (!sec_open(&a->romfs, &a->nca, i) && a->romfs.fs == 0) break;
             if (i == 4 || a->romfs.sparse || a->romfs.patch) {
-                nx2_log("[nsp] add-on %x in %s: %s\n", a->nca.title, e->d_name, i == 4 ? "no RomFS in it" : "its RomFS is a patch or sparse: not read here");
+                nx2_log("[nsp] add-on %x in %s: %s\n", a->nca.title, name, i == 4 ? "no RomFS in it" : "its RomFS is a patch or sparse: not read here");
                 continue;
             }
             a->romfs.nca = &a->nca;  // (where it stays)
-            a->title = a->nca.title, a->version = version;
-            snprintf(a->name, sizeof a->name, "%s", e->d_name);
+            a->title = a->nca.title;
+            for (u32 j = 0; j < nmetas; j++)
+                if (metas[j].title == a->title) a->version = metas[j].version;
+            snprintf(a->name, sizeof a->name, "%s", name);
             naocs++, taken++;
         }
         if (taken) nfiles_open++;
         else file_close(f);
     }
-    closedir(d);
 }
 
 // ---------------------------------------------------------------- the whole: made as the game is opened
@@ -974,7 +1084,9 @@ static int toc_write(u32 np, const u64 *titles, const u32 *versions, const u8 *k
 static Opened game, update;
 static int with_update;
 
-int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
+int nx2_nsp_build(const char *named, const char *keys_path, u8 **toc_out, u64 *toc_size_out, u32 *npackages, u64 *size_out) {
+    static char path[1024];
+    const u64 which = path_title(named, path, sizeof path);
     if (keys_load(keys_path)) {
         nx2_log("[nsp] %s can't be read, or has no header_key: an NSP is opened with the console's keys\n", keys_path);
         return -1;
@@ -987,7 +1099,7 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
         return -1;
     }
     nfiles_open = 1;
-    if (nsp_open(&files[0], &game, 0) || nsp_sections(&game)) {
+    if (nsp_open(&files[0], &game, which) || nsp_sections(&game)) {
         nx2_log("[nsp] %s: no program that can be read in it\n", path);
         return -1;
     }
@@ -999,8 +1111,9 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
     nx2_log("[nsp] the game %x, version %u: program NCA of %u MB, keygen %u%s\n", title, (u64)game.version, game.program.size >> 20,
             (u64)game.program.key_index + 1, game.has_romfs && game.romfs.packed ? ", its files kept compressed" : "");
     char upath[1024];
-    Opened u;
-    if (!find_update(path, title, upath, sizeof upath, &u)) {
+    static Opened u;
+    beside_listed(path);
+    if (!find_update(title, upath, sizeof upath, &u)) {
         if (file_open(&files[1], upath) || nsp_open(&files[1], &update, (title & ~0xFFFull) | 0x800) || nsp_sections(&update) || !update.has_romfs ||
             !update.romfs.patch) {
             nx2_log("[nsp] the update %s couldn't be read: the game is opened without it\n", upath);
@@ -1009,7 +1122,7 @@ int nx2_nsp_build(const char *path, const char *keys_path, u8 **toc_out, u64 *to
             nx2_log("[nsp] its update: %s, version %u\n", upath, (u64)update.version);
         }
     }
-    find_addons(path, title);
+    find_addons(title);
     for (u32 k = 0; k < naocs; k++) {
         if (sec_load(&aocs[k].romfs)) {
             nx2_log("[nsp] add-on %x: its RomFS tables couldn't be read, left out\n", aocs[k].title);
