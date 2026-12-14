@@ -52,10 +52,13 @@ For block index `i` in `0 .. num_blocks - 1`:
 
 ## Compressing a NUP on a PC (`tools/nup_compress_lz4b.py`)
 
-Requires Python 3.10+ and `lz4` (`pip install lz4`):
+Requires Python 3.10+ and `lz4` (`pip install lz4`), and `zstandard` (`pip install zstandard`) when the source has Zstandard
+(`codec = 1`) files:
 
 ```sh
 python3 tools/nup_compress_lz4b.py input.nup output_lz4b.nup --verify
+# a NUP in parts, for a FAT32 card: read as one file, written back in parts of just under 4 GiB
+python3 tools/nup_compress_lz4b.py "Game.nup.000" "out/Game.nup" --verify --split
 ```
 
 Options:
@@ -65,5 +68,15 @@ Options:
 - `--min-saving PCT` — keep raw `codec = 0` if total saving is below this percentage (default `5.0`)
 - `--workers N` — worker threads for parallel block compression
 - `--verify` / `--verify-only` — decompress every extent and verify TOC and per-file SHA-256 hashes
+- `--split` — after packing (and `--verify`), cut the output into `out.nup.000`, `out.nup.001`, ... for a FAT32 card; the last
+  part is cut off first, so only one part's size of extra disk space is needed
+- `--part-mb N` — part size in MiB with `--split` (default: just under 4 GiB)
+
+The source may be one file or a NUP in parts (`Game.nup.000`/`.001`... or from `.001`; give the first part).
+
+Zstandard (`codec = 1`) files in the source are unpacked as a stream and written as LZ4B, or raw when they don't shrink. The
+game loader unpacks a Zstandard file whole into its own memory when it is first read, so a large one (a RomFS of several GB as
+one frame) can't be read at all ("no memory for it", the menu's "Large compressed file" warning); repacked, it is read a piece at
+a time. Small and ExeFS files that were Zstandard are written raw.
 
 ExeFS files are always kept raw (`codec = 0`) for fast startup, and multi-package extent deduplication is preserved.
