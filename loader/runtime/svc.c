@@ -222,6 +222,36 @@ static const u8 *payload(const u8 *m, const char *magic) {
         if (m[o] == magic[0] && m[o + 1] == magic[1] && m[o + 2] == magic[2] && m[o + 3] == magic[3]) return m + o;
     return NULL;
 }
+
+// How large the screen is (the applet session's GetDefaultDisplayResolution, command 60), told to a Switch game as a Switch would:
+// 1920x1080 in the dock, 1280x720 in the hand. The title this is started over is a Switch 2's as often as not, and the system
+// then tells the television's own 3840x2160: a game drew its textures for that and ran out of the 1 GB it keeps for them, ended by
+// the console ten seconds into its start with no word (2026-12-14); others drew four times the points they were made for.
+// (game.cfg screen=full: the system's own answer, for a game that takes it well and is wanted at 4K)
+int nx2_screen_full;
+static void put32(u8 *p, u32 v);
+static void switch1_screen(u8 *m, s32 cmd) {
+    static int handheld;
+    u8 *o = (u8 *)payload(m, "SFCO");
+    if (!o || rd32(o + 8)) return;
+    if (cmd == 5) {  // (GetOperationMode, asked by the same part of the SDK at its start and at every change: 0 is handheld)
+        if (o[16] <= 1) handheld = !o[16];
+        return;
+    }
+    extern int nx2_mode_forced;  // (nvnwatch.c: 1 handheld, 2 docked, chosen in the overlay's menu)
+    const u32 w = rd32(o + 16), h = rd32(o + 20);
+    const int small = nx2_mode_forced ? nx2_mode_forced == 1 : handheld;
+    const u32 w1 = small ? 1280 : 1920, h1 = small ? 720 : 1080;
+    static u32 said;
+    if (nx2_screen_full || w < 640 || h < 360 || w > 7680 || h > 4320 || w <= w1) {
+        if (said != w) nx2_log("[applet] the game asks how large the screen is: %ux%u%s\n", (u64)w, (u64)h, nx2_screen_full ? " (game.cfg screen=full)" : "");
+        said = w;
+        return;
+    }
+    put32(o + 16, w1), put32(o + 20, h1);
+    if (said != w1) nx2_log("[applet] the game asks how large the screen is: told %ux%u, as a Switch would, not the system's %ux%u\n", (u64)w1, (u64)h1, (u64)w, (u64)h);
+    said = w1;
+}
 // the first handle an answer carries (a new session), or 0
 // (an answer in the system's newer, shorter form has no "SFCO": its result is the first word after the header and its handles)
 static u32 short_result(const u8 *m) {
@@ -1076,6 +1106,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     }
 #endif
     if ((save == 1 || save == 5) && !rc) nx2_save_after(m, save);
+    if (nx2_compat && is_applet && !rc && (cmd == 5 || cmd == 60)) switch1_screen(m, cmd);
     if (is_applet && !rc && presel_inflight) {
         const u32 prev_af = nx2_preselected_app_funcs();
         const u32 synth = nx2_preselected_after(m, presel_inflight);
@@ -1742,19 +1773,27 @@ int nx2_svc(u64 *r, u32 n) {
             // page of the port's before its code (the NRO header and the system calls' thunks), mapped as code with it: the
             // kernel's answer begins a page early, and nnCompat found no module and ended the program, 2026-12-12. The answer is
             // said to begin at the module's base.)
-            if (nx2_compat)
+            // (Modules made into one image share one stretch of code memory: the answer is the part of the module that has the address,
+            // up to the next one's base. It began at the first module's for all of them: nnCompat's nnosInitialize, which asks for the
+            // next module's after its caller's, was given itself and called itself until the stack ended, 2026-12-14.)
+            if (nx2_compat) {
+                u64 base = 0, next = mi.addr + mi.size;
+                unsigned of = 0;
                 for (unsigned k = 0; k < nx2_module_count; k++) {
-                    const u64 base = (u64)nx2_modules[k].text;
-                    if (mi.addr < base && mi.addr + mi.size > base && r[2] >= base) {
-                        static u32 said;
-                        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8)
-                            nx2_log("[compat] QueryMemory of %x: the code memory said to begin at %s's base %x, not %x\n", r[2],
-                                    nx2_modules[k].name, base, mi.addr);
-                        mi.size -= base - mi.addr;
-                        mi.addr = base;
-                        break;
-                    }
+                    const u64 at = (u64)nx2_modules[k].text;
+                    if (at <= mi.addr || at >= mi.addr + mi.size) continue;
+                    if (at <= r[2] && at > base) base = at, of = k;
+                    if (at > r[2] && at < next) next = at;
                 }
+                if (base) {
+                    static u32 said;
+                    if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8)
+                        nx2_log("[compat] QueryMemory of %x: the code memory said to begin at %s's base %x, not %x\n", r[2], nx2_modules[of].name, base,
+                                mi.addr);
+                    mi.size = next - base;
+                    mi.addr = base;
+                }
+            }
 #endif
             if (r[0]) *(MemoryInfo *)r[0] = mi;
         }

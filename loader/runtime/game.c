@@ -1985,7 +1985,7 @@ int nx2_game_open(const char *path) {
     }
     {  // (game.cfg's fps=on: the pictures a second at the screen's top left, nvnwatch.c)
         // (and the overlay as a whole, game.cfg overlay=off: its menu, opened by its buttons, turns the counter on or off)
-        extern int nx2_fps_view, nx2_overlay;
+        extern int nx2_fps_view, nx2_overlay, nx2_screen_full;
         extern u8 *nx2_fps_storage;
         char said[8];
         // (on by default for a Switch game run with the compat code, which it was made and tried with; off for a Switch 2
@@ -2013,6 +2013,8 @@ int nx2_game_open(const char *path) {
             }
             nx2_overlay_keys(keys, from);
         }
+        setting("screen", said, sizeof said);  // (screen=full: a Switch game told of the screen as it is, 4K too; svc.c)
+        nx2_screen_full = !strcmp(said, "full");
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
         {  // (game.cfg framerate=unlocked or 120: the menu's frame rate, from the start)

@@ -660,6 +660,7 @@ static void ov_visible(u64 window, u64 tex, s32 v[4]) {
             v[0] = v[1] = 0, v[2] = (s32)fps.width(tex, 0, 0, 0, 0, 0), v[3] = (s32)fps.height(tex, 0, 0, 0, 0, 0);
 }
 
+#include "nvnbig.h"
 // The game's controllers, read from its own shared memory with hid (read only): the buttons of every controller connected.
 static u64 ov_buttons(void) {
     const u64 at = __atomic_load_n(&nx2_hid_shmem, __ATOMIC_RELAXED);
@@ -846,11 +847,13 @@ static struct {
 } meters = {.gpu = -1, .ram = -1};
 static volatile int menu_open;
 void nx2_game_memory(u64 *at, u64 *heap, u64 *more, u64 *told, int *probe);  // (svc.c)
+static volatile float hud_up = 1;  // (how much larger the panel is made: nvnbig.h)
 static volatile s32 vis_w, vis_h;  // (what the screen shows of the game's picture)
 enum { BANDS = 16 };
 static struct {
     volatile int shown;  // (the image being shown: -1 none yet)
     s32 w[2], h[2];
+    float up[2];  // (how much larger it is made)
     // (each image is copied as bands: one, the whole of it, or one for each line; each band's pixels one after another in the pool)
     s32 nb[2], by[2][BANDS], bh[2][BANDS], bw[2][BANDS], sig[2];
     u32 boff[2][BANDS];
@@ -1127,6 +1130,7 @@ static void hud_draw(void) {
     if (c.w > HUD_MAX_W) c.w = HUD_MAX_W;
     if (c.h > HUD_MAX_H) c.h = HUD_MAX_H;
     if (vis_w > 0 && c.w > vis_w - 32) c.w = vis_w - 32;
+    const float up = hud_up;
     if (c.w <= 0 || c.h <= 0) return;
     fill(&c, 0, 0, W, H, C_HUD0);
     lines = 0, hud_right = 0;
@@ -1258,6 +1262,7 @@ static void hud_draw(void) {
         hud.boff[b][k] = off;
         u32 *to = (u32 *)(pool + off);
         for (s32 r = 0; r < h; r++) {  // (opaque: every pixel's alpha 255)
+            if (up > 1) to = (u32 *)(pool + (size_t)(y0 + r) * HUD_PITCH);  // (made larger: the image in its own place, a texture's rows)
             const u32 *from = scratch + (size_t)(y0 + r) * c.w;
             for (s32 x = 0; x < w; x++) *to++ = px_to(from[x] | 0xFF000000u, ov_pf);
             row_w[y0 + r] = w;
@@ -1279,7 +1284,7 @@ static void hud_draw(void) {
     }
     hud.trans[b] = a8 < 255;
     hud.nb[b] = nb, hud.sig[b] = sig;
-    hud.w[b] = c.w, hud.h[b] = c.h;
+    hud.w[b] = c.w, hud.h[b] = c.h, hud.up[b] = up;
     __atomic_store_n(&hud.shown, b, __ATOMIC_RELEASE);
 }
 
@@ -1327,7 +1332,7 @@ static void hud_touch(void) {
     if (now && !down) {
         const int hb = __atomic_load_n(&hud.shown, __ATOMIC_ACQUIRE);
         if (hb >= 0 && panel_items() && vis_w > 0 && vis_h > 0 && tx <= 1280 && ty <= 720 &&
-            (s64)tx * vis_w <= (s64)(16 + hud.w[hb]) * 1280 + 24 * vis_w && (s64)ty * vis_h <= (s64)(16 + hud.h[hb]) * 720 + 24 * vis_h) {
+            (s64)tx * vis_w <= (s64)((16 + hud.w[hb]) * hud.up[hb]) * 1280 + 24 * vis_w && (s64)ty * vis_h <= (s64)((16 + hud.h[hb]) * hud.up[hb]) * 720 + 24 * vis_h) {
             nx2_hud_set_mode(nx2_hud_mode >= 3 ? 0 : nx2_hud_mode + 1);
             nx2_log("[overlay] the panel touched: mode %u\n", (u64)nx2_hud_mode);
             hud_draw();
@@ -1392,7 +1397,9 @@ enum { MENU_ROWS = NX2_PATCHES + 1, MENU_SHOWN = 8 };
 // What the game is told of its controllers and its touch screen while the menu is open: that they are there, with nothing pressed. Only
 // the thread that shows pictures waits in the menu; a game's others went on reading them, and the presses of the menu reached the
 // game. Its own calls of nn::hid are given back with the buttons, the sticks and the touches cleared; the menu reads the shared
-// memory itself. The same while a whole combination that opens the menu is held, and a fifth of a second after it closes.
+// memory itself. The same while a whole combination that opens the menu is held (from the very state that has it whole, not from the
+// next picture on: a game read Plus in between and opened the system's controllers page, 2026-12-14) and until its last button is
+// let go, and a fifth of a second after the menu closes. A combination of one button is the game's until the menu opens.
 enum { PAD_ONE = 1, PAD_MANY, TOUCH_ONE, TOUCH_MANY, INPUTS = 24 };
 static struct {
     u64 (*real)(u64, u64, u64, u64);
@@ -1403,9 +1410,22 @@ static u32 input_count, input_hidden;
 static u64 input_back_at;
 static volatile int combo_held;
 static int input_hides(void) { return menu_open || combo_held || (input_back_at && armGetSystemTick() < input_back_at); }
+// (the buttons of the combinations of two or more that are whole among these)
+static u64 combo_in(u64 b) {
+    u64 got = 0;
+    for (int k = 0; k < ov_combos; k++) {
+        const u64 c = ov_combo[k].buttons;
+        if (ov_combo[k].armed && (c & (c - 1)) && (b & c) == c) got |= c;
+    }
+    return got;
+}
 static u64 input_called(int k, u64 a, u64 b, u64 c, u64 d) {
     const u64 r = inputs[k].real(a, b, c, d);
-    if (!input_hides() || !a) return r;
+    if (!a) return r;
+    if (!input_hides()) {
+        if (inputs[k].kind > PAD_MANY || (inputs[k].kind == PAD_MANY && (s32)r < 1) || !combo_in(*(const u64 *)(a + 8))) return r;
+        combo_held = 1;  // (until the next picture says)
+    }
     __atomic_add_fetch(&input_hidden, 1, __ATOMIC_RELAXED);
     const int kind = inputs[k].kind;
     s32 n = kind == PAD_MANY || kind == TOUCH_MANY ? (s32)r : 1;
@@ -1457,6 +1477,7 @@ static const int opacities[4] = {100, 75, 50, 25};
 static void mode_chosen(void);
 static struct {
     Canvas c;
+    float up;  // (how much larger it is made: nvnbig.h)
     int sel, top, page;
     float rows_x, rows_w, row_y0, row_h;
 } menu;
@@ -1734,11 +1755,11 @@ static struct {
 static u64 menu_touch(const s32 vis[4], int ready, int *redraw) {
     u32 tx = 0, ty = 0;
     const int now = ov_touch(&tx, &ty);
-    const float s = menu.c.s, W = menu.c.w / s;
+    const float s = menu.c.s * menu.up, W = menu.c.w / menu.c.s, w = menu.c.w * menu.up, h = menu.c.h * menu.up;
     static float x, y;
     if (now) {
-        x = (tx * (float)vis[2] / 1280 - (vis[2] - menu.c.w) / 2) / s;
-        y = (ty * (float)vis[3] / 720 - (vis[3] - menu.c.h) / 2) / s;
+        x = (tx * (float)vis[2] / 1280 - (vis[2] - w) / 2) / s;
+        y = (ty * (float)vis[3] / 720 - (vis[3] - h) / 2) / s;
     }
     if (!now && !mt.down) mt.ready = ready;  // (a finger there since before the menu opened isn't a choice)
     if (!mt.ready) {
@@ -1800,7 +1821,9 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     menu.c.pf = ov_format(w, fps_wins[w].tex[last]);
     memset(&mt, 0, sizeof mt);
     const u32 hidden0 = input_hidden;
-    const s32 region[6] = {v[0] + (v[2] - menu.c.w) / 2, v[1] + (v[3] - menu.c.h) / 2, 0, menu.c.w, menu.c.h, 1};
+    menu.up = big_scale(fps_wins[w].tex[last], v);
+    const s32 mw = menu.up > 1 ? big_px(menu.c.w, menu.up) : menu.c.w, mh = menu.up > 1 ? big_px(menu.c.h, menu.up) : menu.c.h;
+    const s32 region[6] = {v[0] + (v[2] - mw) / 2, v[1] + (v[3] - mh) / 2, 0, mw, mh, 1}, image[6] = {0, 0, 0, menu.c.w, menu.c.h, 1};
     menu.sel = 0, menu.top = 0, menu.page = 0;
     if (!fps.fsync_made && fps.fence && fps.flush) fps.fsync_made = (fps.sync_init((u64)fps.fsync, (u64)fps_device, 0, 0, 0, 0) & 0xFF) != 0;
     fps.fenced = 0;
@@ -1906,7 +1929,12 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
         }
         const u32 waited = (u32)fps.sync_wait((u64)fps.sync, 500000000ull, 0, 0, 0, 0);  // (until it is free: once a picture of the screen's)
         if (waited >= 2) nx2_log("[overlay] the texture taken for the menu wasn't free in half a second (%u)\n", (u64)waited);
-        const u64 h = ov_record(fps_wins[w].tex[idx], region, OV_MENU_AT);
+        u64 h;
+        if (menu.up > 1) {
+            ov_begin(), big_wait();
+            big_put((u64)big.tex[BIG_MENU], image, fps_wins[w].tex[idx], region);
+            h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
+        } else h = ov_record(fps_wins[w].tex[idx], region, OV_MENU_AT);
         if (h) fps.submit(queue, 1, (u64)&h, 0, 0, 0);
         if (h && fps.fsync_made) fps.fence(queue, (u64)fps.fsync, 0, 0, 0, 0), fps.flush(queue, 0, 0, 0, 0, 0), fps.fenced = 1;  // (all commands done)
         present(queue, window, (u64)idx, 0);
@@ -1947,12 +1975,16 @@ static void blend_step(void) {
     const int hb = tr.hb[s];
     tr.done = best;
     if (hb < 0 || hb > 1 || !hud.trans[hb] || hud.w[hb] != g[2] || hud.h[hb] != g[3]) return;
+    const u32 pitch = hud.up[hb] > 1 ? HUD_MAX_W : (u32)g[2];  // (pixels from a row to the next: a texture's when it is made larger)
     const u64 t0 = armGetSystemTick();
     const u32 n = (u32)(g[2] * g[3]);
     u8 *const rb = fps.storage + OV_RB_AT + (u64)s * HUD_BYTES;
-    armDCacheFlush(rb, n * 4);  // (what the graphics processor wrote, not old lines of the cache)
+    armDCacheFlush(rb, pitch * g[3] * 4);  // (what the graphics processor wrote, not old lines of the cache)
     const int pub = __atomic_load_n(&tr.pub, __ATOMIC_ACQUIRE), u = pub < 0 ? 0 : (pub + 1) % 3;
-    hud_blend((u32 *)(fps.storage + OV_UPL_AT + (u64)u * HUD_BYTES), hud_src[hb], (const u32 *)rb, n);
+    u32 *const out = (u32 *)(fps.storage + OV_UPL_AT + (u64)u * HUD_BYTES);
+    if (pitch == (u32)g[2]) hud_blend(out, hud_src[hb], (const u32 *)rb, n);
+    else
+        for (s32 r = 0; r < g[3]; r++) hud_blend(out + (size_t)r * pitch, hud_src[hb] + (size_t)r * g[2], (const u32 *)rb + (size_t)r * pitch, (u32)g[2]);
     memcpy(tr.uat[u], g, sizeof tr.uat[u]);
     __atomic_store_n(&tr.pub, u, __ATOMIC_RELEASE);
     tr_ticks += armGetSystemTick() - t0, tr.blends++;
@@ -1973,15 +2005,49 @@ static void blend_main(void *arg) {
     }
 }
 
+// The panel on a picture larger than 1080p (nvnbig.h): the same steps as fps_present's end, with copies that make it larger
+static void hud_larger(u64 queue, u64 tex, const s32 v[4], int hb, float up) {
+    const s32 hw = hud.w[hb], hh = hud.h[hb], W = big_px(hw, up), H = big_px(hh, up), m = big_px(16, up);
+    if (W > v[2] || H > v[3]) return;
+    const s32 x = v[0] + m, y = v[3] <= H + 2 * m ? v[1] : ov_top_first ? v[1] + m : v[1] + v[3] - m - H;
+    const s32 image[6] = {0, 0, 0, hw, hh, 1}, place[6] = {x, y, 0, W, H, 1};
+    const int see = hud.trans[hb] && tr_wanted();
+    const u32 s = tr.n % 3;
+    int use = -1;
+    if (see) {
+        __atomic_store_n(&tr.frame[s], 0, __ATOMIC_RELEASE);
+        memset(fps.storage + OV_STAMP_AT + s * 16, 0, 16);
+        tr.at[s][0] = x, tr.at[s][1] = y, tr.at[s][2] = hw, tr.at[s][3] = hh, tr.hb[s] = hb;
+        const int u = __atomic_load_n(&tr.pub, __ATOMIC_ACQUIRE);
+        if (u >= 0 && tr.uat[u][0] == x && tr.uat[u][1] == y && tr.uat[u][2] == hw && tr.uat[u][3] == hh) use = u;
+    }
+    ov_begin(), big_wait();
+    if (see) {
+        big_put(tex, place, (u64)big.tex[BIG_RB + s], image);
+        fps.report((u64)fps.cmd, 0, fps.gpu + OV_STAMP_AT + s * 16, 0, 0, 0);
+    }
+    if (use >= 0) big_put((u64)big.tex[BIG_UPL + use], image, tex, place);
+    else
+        for (int k = 0; k < hud.nb[hb] && k < BANDS; k++) {
+            const s32 y0 = big_px(hud.by[hb][k], up), y1 = big_px(hud.by[hb][k] + hud.bh[hb][k], up);
+            const s32 a[6] = {0, hud.by[hb][k], 0, hud.bw[hb][k], hud.bh[hb][k], 1}, b[6] = {x, y + y0, 0, big_px(hud.bw[hb][k], up), y1 - y0, 1};
+            big_put((u64)big.tex[BIG_HUD + hb], a, tex, b);
+        }
+    const u64 h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
+    if (!h) return;
+    fps.submit(queue, 1, (u64)&h, 0, 0, 0);
+    if (see) tr.n++, __atomic_store_n(&tr.frame[s], tr.n ? tr.n : 1, __ATOMIC_RELEASE);
+}
+
 static void fps_present(u64 queue, u64 window, u64 index) {
     if (!fps.state) fps_setup();
     if (fps.state != 1 || index >= 8) return;
     const u64 now = armGetSystemTick(), freq = armGetSystemTickFreq();
     // the menu: any of its combinations, held for its time (none: at once)
     const u64 b = ov_buttons();
-    int whole = 0;
-    for (int k = 0; k < ov_combos; k++) whole |= ov_combo[k].armed && (b & ov_combo[k].buttons) == ov_combo[k].buttons;
-    combo_held = whole;
+    static u64 let_go;  // (the buttons of a combination that was whole, until the last of them is let go)
+    let_go = combo_in(b) | (b & let_go ? let_go : 0);
+    combo_held = let_go != 0;
     for (int k = 0; k < ov_combos; k++) {
         if ((b & ov_combo[k].buttons) != ov_combo[k].buttons) {
             ov_combo[k].held_since = 0, ov_combo[k].armed = 1;
@@ -2071,14 +2137,19 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     vis_w = v[2], vis_h = v[3];
     const int pf = ov_format(w, fps_wins[w].tex[index]);
     if (pf == OV_NO_FORMAT) return;
-    if (pf != ov_pf) {  // (the panel drawn so far is in another layout: the next look draws it anew)
-        ov_pf = pf;
+    const float up = big_scale(fps_wins[w].tex[index], v);
+    if (pf != ov_pf || up != hud_up) {  // (the panel drawn so far is in another layout: the next look draws it anew)
+        ov_pf = pf, hud_up = up;
         __atomic_store_n(&hud.shown, -1, __ATOMIC_RELEASE), tr.pub = -1;
     }
     const int hb = __atomic_load_n(&hud.shown, __ATOMIC_ACQUIRE);
     if (!drawn_items() || hb < 0) return;
     const s32 hw = hud.w[hb], hh = hud.h[hb];
-    if (hw <= 0 || hh <= 0 || hw > v[2] || hh > v[3]) return;
+    if (hw <= 0 || hh <= 0 || hw > v[2] || hh > v[3] || hud.up[hb] != up) return;
+    if (up > 1) {
+        hud_larger(queue, fps_wins[w].tex[index], v, hb, up);
+        return;
+    }
     const s32 x = v[0] + 16, y = v[3] <= hh + 32 ? v[1] : ov_top_first ? v[1] + 16 : v[1] + v[3] - 16 - hh;
     if (hud.trans[hb] && tr_wanted() && hw * hh * 4 <= HUD_BYTES) {
         // see-through: the pixels under the panel read back (and a report once they are), then the newest blend for this place,
