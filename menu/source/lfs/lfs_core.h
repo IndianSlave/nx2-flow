@@ -887,6 +887,7 @@ static int state_left(void) { return exists(STATE) || exists(OLD_STATE); }
 static int flow_busy(void) { return exists(FLOW_STATE); }
 
 static NsApplicationControlData *ctl;
+static u64 ctl_got;  // (the size of what control_of read last, its icon included; 0: nothing)
 static const size_t ctl_size = 0x4000 + (4u << 20);  // (a Switch 2 title's is larger than a Switch's: runtime/control.c)
 static int control_of(u64 id, NsApplicationControlSource src) {
     if (!ctl && !(ctl = malloc(ctl_size))) return 0;
@@ -895,7 +896,8 @@ static int control_of(u64 id, NsApplicationControlSource src) {
     Result rc = nsGetApplicationControlData2(src, id, ctl, ctl_size, 0, 1, &size, &unknown);  // (the Switch 2 Edition's first)
     if (R_FAILED(rc) || size < sizeof ctl->nacp) size = 0, rc = nsGetApplicationControlData2(src, id, ctl, ctl_size, 0, 0, &size, &unknown);
     if (R_FAILED(rc) || size < sizeof ctl->nacp) size = 0, rc = nsGetApplicationControlData(src, id, ctl, ctl_size, &size);
-    return R_SUCCEEDED(rc) && size >= sizeof ctl->nacp;
+    ctl_got = R_SUCCEEDED(rc) && size >= sizeof ctl->nacp ? size : 0;
+    return ctl_got != 0;
 }
 
 // Raw DEFLATE (RFC 1951), only to read a game's name: a newer game keeps its names in its control data compressed so

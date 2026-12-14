@@ -188,6 +188,8 @@ constexpr const char* kKeys = "/switch/prod.keys";
 
 /// The folder of a game's saves while it runs through LayeredFS (one folder per user in it): apart from the game loader's,
 /// which keeps one save for all.
+/// (an installed title's first entry in its list of slots: the console's own saved data, nothing swapped)
+const char* const kConsoleSlot = "\x01" "console";
 std::string LayeredSlotFolder(const Game& game, const std::string& slot) {
     if (game.Nx2Layered()) {
         // (nx2-layered's own folder: its slots, save-lfs and save-lfs-<N>, so that both tools go on from the same saves)
@@ -664,6 +666,28 @@ void App::Rescan() {
     }
     std::vector<Game> homebrew = ScanHomebrew();
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
+    // (the titles installed on the console: read once per run, since reading every one's name takes a moment)
+    if (!installed_read) {
+        installed_read = true;
+        for (const Platform::InstalledTitle& t : Platform::InstalledTitles()) {
+            Game g;
+            g.form = Game::Form::Installed;
+            char id[24];
+            std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(t.id));
+            g.title_id = t.id;
+            g.id = id;
+            g.path = std::string{"installed:"} + id;
+            g.file = id;
+            g.title = t.title.empty() ? std::string{id} : t.title;
+            g.publisher = t.publisher;
+            g.version = t.version;
+            g.kind = t.kind;
+            g.note = t.where == 2 ? "On a game card" : t.where == 1 ? "Installed" : "On the console";
+            installed.push_back(std::move(g));
+        }
+        std::sort(installed.begin(), installed.end(), [](const Game& a, const Game& b) { return LowerCase(a.title) < LowerCase(b.title); });
+    }
+    library.insert(library.end(), installed.begin(), installed.end());
     Covers::Reset();
     made.clear();
     if (views.empty()) {
@@ -1047,7 +1071,16 @@ void App::LoadViews() {
     }
     if (views.empty()) {
         views = {{"All games", "games", {}, {}, {}}, {"Switch 2", "switch2", {}, {}, {}}, {"Switch 1", "switch1", {}, {}, {}},
-                 {"Homebrew", "homebrew", {}, {}, {}}, {"Everything", "all", {}, {}, {}}};
+                 {"Homebrew", "homebrew", {}, {}, {}}, {"Installed", "installed", {}, {}, {}}, {"Everything", "all", {}, {}, {}}};
+    }
+    // (views kept from before installed titles were shown: theirs is added once, at the end)
+    if (std::none_of(views.begin(), views.end(), [](const ViewDef& v) { return v.source == "installed"; }) &&
+        Value(ReadSettings(kMenuCfg), "installed_view") != "added") {
+        views.push_back({"Installed", "installed", {}, {}, {}});
+        Settings cfg = ReadSettings(kMenuCfg);
+        cfg["installed_view"] = "added";
+        WriteSettings(kMenuCfg, cfg);
+        SaveViews();
     }
     view = std::clamp(Number(Value(ReadSettings(kMenuCfg), "view"), 0), 0, static_cast<int>(views.size()) - 1);
 }
@@ -1108,10 +1141,13 @@ void App::BuildView(const std::string& keep) {
             if (v.source == "homebrew") {
                 return g.form == Game::Form::Homebrew;
             }
+            if (v.source == "installed") {
+                return g.form == Game::Form::Installed;
+            }
             if (v.source == "picks") {
                 return std::find(v.picks.begin(), v.picks.end(), g.path) != v.picks.end();
             }
-            return true; // (all)
+            return g.form != Game::Form::Installed; // (all: what is on the card. The installed titles have their own view)
         };
         // (folders, where the style shows them: what is in one isn't at the top)
         // (folders only in a grid style that says it shows them)
@@ -1337,6 +1373,10 @@ Request App::UpdateInner(const Input& in, float dt) {
     PollUsbScan();
     if (!copy_to.empty()) {
         FinishCopy(); // (the frame that says "copying" has been shown)
+        return {};
+    }
+    if (!console_to.empty()) {
+        FinishConsoleCopy();
         return {};
     }
     if (health_pending) {
@@ -2019,6 +2059,18 @@ Request App::StartGame(Game& game) {
         Finish();
         return {Request::Kind::Homebrew, game.path, {}};
     }
+    if (game.form == Game::Form::Installed) {
+        // (a title installed on the console: started as itself, with its mods laid over it. Never in place of another title)
+        layered_start = LayeredFor(game);
+        if (!lfs.usable && !layered_start.mods.empty()) {
+            Notice("LayeredFS unavailable (" + lfs.why + "): starting without mods", true);
+            layered_start.mods.clear();
+        }
+        prestart_passed = false;
+        layered_pending = true;
+        busy = "Starting...";
+        return {};
+    }
     if (!game.error.empty()) {
         Notice("Cannot start game: " + game.error, true);
         return {};
@@ -2164,6 +2216,13 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     s.gpu_mb = static_cast<unsigned>(GpuForced(Value(cfg, "gpu")));  // (the game's options: Graphics memory)
     s.usb_image = game.usb_image, s.usb_code = game.usb_code;
     s.net_host = game.net_host;
+    if (game.form == Game::Form::Installed) {
+        s.installed = true;
+        s.home = s.data; // (nothing of a game's code or files is used)
+        s.mode = 3, s.chosen = game.title_id, s.self = true;
+        s.whole = false, s.standin = false, s.sdsaves = false, s.gpu_mb = 0;
+        s.usb_image.clear(), s.usb_code.clear(), s.net_host.clear();
+    }
     return s;
 }
 
@@ -2394,7 +2453,9 @@ void App::DoLayeredStart() {
         ask_x = "Expand save";
     } else if (rc == 1) {
         PutQuestion(Ask::CardOut, "Start from HOME menu", OneLine(said), "OK", "Back", false);
-        ask_x = "Start settings";
+        if (!layered_start.installed) {
+            ask_x = "Start settings";
+        }
     } else {
         PutQuestion(Ask::Told, "Could not start game", said, "OK", "Back", true);
     }
@@ -3288,7 +3349,10 @@ Request App::UpdateAsk(const Input& in) {
             } else {
                 Notice("\"" + ask_name + "\" deleted");
             }
-            if (in_use) {
+            if (in_use && game->form == Game::Form::Installed) {
+                game_cfg["selfsave"].clear();
+                WriteGameCfg();
+            } else if (in_use) {
                 game_cfg["save"].clear();
                 game->slot.clear();
                 WriteGameCfg();
@@ -3298,7 +3362,12 @@ Request App::UpdateAsk(const Input& in) {
         }
         break;
     case Ask::MakeSlot:
-        MakeSlot(ask_name, ask_copy);
+        if (ask_console) {
+            ask_console = false;
+            StartConsoleCopy(ask_name);
+        } else {
+            MakeSlot(ask_name, ask_copy);
+        }
         break;
     case Ask::LeaveTransfer:
         LeaveTransfer();
@@ -3577,6 +3646,31 @@ std::vector<App::Row> App::SheetRows() {
         return row;
     };
 
+    if (game->form == Game::Form::Installed) {
+        // (a title installed on the console: it starts as itself, so only its mods and its saved data are to choose)
+        const bool on = Value(game_cfg, "mods") != "off";
+        add(kCatMods, kSheetModsOn,
+            {"Mods", on ? "On" : "Off",
+             "Lays mods over this title's own files through kaiHEN LayeredFS when it starts: " + game->Folder() +
+                 "/mods, or the sets checked below (" + game->Folder() + "/modsets/<name>). The title's code and files are never replaced. "
+                 "Mods already in kaiHEN's own folder for it are set aside while nx2-flow's are in place.",
+             true});
+        const std::vector<std::string> checked = mods_checked(Value(game_cfg, "modson"));
+        for (std::size_t k = 0; k < mod_sets.size(); ++k) {
+            const bool set_on = std::find(checked.begin(), checked.end(), mod_sets[k]) != checked.end();
+            Row mod{"Mod: " + mod_sets[k], !on ? "Off" : set_on ? "On" : "Off",
+                    "Overlays /modsets/" + mod_sets[k] + " via LayeredFS. Lower checked mods override higher ones.", true};
+            mod.check = set_on && on;
+            add(kCatMods, kSheetModItem + static_cast<int>(k), std::move(mod));
+        }
+        const std::string slot = SlotInUse();
+        add(kCatSaves, kSheetSaves,
+            {"Saved data", slot == kConsoleSlot ? "Console saves" : slot,
+             "Console saves: the title's own, as they are. Or copy them to the card as a slot, and start the title with a slot "
+             "swapped in (the console's own come back when nx2-flow opens again)."});
+        add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this title from custom views and folders."});
+        return rows;
+    }
     const std::string folder = game->Folder();
     const int game_kind = game->kind ? game->kind : 1;
     const bool layered = StartsLayered(*game);
@@ -4393,13 +4487,30 @@ void App::UpdateAdvanced(const Input& in) {
 // Slots of saved data
 
 std::string App::SlotInUse() const {
+    // (an installed title runs as itself: its slot is the one swapped in for that, game.cfg's selfsave; none: the console's own)
+    const Game* game = const_cast<App*>(this)->Selected();
+    if (game && game->form == Game::Form::Installed) {
+        const std::string slot = Value(game_cfg, "selfsave");
+        return slot.empty() ? kConsoleSlot : slot;
+    }
     const std::string slot = Value(game_cfg, "save");
     return slot.empty() ? "default" : slot;
 }
 
 void App::LookAtSlots() {
     save_slots.assign(1, "default");
+    console_savers = -1;
     if (const Game* game = Selected()) {
+        if (game->form == Game::Form::Installed) {
+            // (the console's own first; "default" only when a slot of that name was made, by a copy of the game on the card)
+            save_slots.assign(1, kConsoleSlot);
+            if (IsFolder(SlotDir(*game, "default"))) {
+                save_slots.push_back("default");
+            }
+        }
+        if (StartsLayered(*game) && game->title_id) {
+            console_savers = Platform::ConsoleSaves(game->title_id);
+        }
         const std::vector<std::string> more = SlotNames(*game);
         save_slots.insert(save_slots.end(), more.begin(), more.end());
     }
@@ -4427,6 +4538,15 @@ std::vector<App::Row> App::SaveRows() {
     }
     const std::string in_use = SlotInUse();
     for (const std::string& slot : save_slots) {
+        if (slot == kConsoleSlot) {
+            Row row;
+            row.label = "Console saves";
+            row.check = slot == in_use;
+            row.value = row.check ? "Active" : "";
+            row.help = "The title's own saved data on the console, as it is: nothing is swapped.";
+            rows.push_back(std::move(row));
+            continue;
+        }
         const std::string folder = SlotDir(*game, slot);
         const bool there = IsFolder(folder);
         Row row;
@@ -4437,11 +4557,16 @@ std::vector<App::Row> App::SaveRows() {
         rows.push_back(std::move(row));
     }
     rows.push_back({"New empty slot", "A", "The game starts from scratch in it."});
-    rows.push_back({"Duplicate \"" + in_use + "\"", "A", "Copy the active save slot into a new slot."});
+    rows.push_back({"Duplicate \"" + (in_use == kConsoleSlot ? std::string{"Console saves"} : in_use) + "\"", "A",
+                    in_use == kConsoleSlot ? "Copy the console's saved data into a new slot (the same as the last row)."
+                                           : "Copy the active save slot into a new slot."});
     if (StartsLayered(*game)) {
         const std::string from = IsFolder(SlotFolder(*game, in_use)) ? SlotFolder(*game, in_use) : SlotFolder(*game, "default");
         rows.push_back({"Import game loader saves", IsFolder(from) ? "A" : "None",
                         "Copy saves from " + from + "/ into \"" + in_use + "\" for each console user."});
+        rows.push_back({"Copy the console's saved data", console_savers > 0 ? "A" : console_savers == 0 ? "None" : "A",
+                        "Copies each user's saved data of this title from the console into a new slot, which you name. The console's "
+                        "own is only read. Account saves only (not device or cache data)."});
     }
     return rows;
 }
@@ -4570,13 +4695,90 @@ void App::FinishCopy() {
     }
 }
 
+void App::BeginConsoleCopy() {
+    const Game* game = Selected();
+    if (!game) {
+        return;
+    }
+    if (console_savers == 0) {
+        Notice("No user has saved data of this title on the console", true);
+        return;
+    }
+    const bool taken_console = std::any_of(save_slots.begin(), save_slots.end(), [](const std::string& s) { return LowerCase(s) == "console"; });
+    const std::string suggestion = taken_console ? NextSlotName() : std::string{"console"};
+    std::string typed;
+    if (!Platform::AskText("Name for the copy of the console's saved data", suggestion, typed)) {
+        ask_name = suggestion;
+        ask_copy = false;
+        ask_console = true;
+        PutQuestion(Ask::MakeSlot, "Use default slot name?", "Copy the console's saved data into slot \"" + suggestion + "\"?", "Copy", "Cancel");
+        return;
+    }
+    const std::string name = CleanSlotName(typed);
+    if (name.empty()) {
+        Notice("Invalid slot name. Use letters, digits, spaces, - _ . (not \"default\").", true);
+        return;
+    }
+    const bool taken = std::any_of(save_slots.begin(), save_slots.end(), [&](const std::string& s) { return LowerCase(s) == LowerCase(name); });
+    if (taken) {
+        Notice("A slot with that name already exists", true);
+        return;
+    }
+    StartConsoleCopy(name);
+}
+
+void App::StartConsoleCopy(const std::string& name) {
+    const Game* game = Selected();
+    if (!game) {
+        return;
+    }
+    console_to = SlotDir(*game, name);
+    console_name = name;
+    busy = "Copying the console's saved data...";
+}
+
+void App::FinishConsoleCopy() {
+    const Game* game = Selected();
+    const std::string to = console_to, name = console_name;
+    console_to.clear();
+    console_name.clear();
+    busy.clear();
+    if (!game) {
+        return;
+    }
+    std::string said;
+    const int users = Platform::CopyConsoleSaves(game->title_id, to, said);
+    LookAtSlots();
+    for (std::size_t k = 0; k < save_slots.size(); ++k) {
+        if (save_slots[k] == name) {
+            saves_cursor = static_cast<int>(k);
+        }
+    }
+    if (users > 0) {
+        Notice("\"" + name + "\": the console's saved data of " + std::to_string(users) + (users == 1 ? " user" : " users") +
+               " copied (press A to use)");
+    } else {
+        PutQuestion(Ask::Told, "Could not copy the console's saved data", said, "OK", "Back", true);
+    }
+}
+
 void App::UpdateSaves(const Input& in) {
     Game* game = Selected();
     const int slots = static_cast<int>(save_slots.size());
     const bool layered = game && StartsLayered(*game);
-    const int count = slots + (layered ? 3 : 2);
+    const int count = slots + (layered ? 4 : 2);
+    const bool is_installed = game && game->form == Game::Form::Installed;
     if (in.b || !game) {
         mode = Mode::Sheet;
+        return;
+    }
+    if (in.a && layered && saves_cursor == slots + 3) {
+        ask_console = false;
+        BeginConsoleCopy();
+        return;
+    }
+    if (in.a && layered && saves_cursor == slots + 2 && is_installed && SlotInUse() == kConsoleSlot) {
+        Notice("Choose a slot first: saves are imported into the active slot", true);
         return;
     }
     if (in.a && layered && saves_cursor == slots + 2) {
@@ -4601,6 +4803,14 @@ void App::UpdateSaves(const Input& in) {
     if (in.a) {
         if (saves_cursor < slots) {
             const std::string& slot = save_slots[saves_cursor];
+            if (is_installed) {
+                game_cfg["selfsave"] = slot == kConsoleSlot ? std::string{} : slot;
+                if (WriteGameCfg()) {
+                    Notice(slot == kConsoleSlot ? std::string{"Saved data: the console's own"}
+                                                : "Slot \"" + slot + "\" is swapped in when it starts; the console's own come back when nx2-flow opens again");
+                }
+                return;
+            }
             game_cfg["save"] = slot == "default" ? std::string{} : slot;
             if (WriteGameCfg()) {
                 game->slot = game_cfg["save"];
@@ -4611,13 +4821,19 @@ void App::UpdateSaves(const Input& in) {
                 }
                 Notice("Active save slot: \"" + slot + "\"");
             }
+        } else if (saves_cursor == slots + 1 && SlotInUse() == kConsoleSlot) {
+            ask_console = false;
+            BeginConsoleCopy();
         } else {
+            ask_console = false;
             BeginNewSlot(saves_cursor == slots + 1);
         }
     }
     if (in.x && saves_cursor < slots) {
         const std::string& slot = save_slots[saves_cursor];
-        if (slot == "default") {
+        if (slot == kConsoleSlot) {
+            Notice("The console's own saved data isn't deleted from here", true);
+        } else if (slot == "default" && !is_installed) {
             Notice("The default slot cannot be deleted", true);
         } else if (!IsFolder(SlotDir(*game, slot))) {
             Notice("Slot \"" + slot + "\" has no saved files to delete", true);
@@ -6013,12 +6229,14 @@ void App::DrawZoom(Canvas& c) {
 // The views screen (Settings > Views and folders) and the place screen (a game's or program's views and folders)
 
 namespace {
-const char* const kSources[] = {"games", "switch2", "switch1", "homebrew", "all", "picks"};
+const char* const kSources[] = {"games", "switch2", "switch1", "homebrew", "installed", "all", "picks"};
+constexpr int kSourceCount = static_cast<int>(sizeof kSources / sizeof *kSources);
 const char* SourceName(const std::string& s) {
     return s == "games"      ? "All games"
            : s == "switch2"  ? "Switch 2"
            : s == "switch1"  ? "Switch 1"
            : s == "homebrew" ? "Homebrew"
+           : s == "installed" ? "Installed"
            : s == "all"      ? "All + Homebrew"
                              : "Custom picks";
 }
@@ -6050,12 +6268,12 @@ void App::UpdateViews(const Input& in) {
         ViewDef& v = views[k];
         if (in.left || in.right) {
             int at = 0;
-            for (int s = 0; s < 6; ++s) {
+            for (int s = 0; s < kSourceCount; ++s) {
                 if (v.source == kSources[s]) {
                     at = s;
                 }
             }
-            v.source = kSources[(at + (in.left ? 5 : 1)) % 6];
+            v.source = kSources[(at + (in.left ? kSourceCount - 1 : 1)) % kSourceCount];
             if (k == view) {
                 BuildView();
             }
@@ -6384,7 +6602,7 @@ Request App::DoAction(const std::string& action) {
     if (action == "flip") {
         flipped = !flipped;
     } else if (action == "options") {
-        if (game && game->IsGame()) {
+        if (game && (game->IsGame() || game->form == Game::Form::Installed)) {
             OpenSheet();
         } else if (game) {
             OpenPlace(); // (a homebrew program or a folder: its views and folders)
@@ -6634,6 +6852,9 @@ std::string App::GameFact(const Game& game, const std::string& field) const {
     }
     if (field == "kind" && game.form == Game::Form::Homebrew) {
         return "Homebrew";
+    }
+    if (field == "kind" && game.form == Game::Form::Installed) {
+        return game.note;
     }
     if (field == "kind" && game.form == Game::Form::Group) {
         return game.note;
@@ -7697,18 +7918,24 @@ void App::DrawSheet(Canvas& c) {
         const auto there = [&](const std::string& path, const char* yes, const char* no) {
             return path + "   " + (Exists(path) ? yes : no);
         };
+        // (an installed title: where its mods go, its start's log, and its saved data; it has no file on the card)
+        const bool is_installed = game->form == Game::Form::Installed;
+        const std::string slot_now = SlotInUse();
         const std::pair<const char*, std::string> facts[] = {
             {"Folder", folder + "/"},
-            {"Log", there(folder + "/log.txt", "", "(none yet)")},
-            {"Crash report", there(folder + "/crash.txt", "(crash recorded - attach to bug reports)", "(none)")},
-            {"Saved data", there(SlotDir(*game, SlotInUse()), "", "(none yet)")},
-            {"File", game->path + "   " + HumanSize(game->size)},
+            is_installed ? std::pair<const char*, std::string>{"Mods", there(folder + "/mods", "", "(none yet: make this folder, or modsets/<name>)")}
+                         : std::pair<const char*, std::string>{"Log", there(folder + "/log.txt", "", "(none yet)")},
+            is_installed ? std::pair<const char*, std::string>{"Start log", there(folder + "/layered-log.txt", "", "(none yet)")}
+                         : std::pair<const char*, std::string>{"Crash report", there(folder + "/crash.txt", "(crash recorded - attach to bug reports)", "(none)")},
+            {"Saved data", slot_now == kConsoleSlot ? std::string{"The console's own"} : there(SlotDir(*game, slot_now), "", "(none yet)")},
+            is_installed ? std::pair<const char*, std::string>{"Title", game->id + "   " + game->note}
+                         : std::pair<const char*, std::string>{"File", game->path + "   " + HumanSize(game->size)},
         };
         int fy = y + h - 102;
         for (int k = 0; k < 5; ++k) {
             const auto& [label, value] = facts[k];
             font.Draw(c, rx + 6, fy, label, 15, kColTextDim);
-            const u32 val_col = (k == 2 && has_crash) ? kColWarnText : kColText;
+            const u32 val_col = (k == 2 && has_crash && !is_installed) ? kColWarnText : kColText;
             font.Draw(c, rx + 6 + 130, fy, font.TruncateFront(value, 15, rw - 12 - 130), 15, val_col);
             fy += 22;
         }
@@ -7908,7 +8135,7 @@ void App::DrawSaves(Canvas& c) {
     }
     if (saves_cursor < static_cast<int>(save_slots.size())) {
         const std::string& slot = save_slots[saves_cursor];
-        if (slot != "default" && IsFolder(SlotDir(*game, slot))) {
+        if (slot != kConsoleSlot && (slot != "default" || game->form == Game::Form::Installed) && IsFolder(SlotDir(*game, slot))) {
             DrawHints(c, {{"A", "Use slot"}, {"X", "Delete"}, {"B", "Back"}});
         } else {
             DrawHints(c, {{"A", "Use slot"}, {"B", "Back"}});

@@ -262,6 +262,10 @@ private:
     void BeginNewSlot(bool copy);
     void MakeSlot(const std::string& name, bool copy);
     void FinishCopy();
+    // The console's saved data of the game's title, copied into a new slot.
+    void BeginConsoleCopy();
+    void StartConsoleCopy(const std::string& name);
+    void FinishConsoleCopy();
 
     void DrawShelfScreen(SwitchFrontend::Ui::Canvas& c);
     void DrawBackdrop(SwitchFrontend::Ui::Canvas& c);
@@ -494,6 +498,11 @@ private:
     // A copy of saved data that is about to be made: done on the frame after the one that
     // says so, since it can take a while and nothing is drawn meanwhile.
     std::string copy_from, copy_to, copy_name;
+    std::string console_to, console_name; // (a copy of the console's saved data under way: the slot's folder and name)
+    int console_savers{-1};               // (users with saved data of the selected game's title on the console; -1 not asked)
+    bool ask_console{};                   // (Ask::MakeSlot: the slot is a copy of the console's saved data)
+    std::vector<Game> installed;          // (the titles installed on the console, read once per run)
+    bool installed_read{};
     std::string busy;
 
     // The question on screen, if any.
