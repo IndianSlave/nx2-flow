@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "nup.h"
 #include "diagnostics.h"
 
 namespace Platform {
@@ -83,6 +84,9 @@ std::vector<UsbEntry> UsbList(const std::string& path);
 /// The size of an image of the drive, one file or a folder of parts 00, 01, ...; 0 when it isn't there.
 std::uint64_t UsbImageSize(const std::string& path);
 /// A file of the drive copied to the card (a path of the card), through a .tmp file renamed when whole. False, with `why`.
+/// What reads a file of the drive ("/<path>"; one in parts, a folder of 00, 01..., as one), a piece at a time; nothing when it
+/// can't be opened.
+Nup::ReadFn UsbReader(const std::string& path, std::uint64_t& size);
 bool UsbCopy(const std::string& from, const std::string& to_card_path, std::string& why);
 /// Whether the HEN on the card reads a RomFS image from a USB drive (the USB build of the nx2 fork of kaiHEN).
 bool HenReadsUsb();
@@ -98,6 +102,8 @@ std::vector<UsbEntry> PcList(const std::string& path);
 /// The size of an image on the PC, one file or a folder of parts; 0 when it isn't there.
 std::uint64_t PcImageSize(const std::string& path);
 /// A file of the PC copied to the card (a path of the card), through a .tmp file renamed when whole. False, with `why`.
+/// What reads a file of the PC's, a piece at a time, while the connection is open.
+Nup::ReadFn PcReader(const std::string& path, std::uint64_t& size);
 bool PcCopy(const std::string& from, const std::string& to_card_path, std::string& why);
 /// MB/s of 8 MiB of an image read as a game reads it (requests of 256 KiB); 0 when it couldn't be read.
 double PcMeasure(const std::string& image);

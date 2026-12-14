@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "nup.h"
 #include "ui_views.h"
 
 namespace Flow {
@@ -82,6 +83,11 @@ struct Game {
     std::string usb_image, usb_code;
     std::string net_host;  // (a game on a PC: usb_image and usb_code are its files there, this the PC's "address:port")
     bool OnUsb() const { return !usb_image.empty(); }
+    // A NUP, NSP or XCI file on a USB drive ("usb:/<path>") or on a PC ("net:/<path>", net_host the PC): only the game loader runs it.
+    bool Remote() const { return Nup::RemoteNamed(path); }
+    // (one game of a game card's dump that holds several: its path ends in "#<title id>", as the game loader takes it)
+    std::uint64_t want{};
+    std::string File() const { return want ? path.substr(0, path.rfind('#')) : path; }
 
     // The container, as a path of the card: what the game loader is given to run it, and what
     // the game is known by here. A whole file; of a container cut in parts, the first part, or
@@ -254,6 +260,10 @@ std::string HumanSize(std::uint64_t bytes);
 
 /// A game folder found on the USB drive: its folder there, its small folder on the card (kUsbGames/<name>), whether its
 /// exefs/ is on the drive, and its romfs.bin's size.
+// (The files there that are games by themselves are kept as Games, already read.)
+/// The games of a USB drive's or a PC's files ("usb:/<path>", "net:/<path>", with their sizes), read now through Nup::SetRemote's:
+/// each NSP's update and add-on content with its game, as on the card.
+std::vector<Game> RemoteFiles(const std::vector<std::pair<std::string, std::uint64_t>>& files);
 struct UsbFound {
     std::string dir, home;
     bool code{};

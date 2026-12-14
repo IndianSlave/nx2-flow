@@ -28,6 +28,15 @@ extern "C" {
 #pragma GCC diagnostic pop
 
 namespace Nup {
+namespace {
+OpenFn g_remote;
+}
+void SetRemote(OpenFn open) {
+    g_remote = std::move(open);
+}
+bool RemoteNamed(const std::string& path) {
+    return path.rfind("usb:/", 0) == 0 || path.rfind("net:/", 0) == 0;
+}
 
 const int kMostParts = NUP_PARTS_MAX;
 
@@ -92,6 +101,9 @@ public:
     }
 
     bool ReadAt(u64 at, void* to, std::size_t size) {
+        if (remote) {
+            return remote(at, to, size);
+        }
         if (table.empty()) {
             return ReadFileAt(f, at, to, size);
         }
@@ -118,6 +130,12 @@ private:
         if (k == open_part) {
             return true;
         }
+        if (RemoteNamed(parts[static_cast<std::size_t>(k)].path)) { // (always the one part)
+            u64 size = 0;
+            remote = g_remote ? g_remote(parts[0].path, size) : ReadFn{};
+            open_part = remote ? k : -1;
+            return static_cast<bool>(remote);
+        }
         if (f) {
             std::fclose(f);
         }
@@ -129,6 +147,7 @@ private:
     const std::vector<Part>& parts;
     std::vector<NupPart> table; // Empty for a whole file.
     std::FILE* f{};
+    ReadFn remote; // (a USB drive's file, or a PC's)
     int open_part{-1};
 };
 
@@ -292,6 +311,13 @@ int OtherEntry(const std::string& dir, const std::string& name, std::vector<Part
 
 std::vector<Part> PartsOf(const std::string& path) {
     std::vector<Part> out;
+    if (RemoteNamed(path)) {
+        u64 size = 0;
+        if (g_remote && g_remote(path, size)) {
+            out.push_back({path, size});
+        }
+        return out;
+    }
     std::lock_guard lock{g_parts_mutex};
     const int n = nup_parts_find(path.c_str(), g_parts, NUP_PARTS_MAX);
     for (int k = 0; k < n; ++k) {

@@ -31,7 +31,7 @@ static int kind;
 static char pc_host[64], card_home[512];
 static u32 urb = 0x1000, urbs = 4;
 
-#define FILES 48
+#define FILES 160  // (a game's file, its update's and its add-on content's: nsp.c's AOC_MAX)
 static struct {
     char path[512];
     u64 size;

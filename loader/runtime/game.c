@@ -25,6 +25,7 @@
 #include "hhboost.h"
 #include "ips.h"       // (ExeFS .ips / .ips32 binary patches applied to unpacked NSO modules by Build ID)
 #include "fs_raw.h"
+#include "remote.h"
 #include "spinlock.h"
 #include "lz4b.h"      // (streaming 64 KiB block-compressed LZ4, NUP codec 2)
 #include "nupparts.h"  // (a NUP file kept in parts, for a card that takes no file of 4 GB)
@@ -112,7 +113,8 @@ static struct {
     u64 toc_size, ndirs, nfiles, children_at, pool_size;
     u32 npackages;
     const u8 *packages, *dirs, *files, *pool;
-    int nsp;  // (an NSP read in place, nsp.c: its table made in memory, its reads there)
+    int nsp;     // (an NSP read in place, nsp.c: its table made in memory, its reads there)
+    int remote;  // (a file of a USB drive or a PC: remote.c's number for it + 1)
 } nup;
 static u32 nup_lock;
 int nx2_nsp_named(const char *path);
@@ -125,6 +127,10 @@ u32 nx2_nsp_read(u64 at, void *to, u64 size);
 // (called from game threads and the unpacker thread concurrently: raw CMIF + atomic spinlock, never libounce's SessionMgr/mutexLock)
 static u32 nup_read(u64 at, void *to, u64 size) {
     if (nup.nsp) return nx2_nsp_read(at, to, size);
+    if (nup.remote) {  // (a USB drive's file or a PC's)
+        if (at > nup.size || size > nup.size - at) return 0x2EE202u;
+        return nx2_remote_read(nup.remote - 1, at, to, size);
+    }
     return nx2_fs_read_parts(nup.parts, nup.nparts, &nup_lock, at, to, size);
 }
 static Nx2Lz4bCache lz4b_cache;
@@ -229,6 +235,14 @@ static int nup_open(const char *path) {
     int count = nup_parts_find(path, found, NUP_PARTS_MAX);
     if (count < 1) count = 1, snprintf(found[0].path, sizeof found[0].path, "%s", path);
     nup.nparts = 0, nup.size = 0;
+    if (nx2_remote_named(path)) {
+        const int k = nx2_remote_start(path) ? -1 : nx2_remote_open(path, &nup.size);
+        if (k < 0) {
+            nx2_log("[game] %s can't be opened on the %s\n", path, !strncmp(path, "usb:", 4) ? "USB drive" : "PC");
+            return -1;
+        }
+        nup.remote = k + 1, count = 0;
+    }
     for (int k = 0; k < count; k++) {
         const char *colon = strchr(found[k].path, ':');
         s64 size = 0;
@@ -1540,7 +1554,7 @@ static void setting(const char *key, char *to, u64 room) { setting_in(nx2_file("
 // console is read slower than one written on a computer. Pieces of three sizes, from places all over the file and from places
 // each a little after the last.
 static void read_test(void) {
-    if (nup.nsp) return;  // (an NSP's reads go through nsp.c)
+    if (nup.nsp || nup.remote) return;  // (an NSP's reads go through nsp.c, a USB drive's or a PC's through remote.c)
     FILE *t = fopen(nx2_file("readtest"), "rb");
     if (!t) return;
     char other[256] = "";

@@ -783,10 +783,13 @@ void App::Finish() {
 // looked for), the rest in kCache/<id>.nspfacts (by the file's size, so that another dump of the same game is read again).
 // A 32-bit game is kind 4: never offered to the game loader, which runs 64-bit code only (a 32-bit game read as 64-bit ended
 // in a data abort before its first line; 2026-12-13).
-void App::NspFacts(std::vector<Game>& games) {
+static std::string FileOf(const Game& game) {
+    return game.Remote() ? game.File() : OnCard(game.File());
+}
+static void NspFacts(std::vector<Game>& games) {
     const bool keys = Exists(kKeys);
     for (Game& game : games) {
-        if (game.form != Game::Form::Nsp || game.id.empty()) {
+        if (game.form != Game::Form::Nsp || game.id.empty() || (game.error.size() && !game.title_id)) {
             continue;
         }
         const std::string facts_at = std::string{kCache} + "/" + game.id + ".nspfacts";
@@ -797,7 +800,7 @@ void App::NspFacts(std::vector<Game>& games) {
             std::string error;
             facts.clear();
             facts["size"] = size;
-            if (Extract::Peek(OnCard(game.path), OnCard(kKeys), read, error)) {
+            if (Extract::Peek(FileOf(game), OnCard(kKeys), read, error, game.want)) {
                 facts["bits"] = std::to_string(read.bits);
                 facts["aspace"] = std::to_string(read.aspace);
                 facts["publisher"] = read.publisher;
@@ -830,10 +833,85 @@ void App::NspFacts(std::vector<Game>& games) {
     }
 }
 
+// A game card's dump (XCI) says nothing of its games in the open: which it holds, and their names, are read with the console's
+// keys the first time it is seen and kept in kCache/<its path's hash>.xcigames (by its size). One that holds several games is
+// listed as that many, each with its title id after a # (Game::want).
+static void CardGames(std::vector<Game>& games) {
+    const bool keys = Exists(kKeys);
+    std::vector<Game> out;
+    for (Game& game : games) {
+        if (game.form != Game::Form::Nsp || !game.card_dump || game.want || !game.error.empty()) {
+            out.push_back(std::move(game));
+            continue;
+        }
+        std::uint64_t hash = 0xcbf29ce484222325ull;
+        for (const char ch : game.path) {
+            hash = (hash ^ static_cast<unsigned char>(ch)) * 0x100000001b3ull;
+        }
+        char name[40];
+        std::snprintf(name, sizeof name, "/%016llx.xcigames", static_cast<unsigned long long>(hash));
+        const std::string kept_at = std::string{kCache} + name;
+        Settings kept = ReadSettings(kept_at);
+        if (Value(kept, "size") != std::to_string(game.size) && keys) {
+            std::vector<Extract::Title> found;
+            std::string error;
+            kept.clear();
+            kept["size"] = std::to_string(game.size);
+            if (Extract::Games(FileOf(game), OnCard(kKeys), found, error)) {
+                for (const Extract::Title& t : found) {
+                    char id[24];
+                    std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(t.title));
+                    kept[id] = OneLine(t.name);
+                }
+            } else {
+                kept["error"] = OneLine(error);
+            }
+            MakeFolders(kCache);
+            WriteSettings(kept_at, kept);
+        }
+        std::vector<std::pair<std::uint64_t, std::string>> inside;
+        for (const auto& [key, value] : kept) {
+            if (key.size() == 16 && (key[0] == '0')) {
+                inside.push_back({std::strtoull(key.c_str(), nullptr, 16), value});
+            }
+        }
+        if (inside.empty()) {
+            out.push_back(std::move(game)); // (as before: what it holds is asked when it is unpacked)
+            continue;
+        }
+        for (std::size_t k = 0; k < inside.size(); ++k) {
+            Game one = game;
+            char id[24];
+            std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(inside[k].first));
+            one.title_id = inside[k].first;
+            one.id = id;
+            if (!inside[k].second.empty()) {
+                one.title = inside[k].second;
+            }
+            if (inside.size() > 1) {
+                one.want = one.title_id;
+                one.path += std::string{"#"} + id;
+                one.note = "Game card dump (.xci), one of its " + std::to_string(inside.size()) + " games";
+            }
+            out.push_back(std::move(one));
+        }
+    }
+    games = std::move(out);
+}
+
 void App::Rescan() {
     const std::string keep = Selected() ? Selected()->path : std::string{};
-    library = source_usb || source_pc ? UsbGames() : ScanGames(games_folder);
-    NspFacts(library);
+    if (source_usb || source_pc) {
+        library = UsbGames(); // (its files' facts were read by the scan's thread, while it had the drive)
+    } else {
+        library = ScanGames(games_folder);
+        CardGames(library);
+        NspFacts(library);
+        std::sort(library.begin(), library.end(), [](const Game& a, const Game& b) {
+            const std::string x = LowerCase(a.title), y = LowerCase(b.title);
+            return x != y ? x < y : a.path < b.path;
+        });
+    }
     for (Game& game : library) {
         if (!game.id.empty()) {
             game.slot = Value(ReadSettings(game.Folder() + "/game.cfg"), "save");
@@ -882,6 +960,7 @@ void App::Rescan() {
 namespace {
 struct UsbScanResult {
     std::vector<UsbFound> found;
+    std::vector<Game> files; // (NUP, NSP and XCI files, for the game loader)
     std::string why;
     Platform::UsbSpeed speed;
     // (a PC's: where it is, and how the console reaches it)
@@ -962,6 +1041,11 @@ void ScanUsbDrive() {
         // (copied there by hand), at the drive's root and a few folders down
         std::vector<std::pair<std::string, int>> todo{{"", 0}};
         std::vector<std::pair<std::string, bool>> found; // (the folder, and whether its exefs/ is there)
+        std::vector<std::pair<std::string, std::uint64_t>> files;
+        const auto is_container = [](const std::string& name) {
+            const std::string end = name.size() > 4 ? LowerCase(name.substr(name.size() - 4)) : std::string{};
+            return name[0] != '.' && (end == ".nup" || end == ".nsp" || end == ".xci");
+        };
         while (!todo.empty() && found.size() < 300 && !g_usb_cancel) {
             const auto [dir, depth] = todo.back();
             todo.pop_back();
@@ -975,8 +1059,21 @@ void ScanUsbDrive() {
                 found.push_back({dir, exefs});
                 continue;
             }
+            for (const Platform::UsbEntry& e : list) {
+                // (one in parts is a folder of its name, with 00, 01... in it: read as one file, as a romfs.bin in parts is)
+                if (files.size() < 300 && !e.name.empty() && is_container(e.name)) {
+                    const std::string at = dir + "/" + e.name;
+                    const std::uint64_t size = !e.folder ? e.size : pc ? Platform::PcImageSize(at) : Platform::UsbImageSize(at);
+                    if (size) {
+                        files.push_back({(pc ? "net:" : "usb:") + at, size});
+                    }
+                }
+            }
             if (depth < 4) {
                 for (const Platform::UsbEntry& e : list) {
+                    if (e.folder && is_container(e.name.empty() ? std::string{"."} : e.name)) {
+                        continue;
+                    }
                     if (e.folder && !e.name.empty() && e.name[0] != '.' && e.name != "System Volume Information") {
                         todo.push_back({dir + "/" + e.name, depth + 1});
                     }
@@ -1022,13 +1119,18 @@ void ScanUsbDrive() {
             r.found.push_back({dir, home, code_there,
                                pc ? Platform::PcImageSize(dir + "/romfs.bin") : Platform::UsbImageSize(dir + "/romfs.bin")});
         }
-        if (r.found.empty() && !g_usb_cancel) {
-            r.why = "no game folders on it (a romfs.bin and its exefs/)";
+        if (!files.empty() && !g_usb_cancel) {
+            r.files = RemoteFiles(files);
+            CardGames(r.files);
+            NspFacts(r.files);
+        }
+        if (r.found.empty() && r.files.empty() && !g_usb_cancel) {
+            r.why = "no games on it (.nup, .nsp and .xci files, or folders with a romfs.bin and its exefs/)";
         }
         if (pc) {
             // how fast the PC serves, read as a game reads: of the first game's image
-            if (!r.found.empty() && !g_usb_cancel) {
-                r.speed.row = Platform::PcMeasure(r.found.front().dir + "/romfs.bin");
+            if (!g_usb_cancel && (!r.found.empty() || !files.empty())) {
+                r.speed.row = Platform::PcMeasure(!r.found.empty() ? r.found.front().dir + "/romfs.bin" : files.front().first.substr(4));
             }
             Platform::PcClose(); // (a start connects again for the game's code; HEN makes its own connection for the image)
         }
@@ -1051,6 +1153,9 @@ void App::StartUsbScan() {
     usb_scanning = true;
     g_scan_pc = source_pc;
     g_scan_host = pc_host;
+    Nup::SetRemote([](const std::string& path, std::uint64_t& size) {
+        return path[0] == 'n' ? Platform::PcReader(path.substr(4), size) : Platform::UsbReader(path.substr(4), size);
+    });
     g_usb_thread = std::thread{ScanUsbDrive};
     Notice(source_pc ? "Looking for the PC's games..." : "Reading the USB drive...");
 }
@@ -1088,6 +1193,7 @@ void App::PollUsbScan() {
         return;
     }
     usb_found = std::move(g_usb_result.found);
+    usb_files = std::move(g_usb_result.files);
     usb_why = std::move(g_usb_result.why);
     usb_speed = g_usb_result.speed;
     usb_watch = 0.5f;
@@ -1099,7 +1205,7 @@ void App::PollUsbScan() {
         if (!usb_why.empty()) {
             Notice("PC: " + usb_why, true);
         } else {
-            Notice("Games from the PC at " + pc_found + ": " + Count(usb_found.size(), "game", "games") +
+            Notice("Games from the PC at " + pc_found + ": " + Count(usb_found.size() + usb_files.size(), "game", "games") +
                    (usb_speed.row > 0 ? ". It serves at " + SpeedText(usb_speed.row) : "") +
                    (pc_wifi ? " over Wi-Fi" : " over the cable"));
         }
@@ -1109,7 +1215,7 @@ void App::PollUsbScan() {
     if (!usb_why.empty()) {
         Notice("USB drive: " + usb_why, true);
     } else {
-        Notice("Games from the USB drive: " + Count(usb_found.size(), "game", "games") +
+        Notice("Games from the USB drive: " + Count(usb_found.size() + usb_files.size(), "game", "games") +
                (usb_speed.row > 0 ? ". It reads at " + SpeedText(usb_speed.row) : ""));
     }
 }
@@ -1135,6 +1241,17 @@ std::vector<Game> App::UsbGames() const {
         }
         // (the game loader reads the drive or the PC itself, with no kaiHEN fork: game.cfg start=loader)
         game.loader_folder = game.size != 0 && (f.code || Exists(f.home + "/exefs/main"));
+        out.push_back(std::move(game));
+    }
+    for (Game game : usb_files) {
+        if (source_pc) {
+            game.net_host = pc_found;
+        }
+        game.note += (game.note.empty() ? "On " : ", on ") + std::string{source_pc ? "the PC" : "the USB drive"} + " (" +
+                     game.File().substr(4) + ")";
+        if (game.kind == 4 && game.error.empty()) {
+            game.error = "a 32-bit game: only LayeredFS runs it, from the SD card";
+        }
         out.push_back(std::move(game));
     }
     std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) { return LowerCase(a.title) < LowerCase(b.title); });
@@ -1726,7 +1843,18 @@ Request App::BuildLaunchRequest(const Game& game) const {
         }
     }
     Request request{Request::Kind::Launch, game.path, room, {}};
-    if (game.OnUsb()) {
+    const auto where = [&] { // (how the loader reaches the PC, or reads the drive)
+        if (!game.net_host.empty()) {
+            request.args += " \"pc=" + game.net_host + "\"";
+        } else {
+            unsigned urb = 0x1000, urbs = 4;
+            Platform::UsbReadForm(urb, urbs);
+            request.args += " \"usb_urb=" + std::to_string(urb) + "\" \"usb_urbs=" + std::to_string(urbs) + "\"";
+        }
+    };
+    if (game.Remote()) {
+        where();
+    } else if (game.OnUsb()) {
         // (the folder on the drive or the PC, where the loader reads romfs.bin and exefs/; its folder on the card has the rest)
         const std::string suffix = "/romfs.bin";
         std::string folder = game.usb_image.substr(4);  // ("usb:" taken off: the drive's own path)
@@ -1735,13 +1863,7 @@ Request App::BuildLaunchRequest(const Game& game) const {
         }
         request.nup = (game.net_host.empty() ? "usb:" : "net:") + folder;
         request.args = " \"home=" + OnCard(game.path) + "\"";
-        if (!game.net_host.empty()) {
-            request.args += " \"pc=" + game.net_host + "\"";
-        } else {
-            unsigned urb = 0x1000, urbs = 4;
-            Platform::UsbReadForm(urb, urbs);
-            request.args += " \"usb_urb=" + std::to_string(urb) + "\" \"usb_urbs=" + std::to_string(urbs) + "\"";
-        }
+        where();
     }
     return request;
 }
@@ -2277,6 +2399,9 @@ static std::string OverlayRisk(const Game& game) {
 }
 
 bool App::StartsLayered(const Game& game) const {
+    if (game.Remote()) {
+        return false; // (a file of a USB drive or a PC: read where it is)
+    }
     if (!ByLoader(game)) {
         return true;
     }
@@ -2390,6 +2515,11 @@ Request App::StartGame(Game& game) {
         Notice(std::string{"Game loader missing: "} + kGameNro, true);
         return {};
     }
+    if (game.Remote() && usb_scanning) {
+        Notice(game.net_host.empty() ? "The USB drive is still being read: try again in a moment"
+                                     : "The PC's games are still being read: try again in a moment", true);
+        return {};
+    }
     if (game.form == Game::Form::Nsp) {  // (a Switch game's NSP, read in place: the console's keys and the compat code needed)
         if (!Exists(kKeys)) {
             Notice(std::string{"Keys missing: "} + kKeys + " (the game loader opens the NSP with them)", true);
@@ -2410,6 +2540,10 @@ Request App::StartGame(Game& game) {
         if ((game.title_id >> 56) == 0x01 && !CompatReady(game)) {
             return {};
         }
+        Finish();
+        return BuildLaunchRequest(game);
+    }
+    if (game.Remote()) {
         Finish();
         return BuildLaunchRequest(game);
     }
@@ -2736,7 +2870,11 @@ void App::AskUnpack(const Game& game) {
     std::uint64_t size = 0;
     std::string error;
     const bool card = game.card_dump;
-    if (card && (unpacking.path != game.path || unpack_want == 0)) {
+    if (card && game.want) { // (chosen already: it is listed by itself)
+        unpacking = game;
+        unpack_want = game.want;
+        unpack_games = 2;
+    } else if (card && (unpacking.path != game.path || unpack_want == 0)) {
         // a game card's dump: which games it holds (a collection's has several), read with the keys
         std::vector<Extract::Title> found;
         if (!Extract::Games(OnCard(game.path), OnCard(kKeys), found, error)) {
@@ -2814,7 +2952,7 @@ void App::BeginUnpack() {
     unpack_into = into;
     std::string error;
     const bool ok = unpacking.form == Game::Form::Nsp
-                        ? Extract::StartNsp(OnCard(unpacking.path), unpacking.update.empty() ? std::string{} : OnCard(unpacking.update),
+                        ? Extract::StartNsp(OnCard(unpacking.File()), unpacking.update.empty() ? std::string{} : OnCard(unpacking.update),
                                             OnCard(kKeys), OnCard(into), unpack_want, error)
                         : Extract::StartNup(NupPartsOf(unpacking), OnCard(into), error);
     if (!ok) {
@@ -3228,8 +3366,9 @@ void App::OpenFiles() {
     }
     files_list.clear();
     for (const Game& g : library) {
-        if (g.form == Game::Form::Nup || g.form == Game::Form::Nsp) {
-            files_list.push_back({g, {}});
+        if ((g.form == Game::Form::Nup || g.form == Game::Form::Nsp) && !g.Remote() &&
+            (!g.want || std::none_of(files_list.begin(), files_list.end(), [&](const FileRow& r) { return r.game.File() == g.File(); }))) {
+            files_list.push_back({g, {}}); // (a dump of several games: its file once)
         }
         // (a folder deleted since the games were read: its files are not unpacked any more)
         const bool folder_there = g.dups.empty() || Exists(g.path);
@@ -3344,7 +3483,7 @@ void App::BeginCut(bool join) {
         }
         ok = Parts::StartJoin(parts, OnCard(kPartsJournal), error);
     } else {
-        ok = Parts::StartSplit(OnCard(cutting.path), OnCard(kPartsJournal), error);
+        ok = Parts::StartSplit(OnCard(cutting.File()), OnCard(kPartsJournal), error);
     }
     if (!ok) {
         PutQuestion(Ask::Told, join ? "The parts weren't joined" : "The file wasn't cut", "It can't be done: " + error + ".", "OK", "Back", true);
@@ -3991,14 +4130,17 @@ std::vector<App::Row> App::SheetRows() {
     const bool self = layered && preview.ok && preview.self; // (in place of its own installed copy)
 
     // ---- Start: how the game starts, first of all; then what that way of starting takes
-    const bool only_layered = !ByLoader(*game);
+    const bool only_layered = !ByLoader(*game) && !game->Remote();
     const std::string said = Value(game_cfg, "start");
-    std::string start = only_layered      ? "LayeredFS"
+    std::string start = game->Remote()    ? "Game loader"
+                        : only_layered    ? "LayeredFS"
                         : said.empty()    ? std::string{"Default ("} + (DefaultLayered(*game) ? "LayeredFS)" : "Game loader)")
                         : said == "layered" ? "LayeredFS"
                                             : "Game loader";
     std::string start_help = only_layered
                                  ? "Runs in place of an installed title via kaiHEN LayeredFS."
+                                 : game->Remote()
+                                     ? "Read straight from where it is, with the game loader. For LayeredFS, copy it to the SD card."
                                  : game->form == Game::Form::Nsp
                                      ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp file (and its update beside it) with the "
                                        "game loader, through the Switch 2's compatibility modules in /nx2-flow/compat/. The game loader way is "
@@ -4015,7 +4157,7 @@ std::vector<App::Row> App::SheetRows() {
         start_help += " " + lfs.why;
     }
     start_help += " The other options follow from this one.";
-    add(kCatStart, kSheetStart, {"Start with", start, start_help, !only_layered});
+    add(kCatStart, kSheetStart, {"Start with", start, start_help, !only_layered && !game->Remote()});
     const bool standin_now = standin_on(Value(game_cfg, "standin"), game_kind);
     if (layered) {
         std::string donor = Value(game_cfg, "donor"), donor_said = "Automatic";
@@ -4213,7 +4355,7 @@ std::vector<App::Row> App::SheetRows() {
             {has_crash ? "View crash log" : "View last log", has_crash ? "crash.txt" : "log.txt",
              has_crash && has_log ? "Open crash.txt on screen (press X inside to view log.txt)." : "Open log on screen."});
     }
-    if (game->form == Game::Form::Nup || NupDup(*game)) {
+    if ((game->form == Game::Form::Nup && !game->Remote()) || NupDup(*game)) {
         add(kCatTrouble, kSheetCheck, {"Check file", "A", "Reads the whole NUP file and says whether it is complete and how it is packed."});
     }
     if (!layered) {
@@ -4461,7 +4603,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         mode = Mode::Saves;
         break;
     case kSheetStart: {
-        if (!ByLoader(*game)) {
+        if (!ByLoader(*game) || game->Remote()) {
             break;
         }
         static const char* const choices[] = {"", "layered", "loader"};

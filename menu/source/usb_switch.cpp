@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -252,6 +253,22 @@ std::uint64_t UsbImageSize(const std::string& path) {
     }
     usbms_image_close(image);
     return size;
+}
+
+Nup::ReadFn UsbReader(const std::string& path, std::uint64_t& size) {
+    if (!g_mounted) {
+        return {};
+    }
+    u64 bytes = 0;
+    UsbmsImage* image = usbms_image_open(path.c_str(), &bytes);
+    if (!image) {
+        return {};
+    }
+    size = bytes;
+    std::shared_ptr<UsbmsImage> kept{image, [](UsbmsImage* i) { usbms_image_close(i); }};
+    return [kept, bytes](std::uint64_t at, void* to, std::size_t n) {
+        return g_mounted && at <= bytes && n <= bytes - at && usbms_image_read(kept.get(), at, to, n) == 0;
+    };
 }
 
 bool UsbCopy(const std::string& from, const std::string& to_card_path, std::string& why) {

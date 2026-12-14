@@ -469,6 +469,7 @@ Game ReadFolderGame(const std::string& card_path) {
 
 /// An NSP file, as the shelf shows it: its title id from its ticket's name (or from its own name), its name from its file's.
 /// `parts`: its parts, when it is in parts (the first is card_path).
+void NspHead(Game& game, const std::vector<unsigned char>& head, std::size_t parts);
 Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& parts = {}) {
     Game game;
     game.form = Game::Form::Nsp;
@@ -492,8 +493,13 @@ Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& par
             game.mtime = st.st_mtime;
         }
     }
+    NspHead(game, ReadSmall(OnCard(card_path), 0x10000), parts.size());
+    return game;
+}
+
+/// The rest of it, from its file's first bytes (game.file and game.size known).
+void NspHead(Game& game, const std::vector<unsigned char>& head, std::size_t parts) {
     // the PFS0's names: "<rights id>.tik", whose first 16 digits are the title's
-    const std::vector<unsigned char> head = ReadSmall(OnCard(card_path), 0x10000);
     if (head.size() >= 0x104 && std::memcmp(head.data() + 0x100, "HEAD", 4) == 0) {
         // a game card's dump (XCI): which game (or games) it holds is read when it is unpacked, with the keys
         game.card_dump = true;
@@ -505,7 +511,11 @@ Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& par
             for (std::size_t at = names; at < names + strsize;) {
                 const std::string name{reinterpret_cast<const char*>(head.data() + at)};
                 if (name.size() == 36 && EndsWith(name, ".tik")) {
-                    game.title_id = std::strtoull(name.substr(0, 16).c_str(), nullptr, 16);
+                    // (a file with the game and its update or add-on content: the game's own)
+                    const std::uint64_t id = std::strtoull(name.substr(0, 16).c_str(), nullptr, 16);
+                    if (!game.title_id || (id & 0xFFF) == 0) {
+                        game.title_id = id;
+                    }
                 }
                 at += name.size() + 1;
             }
@@ -523,14 +533,57 @@ Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& par
     }
     game.kind = 1; // (an NSP is a Switch game's: it runs in the compatibility mode)
     // (of parts, "Game [id].nsp.001": the ending of the part first)
-    game.title = PlainName(parts.size() > 1 ? game.file.substr(0, game.file.rfind('.')) : game.file);
-    if (parts.size() > 1) {
-        game.note += " (" + std::to_string(parts.size()) + " parts)";
+    game.title = PlainName(parts > 1 ? game.file.substr(0, game.file.rfind('.')) : game.file);
+    if (parts > 1) {
+        game.note += " (" + std::to_string(parts) + " parts)";
     }
     if (game.note.empty()) {
         game.note = "NSP archive";
     }
-    return game;
+}
+
+/// The NSPs of updates and add-on content put with their games', and all that is to be listed moved to `games`.
+void TakeNsps(std::vector<Game>& nsps, std::vector<Game>& games) {
+    // (and an NSP of add-on content, its id the game's + 0x1000 with an index, goes with its game's too: the game loader reads it
+    // from beside the game's)
+    for (Game& nsp : nsps) {
+        const std::uint64_t of = (nsp.title_id & ~0xFFFull) - 0x1000;
+        if ((nsp.title_id & 0xFFF) == 0 || (nsp.title_id & 0xFFF) == 0x800) {
+            continue;
+        }
+        for (Game& base : nsps) {
+            if (base.title_id && (base.title_id & 0xFFF) == 0 && base.title_id == of) {
+                base.addons++;
+                nsp.title_id = 0;  // (taken: not listed by itself)
+                break;
+            }
+        }
+    }
+    for (Game& nsp : nsps) {
+        if ((nsp.title_id & 0xFFF) != 0x800) {
+            continue;
+        }
+        for (Game& base : nsps) {
+            if (base.title_id && base.title_id == (nsp.title_id & ~0xFFFull) && (base.update.empty() || base.update < nsp.path)) {
+                base.update = nsp.path; // (the last by name, of several: the newest, as such files are named)
+                nsp.title_id = 0;       // (taken: not listed by itself)
+            }
+        }
+    }
+    for (Game& nsp : nsps) {
+        if (!nsp.update.empty()) {
+            nsp.note = "NSP + Update";
+        }
+        if (nsp.addons) {
+            nsp.note = (nsp.update.empty() ? std::string{"NSP"} : nsp.note) + " + " + std::to_string(nsp.addons) + " DLC";
+        }
+        if ((nsp.title_id & 0xFFF) == 0x800) {
+            nsp.error = "update NSP (base game NSP missing)";
+        }
+        if (nsp.title_id != 0 || !nsp.error.empty() || nsp.id.empty()) {
+            games.push_back(std::move(nsp));
+        }
+    }
 }
 
 } // namespace
@@ -562,7 +615,7 @@ bool IsGameFolder(const std::string& card_path) {
 }
 
 std::string FolderNameFor(const std::string& title, const std::string& fallback) {
-    // Only printable ASCII is kept: the console's card refuses some characters in a name (U+A789, the "꞉" titles use for a
+    // Only printable ASCII is kept: the console's card refuses some characters in a name (U+A789, the "êž‰" titles use for a
     // colon, and Japanese ones were seen refused), and which are refused isn't known. A colon, or a look-alike of one, is
     // " -"; anything else not ASCII is left out (and a run of spaces is one).
     std::string name;
@@ -593,7 +646,7 @@ std::string FolderNameFor(const std::string& title, const std::string& fallback)
             put(static_cast<char>(code));
         } else if (code == 0x3000 || code == 0xA0) { // (wide and no-break spaces)
             put(' ');
-        } else if (code >= 0xC0 && code <= 0xFF && code != 0xD7 && code != 0xF7) { // (Latin-1's letters: é is e)
+        } else if (code >= 0xC0 && code <= 0xFF && code != 0xD7 && code != 0xF7) { // (Latin-1's letters: Ã© is e)
             static const char kPlain[] = "AAAAAAACEEEEIIIIDNOOOOO_OUUUUYTsaaaaaaaceeeeiiiidnooooo_ouuuuyty";
             put(kPlain[code - 0xC0]);
         }
@@ -657,6 +710,54 @@ bool RemoveWithParts(const std::string& card_path) {
 
 Game FolderGame(const std::string& card_path) {
     return ReadFolderGame(card_path);
+}
+
+std::vector<Game> RemoteFiles(const std::vector<std::pair<std::string, std::uint64_t>>& files) {
+    std::vector<Game> games, nsps;
+    for (const auto& [path, size] : files) {
+        Game game;
+        game.path = path;
+        game.file = path.substr(path.rfind('/') + 1);
+        game.size = size;
+        game.parts.push_back({path, size});
+        if (EndsWith(path, ".nup")) {
+            game.form = Game::Form::Nup;
+            Nup::Info info;
+            std::string error;
+            if (Nup::Read(std::vector<Nup::Part>{{path, size}}, info, error)) {
+                game.title_id = info.title_id;
+                game.id = Hex16(info.title_id);
+                game.title = Flat(info.title);
+                game.publisher = Flat(info.publisher);
+                game.version = Flat(info.display_version);
+                if (!info.icon.empty() && !Exists(std::string{kCache} + "/" + game.id + ".jpg")) {
+                    MakeFolders(kCache);
+                    if (std::FILE* out = std::fopen(OnCard(std::string{kCache} + "/" + game.id + ".jpg").c_str(), "wb")) {
+                        std::fwrite(info.icon.data(), 1, info.icon.size(), out);
+                        std::fclose(out);
+                    }
+                }
+            } else {
+                game.error = error;
+            }
+            if (game.title.empty()) {
+                game.title = PlainName(game.file);
+            }
+            game.kind = game.title_id == 0 ? 0 : (game.title_id >> 56) == 0x04 ? 2 : 3;
+            games.push_back(std::move(game));
+            continue;
+        }
+        game.form = Game::Form::Nsp;
+        std::vector<unsigned char> head(static_cast<std::size_t>(std::min<std::uint64_t>(size, 0x10000)));
+        Nup::Reader reader{{{path, size}}};
+        if (head.empty() || !reader.ReadAt(0, head.data(), head.size())) {
+            head.clear();
+        }
+        NspHead(game, head, 1);
+        nsps.push_back(std::move(game));
+    }
+    TakeNsps(nsps, games);
+    return games;
 }
 
 std::vector<Game> ScanGames(const std::string& games_folder) {
@@ -770,32 +871,6 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
             nsps.push_back(ReadNspGame(other.path, other.parts));
         }
     }
-    // (and an NSP of add-on content, its id the game's + 0x1000 with an index, goes with its game's too: the game loader reads it
-    // from beside the game's)
-    for (Game& nsp : nsps) {
-        const std::uint64_t of = (nsp.title_id & ~0xFFFull) - 0x1000;
-        if ((nsp.title_id & 0xFFF) == 0 || (nsp.title_id & 0xFFF) == 0x800) {
-            continue;
-        }
-        for (Game& base : nsps) {
-            if (base.title_id && (base.title_id & 0xFFF) == 0 && base.title_id == of) {
-                base.addons++;
-                nsp.title_id = 0;  // (taken: not listed by itself)
-                break;
-            }
-        }
-    }
-    for (Game& nsp : nsps) {
-        if ((nsp.title_id & 0xFFF) != 0x800) {
-            continue;
-        }
-        for (Game& base : nsps) {
-            if (base.title_id && base.title_id == (nsp.title_id & ~0xFFFull) && (base.update.empty() || base.update < nsp.path)) {
-                base.update = nsp.path; // (the last by name, of several: the newest, as such files are named)
-                nsp.title_id = 0;       // (taken: not listed by itself)
-            }
-        }
-    }
     // nx2-layered's game folders (/nx2/<name>/: exefs/ and romfs.bin, direct.txt), read where they are
     if (games_folder != "/nx2") {
         for (const std::string& name : ListFolders("/nx2")) {
@@ -805,20 +880,7 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
             }
         }
     }
-    for (Game& nsp : nsps) {
-        if (!nsp.update.empty()) {
-            nsp.note = "NSP + Update";
-        }
-        if (nsp.addons) {
-            nsp.note = (nsp.update.empty() ? std::string{"NSP"} : nsp.note) + " + " + std::to_string(nsp.addons) + " DLC";
-        }
-        if ((nsp.title_id & 0xFFF) == 0x800) {
-            nsp.error = "update NSP (base game NSP missing)";
-        }
-        if (nsp.title_id != 0 || !nsp.error.empty() || nsp.id.empty()) {
-            games.push_back(std::move(nsp));
-        }
-    }
+    TakeNsps(nsps, games);
     if (changed || lines.size() != known.size()) {
         MakeFolders(kCache);
         if (std::FILE* f = std::fopen(OnCard(cache_path).c_str(), "wb")) {
@@ -838,7 +900,7 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
             continue;
         }
         for (Game& other : games) {
-            if (other.form != Game::Form::Folder && other.title_id && other.error.empty() &&
+            if (other.form != Game::Form::Folder && other.title_id && other.error.empty() && !other.want &&
                 (other.title_id & ~0xFFFull) == (folder.title_id & ~0xFFFull)) {
                 folder.dups.push_back(other);
                 other.title_id = ~0ull; // (taken: dropped below)
@@ -1389,7 +1451,7 @@ std::string BackupStamp(std::time_t when) {
 
 namespace {
 
-// A backup's name as (stamp, k) for a stable newest-first order: "20261202-030405" → (…, 1), "…-2" → (…, 2). The plain
+// A backup's name as (stamp, k) for a stable newest-first order: "20261202-030405" â†’ (â€¦, 1), "â€¦-2" â†’ (â€¦, 2). The plain
 // name sorts wrongly past a tenth backup in the same second ("-9" > "-10"), so the number is read out.
 std::pair<std::string, int> BackupOrder(const std::string& name) {
     const std::size_t dash = name.rfind('-');

@@ -53,9 +53,9 @@ struct Title {
     std::string name;
     std::uint64_t size{};
 };
-bool Games(const std::string& path, const std::string& keys, std::vector<Title>& out, std::string& error);
+bool Games(const std::string& path, const std::string& keys, std::vector<Title>& out, std::string& error); // (path: "usb:/", "net:/" too)
 
-/// What the menu shows of an NSP or a game card's dump (its largest game), read with the keys at once: its control data's
+/// What the menu shows of an NSP or a game card's dump (its game `want`, 0: its largest), read with the keys at once: its control data's
 /// name, publisher, version and icon (a JPEG, empty when it has none), and whether its program is 64-bit (main.npdm's flags,
 /// bit 0) with a 32-bit one's address space (bits 1-3). `bits` is 0 when the program couldn't be read.
 struct ContainerFacts {
@@ -65,7 +65,7 @@ struct ContainerFacts {
     int bits{};
     int aspace{-1};
 };
-bool Peek(const std::string& path, const std::string& keys, ContainerFacts& out, std::string& error);
+bool Peek(const std::string& path, const std::string& keys, ContainerFacts& out, std::string& error, std::uint64_t want = 0);
 
 Progress Look();
 /// Asks the one that runs to stop: what it made is deleted, the container stays.

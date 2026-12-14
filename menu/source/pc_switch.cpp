@@ -108,12 +108,16 @@ bool ParseHost(const std::string& host, in_addr& address, unsigned short& port) 
     return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
 }
 
+std::string g_open_path; // (the file the PC has open for this connection: one at a time)
+
 bool OpenFile(const std::string& path, std::uint64_t& size) {
     Reply reply{};
+    g_open_path.clear();
     if (!Exchange(kOpen, 0, static_cast<std::uint32_t>(path.size()), path, reply)) {
         return false;
     }
     size = reply.size;
+    g_open_path = path;
     return true;
 }
 
@@ -265,6 +269,30 @@ std::vector<UsbEntry> PcList(const std::string& path) {
 std::uint64_t PcImageSize(const std::string& path) {
     std::uint64_t size = 0;
     return OpenFile(path, size) ? size : 0;
+}
+
+Nup::ReadFn PcReader(const std::string& path, std::uint64_t& size) {
+    if (!OpenFile(path, size)) {
+        return {};
+    }
+    const std::uint64_t bytes = size;
+    return [path, bytes](std::uint64_t at, void* to, std::size_t n) {
+        if (at > bytes || n > bytes - at) {
+            return false;
+        }
+        std::uint64_t again = 0;
+        if (g_open_path != path && !OpenFile(path, again)) {
+            return false;
+        }
+        for (char* p = static_cast<char*>(to); n;) {
+            const std::size_t piece = std::min(n, kPiece);
+            if (!ReadPiece(at, p, piece)) {
+                return false;
+            }
+            p += piece, at += piece, n -= piece;
+        }
+        return true;
+    };
 }
 
 bool PcCopy(const std::string& from, const std::string& to_card_path, std::string& why) {

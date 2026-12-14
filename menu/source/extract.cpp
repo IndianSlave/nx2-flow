@@ -1733,7 +1733,7 @@ bool OpenNsp(const std::string& path, const Keys& keys, Nsp& nsp, std::string& e
             }
         }
         nsp.file.source = ReadCard;
-    } else if (std::vector<Nup::Part> parts = Nup::PartsOf(path); parts.size() > 1) {
+    } else if (std::vector<Nup::Part> parts = Nup::PartsOf(path); parts.size() > 1 || (!parts.empty() && Nup::RemoteNamed(path))) {
         // (in parts, "Game.nsp.001", "Game.nsp.002"...: read as the one file they were)
         auto reader = std::make_shared<Nup::Reader>(std::move(parts));
         nsp.file.source = [reader](u64 at, void* to, std::size_t n) { return reader->ReadAt(at, to, n); };
@@ -2331,14 +2331,14 @@ bool Games(const std::string& path, const std::string& keys_path, std::vector<Ti
     return true;
 }
 
-bool Peek(const std::string& path, const std::string& keys_path, ContainerFacts& out, std::string& error) {
+bool Peek(const std::string& path, const std::string& keys_path, ContainerFacts& out, std::string& error, std::uint64_t want) {
     Keys keys;
     if (!LoadKeys(keys_path, keys)) {
         error = "could not read console keys: " + keys_path;
         return false;
     }
     Nsp nsp;
-    if (!OpenNsp(path, keys, nsp, error) || !nsp.program) {
+    if (!OpenNsp(path, keys, nsp, error, want) || !nsp.program) {
         if (error.empty()) {
             error = "no program in it";
         }

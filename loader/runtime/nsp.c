@@ -1094,6 +1094,12 @@ int nx2_nsp_build(const char *named, const char *keys_path, u8 **toc_out, u64 *t
     nx2_log("[nsp] keys from %s: application key areas %x, title key keys %x\n", keys_path, (u64)keys.have_kaek, (u64)keys.have_titlekek);
     scratch = stay(CHUNK + 64);  // (every read of an NCA goes through it)
     if (!scratch) return -1;
+#ifndef NX2_NSP_PC
+    if (nx2_remote_named(path) && nx2_remote_start(path)) {
+        nx2_log("[nsp] %s: the %s can't be read (the lines above say why)\n", path, !strncmp(path, "usb:", 4) ? "USB drive" : "PC");
+        return -1;
+    }
+#endif
     if (file_open(&files[0], path)) {
         nx2_log("[nsp] %s can't be opened\n", path);
         return -1;
@@ -1231,7 +1237,10 @@ static int list_folder(const char *dir, void (*each)(const char *name, int is_di
     return n;
 }
 int nx2_folder_named(const char *path) {
-    if (nx2_remote_named(path)) return 1;  // (remote.c's: what is there is seen as it is read, nx2_folder_build)
+    if (nx2_remote_named(path)) {  // (remote.c's: what is there is seen as it is read, nx2_folder_build. A NUP file there isn't one)
+        const size_t n = strlen(path);
+        return n < 4 || strcasecmp(path + n - 4, ".nup");
+    }
     char p[1024];
     struct stat st;
     return !card_path(p, sizeof p, path, NULL) && is_dir(p) && !card_path(p, sizeof p, path, "/exefs/main") && !stat(p, &st) &&

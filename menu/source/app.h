@@ -117,7 +117,6 @@ private:
     void LoadSettings();
     void SaveSettings();
     void Rescan();
-    void NspFacts(std::vector<Game>& games);
     void Notice(std::string text, bool error = false);
     Game* Selected();
 
@@ -361,6 +360,7 @@ private:
     // the last time and usb_speed what it measured; usb_scanning while it runs (the menu's own thread then leaves the drive
     // alone), usb_stale when it is to be read once more as it ends.
     std::vector<UsbFound> usb_found;
+    std::vector<Game> usb_files; // (the NUP, NSP and XCI files there)
     Platform::UsbSpeed usb_speed;
     bool usb_scanning{}, usb_stale{};
     std::vector<Game> UsbGames() const;

@@ -160,6 +160,12 @@ std::vector<UsbEntry> UsbList(const std::string& path) {
 std::uint64_t UsbImageSize(const std::string&) {
     return g_pretend_drive ? 1800ull << 20 : 0;
 }
+Nup::ReadFn UsbReader(const std::string&, std::uint64_t&) {
+    return {};
+}
+Nup::ReadFn PcReader(const std::string&, std::uint64_t&) {
+    return {};
+}
 bool UsbCopy(const std::string& from, const std::string& to, std::string& why) {
     why = "no USB drive on a PC";
     return g_pretend_drive && PretendCopy(from, to);
@@ -241,7 +247,7 @@ bool Games(const std::string&, const std::string&, std::vector<Title>&, std::str
     error = "not on a PC";
     return false;
 }
-bool Peek(const std::string&, const std::string&, ContainerFacts&, std::string& error) {
+bool Peek(const std::string&, const std::string&, ContainerFacts&, std::string& error, std::uint64_t) {
     error = "not on a PC";
     return false;
 }

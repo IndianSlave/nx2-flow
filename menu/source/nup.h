@@ -18,6 +18,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,14 @@ struct Part {
     std::string path; // As the C library takes it.
     std::uint64_t size{};
 };
+
+/// A file that isn't the card's: "usb:/<path>" on a USB drive, "net:/<path>" on a PC. They are read through what SetRemote was
+/// given: it opens one (its size told) and gives what reads it, or nothing when it can't. Everything here that reads a file by its
+/// parts takes such a path too, as one part.
+using ReadFn = std::function<bool(std::uint64_t at, void* to, std::size_t size)>;
+using OpenFn = std::function<ReadFn(const std::string& path, std::uint64_t& size)>;
+void SetRemote(OpenFn open);
+bool RemoteNamed(const std::string& path);
 
 /// The most parts a container is read in (the loader's own limit).
 extern const int kMostParts;
