@@ -921,6 +921,82 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
     return true;
 }
 
+/// The container's add-on content (packages of kind 2), each as `work/aoc/<its 16-digit title id>/romfs.bin`, as the companion's
+/// Unpack lays it out and as the game loader and the stand-in module read it (docs/layout.md). Fails when one can't be read or
+/// written.
+bool ExtractNupAddons(Nup::Reader& r, NupToc& t, const std::string& work, std::string& error) {
+    std::vector<const NupPackage*> addons;
+    for (const NupPackage& p : t.packages) {
+        if (p.kind == 2 && p.romfs != 0xFFFFFFFF) {
+            addons.push_back(&p);
+        }
+    }
+    if (addons.empty()) {
+        return true;
+    }
+    if (mkdir((work + "/aoc").c_str(), 0777) != 0 && errno != EEXIST) {
+        error = "could not create the add-on content folder (" + std::string{std::strerror(errno)} + ")";
+        return false;
+    }
+    for (const NupPackage* p : addons) {
+        std::vector<std::pair<std::string, u64>> list;
+        if (!t.Walk(p->romfs, "", list)) {
+            error = "add-on content: table of contents is damaged";
+            return false;
+        }
+        std::map<std::string, std::pair<u64, u32>> files;
+        std::vector<u64> numbers;  // (a file number for each path, by the order they are met)
+        for (auto& [path, k] : list) {
+            files[path] = {t.File(k).size, static_cast<u32>(numbers.size())};
+            numbers.push_back(k);
+        }
+        RomLayout layout;
+        if (!files.empty() && !LayOut(files, layout, error)) {
+            error = "add-on content: " + error;
+            return false;
+        }
+        if (files.empty()) {
+            continue;  // (a package with no files: nothing to serve)
+        }
+        char index[20];
+        std::snprintf(index, sizeof index, "%016llx", static_cast<unsigned long long>(p->title));
+        const std::string dir = work + "/aoc/" + index;
+        if (mkdir(dir.c_str(), 0777) != 0 && errno != EEXIST) {
+            error = "could not create the add-on content folder (" + std::string{std::strerror(errno)} + ")";
+            return false;
+        }
+        {
+            std::lock_guard lock{g_mutex};
+            g_progress.total += layout.size;
+        }
+        Stage(std::string{"Extracting add-on content "} + index);
+        Out out;
+        bool ok = OpenRomfs(out, dir, layout.size) && out.Write(layout.head.data(), layout.head.size());
+        u64 at = 0;
+        for (const RomLayout::Piece& piece : layout.order) {
+            if (!ok) {
+                break;
+            }
+            ok = out.Zeros(piece.offset - at);
+            const NupFile f = t.File(numbers[piece.source]);
+            ok = ok && CopyNupFile(r, f, out, error, "aoc/" + std::string{index} + "/" + t.Name(f.name_off, f.name_len));
+            at = piece.offset + piece.size;
+        }
+        ok = ok && out.Write(layout.tail.data(), layout.tail.size()) && out.Close();
+        if (ok && out.written != layout.size) {
+            error = "add-on content " + std::string{index} + ": RomFS size mismatch";
+            ok = false;
+        }
+        if (!ok && error.empty()) {
+            error = "could not write add-on content " + std::string{index} + " (check free SD card space)";
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void RunNup(std::vector<Nup::Part> parts, std::string into) {
     std::string error;
     const std::string work = Parent(into) + "/." + into.substr(into.rfind('/') + 1) + ".unpacking";
@@ -990,6 +1066,9 @@ void RunNup(std::vector<Nup::Part> parts, std::string into) {
         if (!ok && error.empty()) {
             error = "could not write romfs.bin (check free SD card space)";
         }
+    }
+    if (ok) {
+        ok = ExtractNupAddons(r, toc, work, error);
     }
     if (ok) {
         Stage("Writing metadata...");
