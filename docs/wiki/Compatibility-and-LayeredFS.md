@@ -10,14 +10,16 @@ can go wrong, and how to recover.
 | | The game loader | kaiHEN's LayeredFS |
 |---|---|---|
 | Program | `nx2-game.nro`, started by the menu | the console itself starts an installed title; kaiHEN serves the game's files in its place |
-| Reads | a NUP file (whole, or cut in parts) | a **game folder** (`exefs/` and `romfs.bin` or `romfs/`) |
-| Games | Switch 2 games in NUP form | Switch 2 games, Switch 2 Editions, Switch games (64-bit and 32-bit) |
+| Reads | a NUP, NSP or XCI file (whole, or cut in parts), or a game folder | a **game folder** (`exefs/` and `romfs.bin` or `romfs/`) |
+| Games | Switch 2 games in NUP form, and [64-bit Switch games](Switch-games.md) | Switch 2 games, Switch 2 Editions, Switch games (64-bit and 32-bit) |
 | The game runs as | the title the homebrew menu was opened over (the "host") | an installed title (the "donor") |
 | Saves | in `/nx2-flow/<title id>/save/` or `saves/<slot>/` | swapped into the donor's saves while it runs; kept in `lfs-save/` and `lfs-saves/<slot>/` |
 | Needs | the game loader on the card | kaiHEN 20261128.1 or later, with LayeredFS working |
-| Default | only when LayeredFS can't be used, or when set | yes, since 0.3.0 |
+| Default for | Switch games (0.8.0) | Switch 2 games |
 
 ## 1. The game loader
+
+This part is about Switch 2 games; [Switch games with the game loader](Switch-games.md) has its own page.
 
 The loader (`/switch/nx2-flow/nx2-game.nro`) runs a Switch 2 game straight from its NUP file. Nothing is unpacked to the card:
 it reads the NUP file's table of contents, takes the game and its updates (the newer over the older), gives the game its added
@@ -42,7 +44,7 @@ graphics, its system resource and the services it may open.
   game's Advanced options.
 - **Advanced options** (`memory`, 2048 to 8992 MB; `room`, 128 to 2048 MB) can help a game that runs out of memory, and can just
   as easily keep it from starting. Removing the key puts it back to automatic.
-- **Only NUP files.** Switch games (NSP, XCI) and game folders don't start with the loader.
+- **32-bit Switch games** don't start with the loader.
 
 ### The file check
 
@@ -60,8 +62,8 @@ The console starts that title (the **donor**), and kaiHEN gives it the game's pr
 then runs with its own code, its own graphics driver and shaders, as on its own console: nothing is relinked or translated.
 
 When the menu opens it asks kaiHEN whether LayeredFS can be used. If kaiHEN is older, or LayeredFS is turned off or failed to
-set up (`sdmc:/kaihen/layeredfs/status.txt` says more), the menu says why and NUP files start with the game loader instead.
-Game folders, NSP files and XCI files can't start at all then.
+set up (`sdmc:/kaihen/layeredfs/status.txt` says more), the menu says why and the games start with the game loader instead.
+32-bit Switch games can't start at all then.
 
 ### The game folder
 
@@ -139,7 +141,7 @@ from HOME for the console to know it).
   `start_switch`). Stored as `start` in
   `/nx2-flow/menu.cfg`.
 - **A game's options (Y) > Start**: *As the menu says*, *Through LayeredFS*, or *With the game loader*. Stored as `start` in the
-  game's `game.cfg`. Only a NUP file has this choice.
+  game's `game.cfg`. A 32-bit Switch game doesn't have this choice.
 
 | on the card | how it starts |
 |---|---|
@@ -262,7 +264,8 @@ With the game loader, the host's services are the ones that count (see its limit
 - **Switch 2 Editions**: LayeredFS over another Switch 2 Edition.
 - **Switch games** (`01`): the [game loader](Switch-games.md) for 64-bit ones (0.8.0), or
   LayeredFS over a Switch title. 64-bit games need a 64-bit donor, 32-bit games a 32-bit donor with the same address space.
-- The homebrew menu itself opens over a Switch 2 game or a Switch 2 Edition, not over a Switch game with no Switch 2 Edition.
+- The homebrew menu itself opens over a Switch 2 game, a Switch 2 Edition or, with a recent kaiHEN (tried with 20261208.1), a
+  Switch game.
 
 ## Memory and size limits
 
@@ -278,7 +281,7 @@ With the game loader, the host's services are the ones that count (see its limit
 - A game whose system resource need is larger than every donor's, with stock kaiHEN.
 - A 32-bit game in place of a 64-bit title, or a 64-bit game in place of a 32-bit one.
 - A game of one kind in place of a title of another kind (a Switch game over a Switch 2 title, and so on).
-- With the game loader: Switch games, a game with more modules than can be fitted in seven images, a Switch 2 game over a
+- With the game loader: 32-bit Switch games, a game with more modules than can be fitted in seven images, a Switch 2 game over a
   Switch host.
 - Added content of a NUP file unpacked for LayeredFS (it isn't kept).
 - Starting through LayeredFS with a kaiHEN older than 20261128.1, or with LayeredFS off.
@@ -288,7 +291,7 @@ With the game loader, the host's services are the ones that count (see its limit
 
 | symptom | likely cause | what to try |
 |---|---|---|
-| "This kaiHEN can't start it" / NUP files start with the loader | kaiHEN older than 20261128.1, or LayeredFS off or failed | update kaiHEN; check `sdmc:/kaihen/layeredfs/status.txt`; remove `sdmc:/kaihen/layeredfs/disabled` if you made it |
+| "This kaiHEN can't start it" / games start with the loader | kaiHEN older than 20261128.1, or LayeredFS off or failed | update kaiHEN; check `sdmc:/kaihen/layeredfs/status.txt`; remove `sdmc:/kaihen/layeredfs/disabled` if you made it |
 | "No title on this console fits this game" | no installed title of the game's kind | install or insert a game of that kind; start a game card once from HOME |
 | Game closes as soon as it starts (LayeredFS) | donor keeps less system resource than the game, or a 32/64-bit mismatch | turn Whole RomFS off (stock kaiHEN) so such donors are skipped; choose another donor |
 | Screen stays black after the start | the donor can't run the game (kind, bits, memory) | close it and recover (below); choose another donor |

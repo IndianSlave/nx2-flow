@@ -26,7 +26,7 @@ Games from a USB drive work the same way: see [Games from a USB drive](Games-fro
 | | |
 |---|---|
 | nx2-flow | **0.7.0** or later: [the release](https://github.com/Olmectron/nx2-flow/releases/tag/v0.7.0). |
-| kaiHEN | For the **game loader** (0.8.0 or later): any. For **LayeredFS**: **the nx2 fork's kaiHEN files, both of them**, in a zip attached to the release. How to put them on the card: [the same as for a USB drive](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
+| kaiHEN | For the **game loader** (0.8.0 or later): any. For **LayeredFS**: **the nx2 fork's kaiHEN files, both of them**, in a zip attached to the release. How to put them on the card: [the same as for a USB drive](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed-for-layeredfs). |
 | The companion | **[nx2-flow companion 0.6.0](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.6.0)** (a pre-release) or later, on a computer with Windows, macOS or Linux. |
 | A network | The console and the computer on the same local network. **A network cable is advised**; Wi-Fi works, with [its risks](#over-wi-fi). A cable can go [straight from the computer to the console](#a-cable-straight-to-the-console). |
 | Games, game loader | **NUP, NSP and XCI files as they are**, or game folders. An NSP or an XCI needs [its keys](Switch-games.md) on the card. |
@@ -150,7 +150,7 @@ connection test. The companion does both, at the bottom of its Serve games page 
 
 | What happens | What to do |
 |---|---|
-| **PC (network)** can't be chosen; a notice about kaiHEN's files (before 0.8.0) | Update nx2-flow, or: the two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed). |
+| **PC (network)** can't be chosen; a notice about kaiHEN's files (before 0.8.0) | Update nx2-flow, or: the two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed-for-layeredfs). |
 | "No PC"; "Looking for the PC's games..." finds nothing | The companion isn't serving, the console is on another network, or the firewall refuses it. Type the computer's address in **PC address**; allow the companion in the firewall on private and public networks. |
 | The PC is found, with no games | The folder served has no NUP, NSP or XCI file and no game folder (`exefs/` and `romfs.bin` together). |
 | A game of the list starts with the game loader though its options say LayeredFS | The nx2 fork's kaiHEN files aren't on the card, or it is a file (NUP, NSP, XCI), which LayeredFS can't read. |

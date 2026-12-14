@@ -48,8 +48,8 @@ The settings are kept in `/nx2-flow/menu.cfg`.
 | PC speed | A | (PC on) The same, for the PC. |
 | PC address | Found by itself, or typed | (PC on) The PC that serves games. Left to itself, the console asks the network which PC is serving. **A** types an address (`auto` leaves it to itself again). |
 
-Both are **highly experimental** (from 0.7.0) and need the nx2 fork's kaiHEN files on the card; without them they are
-passed over and the menu says why. See [Games from a USB drive](Games-from-a-USB-drive.md) and
+Both are **highly experimental** (from 0.7.0). The game loader reads them with any kaiHEN (0.8.0); LayeredFS needs the nx2
+fork's kaiHEN files on the card. See [Games from a USB drive](Games-from-a-USB-drive.md) and
 [Games from a PC](Games-from-a-PC.md).
 
 The first time a version with these switches starts, it asks which to turn on (one in use from before is on already):
@@ -203,9 +203,9 @@ and the receiver's PING says ` fs=exfat` or ` fs=fat32` after its version.
 
 **Games from**, the second row, says where the games listed are: the SD card, a USB drive, or a PC on the same network
 that serves them with the companion. Games from a drive or a PC are read from there as they run. Both are new in 0.7.0, a
-pre-release, **highly experimental and at your own risk**, and both need the nx2 fork's kaiHEN files on the card
-(`/kaihen/bin/hen/main` and `/kaihen/bin/ro/main`, in a zip with the release). Without them only **SD card** can be chosen,
-and the menu says why; a choice kept from before falls back to the SD card.
+pre-release, **highly experimental and at your own risk**, and LayeredFS needs the nx2 fork's kaiHEN files on the card
+for them (`/kaihen/bin/hen/main` and `/kaihen/bin/ro/main`, in a zip with the release). Without them their games start with the
+game loader (0.8.0).
 
 - [Games from a USB drive](Games-from-a-USB-drive.md): the drive, the game folders on it, the speed it needs.
 - [Games from a PC](Games-from-a-PC.md): the companion's Serve games page, a cable or Wi-Fi, the speeds measured.

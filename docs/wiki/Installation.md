@@ -5,7 +5,7 @@
 - **A Switch 2 that runs kaiHEN.** kaiHEN is not part of nx2-flow. Set it up with kaiHEN's own pages:
   <https://ouncebrew.github.io/kaihensite/>.
 - **kaiHEN 20261128.1 or later** to start games through LayeredFS (the default way). With an older kaiHEN, or with its
-  LayeredFS turned off, only NUP files start, with the game loader. The menu says so when it opens.
+  LayeredFS turned off, games start with the game loader only (not the 32-bit Switch games). The menu says so when it opens.
 - **For the nx2 fork's kaiHEN files** (Whole RomFS with smoother videos and faster starts, games from a USB drive or a PC):
   [SeanHeuc/kaihen 20261208.1](https://github.com/SeanHeuc/kaihen/releases/tag/20261208.1) ([direct download](https://github.com/SeanHeuc/kaihen/releases/download/20261208.1/kaiHEN-20261208.1.zip)), installed whole, then `kaihen-nx2-fork-20261208.1.zip`
   from the [latest release](https://github.com/Olmectron/nx2-flow/releases/latest) over it.
@@ -46,10 +46,10 @@ The host matters for games started with the game loader. For games started throu
 
 | On the card | What it is | How it starts |
 |---|---|---|
-| `Game.nup` | A NUP file (whole, or in parts) | Unpacked once into a game folder, then through LayeredFS. Or with the game loader. |
-| `Game.nsp` | An NSP file (a Switch game), with its update's NSP beside it if you have one | Unpacked once with `/switch/prod.keys`, then through LayeredFS. |
-| `Game.xci` | A game card's dump | Unpacked once with `/switch/prod.keys`, then through LayeredFS. A card of several games asks which one. |
-| `Game/` with `exefs/` and `romfs.bin` | A game folder | Through LayeredFS, as it is. |
+| `Game.nup` | A NUP file (whole, or in parts) | With the game loader as it is, or unpacked once into a game folder, then through LayeredFS. |
+| `Game.nsp` | An NSP file (a Switch game), with its update's NSP beside it if you have one | With the [game loader](Switch-games.md) as it is (0.8.0). Or unpacked once with `/switch/prod.keys`, then through LayeredFS. |
+| `Game.xci` | A game card's dump | With the [game loader](Switch-games.md) as it is (0.8.0). Or unpacked once with `/switch/prod.keys`, then through LayeredFS. A card of several games asks which one. |
+| `Game/` with `exefs/` and `romfs.bin` | A game folder | As it is: through LayeredFS, or with the game loader (0.8.0). |
 | `/nx2/<name>/` | nx2-layered's game folders | Through LayeredFS, read where they are. |
 | `/switch/<name>.nro`, `/switch/<folder>/<name>.nro` | Homebrew programs | Started as the homebrew menu starts them (in the views that show homebrew). |
 

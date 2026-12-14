@@ -5,8 +5,8 @@
 ### The homebrew menu doesn't open over my game.
 
 Hold **R** while you start the game from the HOME menu. The first time with a game, the game starts as usual; from the second
-time on, the homebrew menu opens. It opens over a Switch 2 game or a Switch 2 Edition, not over a Switch game that has no
-Switch 2 Edition. kaiHEN must be running: see kaiHEN's own pages.
+time on, the homebrew menu opens. It opens over a Switch 2 game, a Switch 2 Edition or, with a recent kaiHEN (tried with
+20261208.1), a Switch game. kaiHEN must be running: see kaiHEN's own pages.
 
 ### The shelf says "No games here yet".
 
@@ -24,7 +24,7 @@ one and press **A**. You can also tap them, or click them with a Joy-Con 2 used 
 ### Which kaiHEN do I need?
 
 **20261128.1 or later** to start games through LayeredFS. In Settings, the help of **Switch 2 games** says whether this kaiHEN
-has LayeredFS. With an older kaiHEN, only NUP files start, with the game loader.
+has LayeredFS. With an older kaiHEN, games start with the game loader only.
 
 ## Games
 
@@ -39,7 +39,7 @@ also use your own copy on the PC, and can send it to your own card or console (i
 
 The first time you start it through LayeredFS, the menu unpacks it into a game folder and deletes the file once the folder is
 whole. It asks first. To keep a NUP file as it is, set the game's options > **Start** to *With the game loader* before you
-start it.
+start it: the loader reads NUP, NSP and XCI files as they are.
 
 ### The same game is on the card twice.
 
@@ -53,17 +53,16 @@ duplicates** lists them all, to delete at once. See [Settings](Settings.md#check
 
 ### Can I play games from a USB drive, or from my computer?
 
-From 0.7.0 (a pre-release), yes: **Settings > USB drive and PC** (turn one on, then **Games from**). It is **highly experimental and at your own risk**, and it
-needs the nx2 fork's kaiHEN files (two files, in a zip with the release). See
+From 0.7.0 (a pre-release), yes: **Settings > USB drive and PC** (turn one on, then **Games from**). It is **highly experimental and at your own risk**. With the
+game loader (0.8.0) any kaiHEN does; LayeredFS needs the nx2 fork's files (two files, in a zip with the release). See
 [Games from a USB drive](Games-from-a-USB-drive.md) and [Games from a PC](Games-from-a-PC.md). It suits games of the first
 Switch above all; some Switch 2 games work, loading slowly.
 
 ### "Games from" won't change to USB drive or PC.
 
 First, turn it on: **Settings > USB drive and PC**, **USB drive** or **PC on the network**. Games from passes over the ones
-that are off. If it is on, the kaiHEN on the card reads games from the SD card only: the nx2 fork's two files (`/kaihen/bin/hen/main` and
-`/kaihen/bin/ro/main`) aren't both there, or the console wasn't restarted since they were copied. The menu works as
-before from the SD card. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed).
+that are off. From 0.8.0 the nx2 fork's two files (`/kaihen/bin/hen/main` and `/kaihen/bin/ro/main`) are needed only to
+start those games through LayeredFS; before 0.8.0, to list them at all. Restart the console after you copy them. See [the fork's files](Games-from-a-USB-drive.md#the-nx2-forks-kaihen-files-needed-for-layeredfs).
 
 ### How do I delete a game?
 

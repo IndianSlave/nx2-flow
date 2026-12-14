@@ -2,7 +2,7 @@
 
 > [!CAUTION]
 > **HIGHLY EXPERIMENTAL. TRY IT AT YOUR OWN RISK.** This is new in nx2-flow 0.7.0 (a pre-release) and has been tried on
-> one console, with few games and few drives. It needs modified kaiHEN files. **The authors take no responsibility for
+> one console, with few games and few drives. LayeredFS needs modified kaiHEN files for it. **The authors take no responsibility for
 > any damage or loss** (console, SD card, USB drive, saved data, account). Back up your saves first.
 
 > [!IMPORTANT]
@@ -19,11 +19,11 @@ Games from a computer over the network work the same way: see [Games from a PC](
 | | |
 |---|---|
 | nx2-flow | **0.7.0** or later. |
-| kaiHEN | **The nx2 fork's kaiHEN files, both of them** (below). Without them a USB drive can't be chosen. |
+| kaiHEN | For the [game loader](Switch-games.md) (0.8.0 or later): any. For **LayeredFS**: **the nx2 fork's kaiHEN files, both of them** (below). |
 | A USB drive | FAT32 or exFAT (with or without a partition table; its first partition is read). The faster the better: see [speeds](#how-fast-it-has-to-be). |
 | Games | For LayeredFS, **game folders**: each with its `exefs/` and its `romfs.bin`. For the game loader, NUP, NSP and XCI files as they are ([below](#files-on-the-drive-080)). |
 
-### The nx2 fork's kaiHEN files (needed)
+### The nx2 fork's kaiHEN files (needed for LayeredFS)
 
 kaiHEN itself reads a game's files from the SD card only. The nx2 fork of kaiHEN reads them from a USB drive too, and it
 changes **two** files of kaiHEN. Both are in one zip attached to the
@@ -49,13 +49,13 @@ To go back, put the two kept files back and restart the console. Nothing is inst
 [Olmectron/kaihen](https://github.com/Olmectron/kaihen).
 
 > [!NOTE]
-> **Without these files nx2-flow works as before, from the SD card.** A USB drive or a PC can't be chosen in Settings,
-> and the menu says why. The same when only one of the two files was replaced, or after an update of kaiHEN put its own
+> **Without these files every game of a USB drive or a PC starts with the game loader** (0.8.0 or later). Before 0.8.0, a USB
+> drive or a PC couldn't be chosen in Settings, and the menu says why. The same when only one of the two files was replaced, or after an update of kaiHEN put its own
 > files back: copy the two files again.
 
 ![Settings without the fork's files: Games from stays on SD card](images/games-from-refused.png)
 
-*Without the fork's files: Games from stays on SD card, and the menu says why.*
+*Before 0.8.0, without the fork's files: Games from stays on SD card, and the menu says why.*
 
 ### Files on the drive (0.8.0)
 
@@ -129,7 +129,7 @@ The row **USB drive speed**, under Games from, says what was measured and what i
 
 | What happens | What to do |
 |---|---|
-| **USB drive** can't be chosen; a notice about kaiHEN's files | The two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [above](#the-nx2-forks-kaihen-files-needed). |
+| **USB drive** can't be chosen; a notice about kaiHEN's files (before 0.8.0) | Update nx2-flow, or: the two files of the nx2 fork aren't both on the card, or the console wasn't restarted since. See [above](#the-nx2-forks-kaihen-files-needed-for-layeredfs). |
 | "No drive" | The drive isn't seen: plug it in again, try another port or cable, and see that it is FAT32 or exFAT. |
 | The drive is listed, with no games | It has no `.nup`, `.nsp` or `.xci` file, and no game folder (`exefs/` and `romfs.bin` together), in its first few folders. |
 | The game closes or freezes while it loads | A read failed or took too long. `/kaihen/layeredfs/usb-status.txt` on the card says what the last game read, how fast, and what failed. Try a faster drive, or the SD card. |
