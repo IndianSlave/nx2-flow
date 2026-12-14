@@ -19,6 +19,12 @@
 
 **New in 0.8:** Switch games from their `.nsp`, `.xci` or folder with nothing to unpack, [an overlay](docs/wiki/Overlay.md) over the game, mods and patches switched one by one, and games from a USB drive or a PC without a modified kaiHEN.
 
+| | |
+|:-:|:-:|
+| [![The performance panel over a game](docs/wiki/images/overlay-full.jpg)](docs/wiki/Overlay.md#the-panel)<br>The performance panel | [![The overlay's menu](docs/wiki/images/overlay-menu.png)](docs/wiki/Overlay.md#the-options)<br>The overlay's menu |
+
+<sub>The game in the picture doesn't exist, and its figures are made up.</sub>
+
 ---
 
 ## Quick Start

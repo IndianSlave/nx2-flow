@@ -23,6 +23,11 @@ card and how the two programs talk.
 4. Reads the game's own table of heaps, where it has one, to know what to tell it of memory.
 5. Starts the game, with its saved data, log and crash report in the game's folder (`/nx2-flow/<title id>/`).
 
+## Pictures of the overlay
+
+`python tools/overlay_shots/make.py` draws the ones of `../docs/wiki/Overlay.md` on a computer: the overlay's own drawing code
+(`runtime/nvnwatch.c`) over games that don't exist (`tools/overlay_shots/scenes.py`). Run it again when the overlay's look changes.
+
 ## Limits
 
 - **Seven images besides the program's own** is what the loader service maps. The main module, the SDK's and any module with
