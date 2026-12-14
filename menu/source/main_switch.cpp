@@ -22,6 +22,7 @@
 #include "gpu.h"
 #include "sound.h"
 #include "lfs/lfs_run.h"
+#include "covers.h"
 #include "nup.h"
 #include "platform.h"
 #include "transfer.h"
@@ -308,6 +309,13 @@ bool Download(const std::string& url, const std::string& to_file, std::string& e
 
 bool StartNetwork() {
     return Sockets();
+}
+
+void StopNetwork() {
+    if (g_sockets) {
+        socketExit();
+        g_sockets = false;
+    }
 }
 
 std::string Address() {
@@ -952,6 +960,13 @@ int main(int, char**) {
     app->Finish();
     Sound::Stop();
     Transfer::Stop();
+    // The drive, the PC's connection and the sockets let go: the homebrew loader runs the next program in this same process, so
+    // what is left open here stays taken. usb:hs gives one session only: the game loader couldn't open the drive (2026-12-14).
+    Platform::UsbClose();
+    Platform::PcClose();
+    if (!Covers::Downloading()) {
+        Platform::StopNetwork(); // (a download's thread is left to end by itself)
+    }
     if (pointer_ready) {
         padPointerExit(&pointer);
     }

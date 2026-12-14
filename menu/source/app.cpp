@@ -6631,13 +6631,17 @@ void App::DrawShelfScreen(Canvas& c) {
         const std::string sub = usb_scanning ? std::string{}
                                 : !all_games ? std::string{"Press L-Stick to switch views."}
                                 : source_pc  ? (!usb_why.empty() ? "PC: " + usb_why
-                                                                 : std::string{"Serve unpacked game folders from the Companion App, or change Settings > Games from."})
+                                                                 : std::string{"Serve NSP, XCI or NUP files, or unpacked game folders, from the Companion App, or change Settings > Games from."})
                                 : source_usb ? (!usb_why.empty() ? "USB drive: " + usb_why
-                                                                 : std::string{"Add unpacked game folders to the USB drive, or change Settings > Games from."})
+                                                                 : std::string{"Add NSP, XCI or NUP files, or unpacked game folders, to the USB drive, or change Settings > Games from."})
                                              : "Add games to " + games_folder + " or open Settings > Receive files from a computer.";
         font.Draw(c, (W - font.Measure(heading, 28)) / 2, H / 2 - 36, heading, 28, kColText);
         if (!sub.empty()) {
-            font.Draw(c, (W - font.Measure(sub, 19)) / 2, H / 2 + 8, sub, 19, kColTextDim);
+            int line_y = H / 2 + 8;
+            for (const std::string& line : WrapLines(font, sub, 19, W - 240)) {
+                font.Draw(c, (W - font.Measure(line, 19)) / 2, line_y, line, 19, kColTextDim);
+                line_y += 28;
+            }
         }
         if (!all_games && !usb_scanning && mode == Mode::Shelf && ask == Ask::None) {
             const std::string key = Labels() ? std::string{"L R"} : std::string{};

@@ -10,6 +10,8 @@ void nx2_remote_setup(const char *pc_host, u32 usb_urb, u32 usb_urbs, const char
 const char *nx2_remote_card_home(void);
 // The drive or the PC opened, and the thread that reads them started: 0, or -1 (the log says why).
 int nx2_remote_start(const char *path);
+// The drive or the PC let go and the thread ended: before the loader goes back to the menu, which runs in this same process.
+void nx2_remote_stop(void);
 
 // A file there (an image of parts, as romfs.bin may be, is one file): a number for it, or -1. Its size in *size.
 int nx2_remote_open(const char *path, u64 *size);

@@ -344,6 +344,7 @@ int main(int argc, char **argv) {
     if (menu && envHasNextLoad()) envSetNextLoad(menu, menu);
     if (opened) {
         nx2_log("[nx2] %s: the game can't be started (the lines above say why)\n", which ? which : "no NUP file was named: this program is started by nx2-flow's menu");
+        nx2_remote_stop();
         nx2_crash("the game's NUP file could not be read, or holds a game this loader can't run (the log's lines that begin \"[game]\" say which and why)");
         nx2_log_end();
         heap_back();

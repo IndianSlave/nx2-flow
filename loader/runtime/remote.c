@@ -138,7 +138,7 @@ static int net_read_once(int file, u64 at, u8 *to, u64 size) {
 }
 
 // ---------------------------------------------------------------- the jobs, on the thread
-enum { JOB_OPEN, JOB_READ, JOB_LIST };
+enum { JOB_OPEN, JOB_READ, JOB_LIST, JOB_END };
 typedef struct {
     char name[256];
     u8 is_dir;
@@ -244,6 +244,7 @@ static void work(void *arg) {
     (void)arg;
     for (u32 done = 0;; done++) {
         wait_past(&jobs_given, done);
+        if (job.op == JOB_END) return;
         do_job();
         one_more(&jobs_done);
     }
@@ -317,6 +318,20 @@ int nx2_remote_start(const char *path) {
     svcSetThreadCoreMask(worker.handle, 2, 7);  // (off the core the game's main thread has)
     worker_up = 1;
     return 0;
+}
+
+void nx2_remote_stop(void) {
+    if (worker_up) {
+        nx2_spin_lock(&job_lock);
+        job.op = JOB_END;
+        one_more(&jobs_given);
+        threadWaitForExit(&worker), threadClose(&worker);
+        worker_up = 0;
+        nx2_spin_unlock(&job_lock);
+    }
+    if (kind == USB) usbms_close();
+    if (kind == NET) net_drop(), socketExit();
+    kind = NONE_THERE;
 }
 
 static const char *inner(const char *path) { return nx2_remote_named(path) ? path + 4 : path; }

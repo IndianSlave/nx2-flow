@@ -187,6 +187,8 @@ bool Download(const std::string& url, const std::string& to_file, std::string& e
 
 /// Makes the machine's sockets ready (the console's are a service to open). False when there are none.
 bool StartNetwork();
+/// The sockets let go, before another program is started in this process.
+void StopNetwork();
 
 /// The machine's address on the network it is on, as text; empty when it is on none.
 std::string Address();

@@ -165,9 +165,10 @@ bool UsbOpen(std::string& why) {
             g_why = "no USB drive answered";
         }
         if (g_open_rc == 0x615) {
-            // (SM: out of sessions. usb:hs gives one: a kaiHEN that serves a game from the drive keeps it)
-            g_why = "the drive is in use: kaiHEN keeps it for a game it read from it. Restart the console, or use the HEN of the nx2 "
-                    "fork's nx2-usb-romfs from 2026-12-03 on, which lets it go";
+            // (SM: out of sessions. usb:hs gives one: a kaiHEN that serves a game from the drive keeps it, and so does another
+            // homebrew program that was left in this same process without letting go)
+            g_why = "the drive is in use by another program. Close the game this menu runs over from HOME and open it again; if "
+                    "that doesn't help, restart the console";
         }
         why = g_why;
         usbms_close();
