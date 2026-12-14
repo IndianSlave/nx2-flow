@@ -137,6 +137,12 @@ def main():
     open(os.path.join(covers, 'ids.txt'), 'w', newline='\n').write('\n'.join(ids) + '\n')
     # (the pretend game card's own picture too: the preview's launch screen opens on it)
     picture(11, (1280, 720), "A game card's title").save(os.path.join(card, 'nx2-flow', 'backgrounds', '0100f00000003000.jpg'), quality=85)
+    # movies, for a style's Media section (empty files: the preview makes up their pictures), one in a folder, and files it
+    # leaves out (another kind, a hidden one)
+    movies = os.path.join(card, 'nx2-flow', 'movies')
+    os.makedirs(os.path.join(movies, 'Series'), exist_ok=True)
+    for name in ('A Long Trip Home.mp4', 'Ocean Lights.mkv', 'Series/Night Drive 01.mkv', 'Mountain Story.MP4', 'notes.txt', '.hidden.mp4'):
+        open(os.path.join(movies, name), 'wb').write(bytes(4096))
     # (the previews walk through the styles from the first of the list, which is not the one the menu starts with)
     open(os.path.join(card, 'nx2-flow', 'menu.cfg'), 'w', newline='\n').write('style=Coverflow\nusb=on\nnetwork=on\n')
     open(os.path.join(games, 'not a container.nup'), 'wb').write(b'this is not a NUP container' * 8)

@@ -380,6 +380,14 @@ std::string g_problems;
 std::atomic<bool> g_running{false};
 std::thread g_thread;
 
+// (a movie's sound: a ring of stereo frames, filled by the movie's thread, emptied by the mixer)
+constexpr std::size_t kMovieFrames = 48000 * 2;
+std::mutex g_movie_mutex;
+std::vector<std::int16_t> g_movie(kMovieFrames * 2);
+std::size_t g_movie_read{}, g_movie_count{};
+std::atomic<std::uint64_t> g_movie_played{0};
+std::atomic<bool> g_movie_paused{false};
+
 [[maybe_unused]] void Mix(int16_t* out, int frames) {
     std::vector<float> acc(static_cast<std::size_t>(frames) * 2, 0.0f);
     std::shared_ptr<Stream> music;
@@ -414,6 +422,18 @@ std::thread g_thread;
             acc[i * 2] += l * vol;
             acc[i * 2 + 1] += r * vol;
         }
+    }
+    if (!g_movie_paused) {
+        std::lock_guard lock{g_movie_mutex};
+        const std::size_t n = std::min<std::size_t>(g_movie_count, static_cast<std::size_t>(frames));
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t at = (g_movie_read + i) % kMovieFrames;
+            acc[i * 2] += g_movie[at * 2];
+            acc[i * 2 + 1] += g_movie[at * 2 + 1];
+        }
+        g_movie_read = (g_movie_read + n) % kMovieFrames;
+        g_movie_count -= n;
+        g_movie_played += n;
     }
     for (int i = 0; i < frames * 2; ++i) {
         out[i] = static_cast<int16_t>(std::clamp(acc[i], -32767.0f, 32767.0f));
@@ -508,6 +528,49 @@ void Stop() {
     std::lock_guard lock{g_mutex};
     g_voices.clear();
     g_music.reset();
+}
+
+int Rate() {
+    return g_rate;
+}
+
+bool Running() {
+    return g_running;
+}
+
+int MovieRoom() {
+    std::lock_guard lock{g_movie_mutex};
+    return static_cast<int>(kMovieFrames - g_movie_count);
+}
+
+std::size_t MovieQueued() {
+    std::lock_guard lock{g_movie_mutex};
+    return g_movie_count;
+}
+
+void MovieFeed(const std::int16_t* frames, int count) {
+    std::lock_guard lock{g_movie_mutex};
+    const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(std::max(count, 0)), kMovieFrames - g_movie_count);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t at = (g_movie_read + g_movie_count + i) % kMovieFrames;
+        g_movie[at * 2] = frames[i * 2];
+        g_movie[at * 2 + 1] = frames[i * 2 + 1];
+    }
+    g_movie_count += n;
+}
+
+void MovieClear() {
+    std::lock_guard lock{g_movie_mutex};
+    g_movie_read = g_movie_count = 0;
+    g_movie_played = 0;
+}
+
+std::uint64_t MoviePlayed() {
+    return g_movie_played;
+}
+
+void MoviePause(bool paused) {
+    g_movie_paused = paused;
 }
 
 void Effect(const std::string& name) {

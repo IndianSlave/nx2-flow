@@ -31,6 +31,8 @@ struct Image {
     std::vector<u32> px;
     // (the GPU's copy of it, when the GPU draws: 0 none yet. Set to 0 again by whoever changes px in place)
     mutable u64 gpu_id{};
+    // (px changed in place, the same size: the GPU's copy is updated, not made again; a video's frames)
+    mutable bool gpu_stale{};
 
     bool Empty() const {
         return w <= 0 || h <= 0 || px.empty();

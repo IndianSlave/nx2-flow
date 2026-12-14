@@ -79,6 +79,14 @@ struct StyleLaunch {
     int total_ms{};
 };
 
+/// A style's Media section (style.json's "media"): its movies in place of the games, shown as the games are, played by the
+/// menu. Its buttons "games" and "media" switch between the two.
+struct StyleMedia {
+    bool enabled{};
+    std::string folder{"/nx2-flow/movies"};          // (and its folders, one level down)
+    std::vector<std::string> extensions{"mp4", "mkv"}; // (lower case, without the dot)
+};
+
 /// A button shown on the shelf: what it does stays the menu's (the button is fixed), the label is the style's.
 struct StylePill {
     std::string action; // play, flip, options, start_settings, shelf, views
@@ -153,6 +161,8 @@ struct Style {
         float ring_width{3};
         std::string text;           // (words on it, under its icon or alone: placeholders as in texts)
         float text_size{16};
+        // (a tab's button, "games" or "media": its colours while its section is the one shown; 0 the button's own)
+        u32 active_background{}, active_color{};
         bool loaded{};
         Image img;
     };
@@ -188,6 +198,7 @@ struct Style {
     bool cursor_loaded{};
     std::map<std::string, Model> models; // (style.json's "models": made of boxes, or read from an OBJ file of its folder)
     StyleLaunch launch;
+    StyleMedia media;
     Image cursor;
     std::string problem;        // what was wrong with it (it is listed, and not used)
 };

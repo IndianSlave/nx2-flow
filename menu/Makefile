@@ -28,7 +28,7 @@ endif
 TARGET   := nx2-flow
 VERSION  := 0.7.5
 OUT      := out
-SOURCES  := app covers diagnostics images library nup transfer nup_health extract main_switch gpu style sound parts usb_switch pc_switch
+SOURCES  := app covers diagnostics images library nup transfer nup_health extract main_switch gpu style sound parts usb_switch pc_switch media
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
@@ -38,7 +38,9 @@ DEFINES  := -D__SWITCH__ -D__SWITCH2__ -DNX2FLOW_VERSION=\"$(VERSION)\"
 LIBDIRS  := $(PORTLIBS) $(LIBNX) $(DEVKITPRO)/portlibs/switch
 # (the GPU: OpenGL ES through EGL, linked in from the Switch 2 portlibs: Mesa over OunceVK. gpu.cpp)
 GL       := $(DEVKITPRO)/portlibs/switch2
-LIBS     := -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx
+# (movies, Media: FFmpeg's own decoders on the CPU, from the Switch portlibs: built --enable-gpl, GPL-2.0-or-later as this menu)
+FFMPEG   := -lavformat -lavcodec -lswscale -lswresample -lavutil -ldav1d -lbz2 -lz
+LIBS     := $(FFMPEG) -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx
 
 INCLUDES := -I$(GL)/include $(foreach dir,$(LIBDIRS),-I$(dir)/include) -Isource -I$(PARTS)
 # (the Switch 2 portlibs first: the Switch 1 ones have an EGL of their own, switch-mesa, which goes through nvdrv)
@@ -115,7 +117,7 @@ $(OUT)/$(TARGET).nacp: Makefile | $(OUT)
 $(OUT)/$(TARGET).nro: $(OUT)/$(TARGET).elf $(OUT)/$(TARGET).nacp icon.jpg
 	$(TOOLS)/elf2nro $< $@ --nacp=$(OUT)/$(TARGET).nacp --icon=icon.jpg
 
-PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp
+PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp source/media.cpp
 HOSTCC   ?= gcc
 PREVIEW_QJS := $(foreach q,$(QJS_C),$(OUT)/preview/qjs/$(q).o)
 

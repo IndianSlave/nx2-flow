@@ -96,7 +96,7 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -637,6 +637,27 @@ private:
     std::string zoom_mods;                            // (what is on of its mods, said beside it)
     /// What the shelf shows of a game (its cover, its icon, its facts on its back); `held` keeps its cover until it is drawn.
     SwitchFrontend::Ui::ShelfItem ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held);
+    // Media (style.json's "media"): the style's movies in place of its games (games holds them then, Form::Movie; its buttons
+    // "games" and "media" switch), each shown by a picture of it, and the player (Mode::Player).
+    bool MediaStyle() const;
+    void ShowMedia(bool on);
+    void FillMovies();
+    void MovieArt(Game& game, int& budget);
+    Request OpenPlayer(Game& game);
+    void UpdatePlayer(const Input& in);
+    void DrawPlayer(SwitchFrontend::Ui::Canvas& c);
+    void ClosePlayer(bool ended);
+    bool media_on{};
+    std::string media_keep, movie_keep; // (what was selected in each: selected again when it is shown again)
+    std::map<std::string, SwitchFrontend::Ui::Image> movie_pics; // (each movie's picture, once made: the background's)
+    std::map<std::string, float> movie_looked;                   // (when its picture was last looked for)
+    SwitchFrontend::Ui::Image movie_frame;  // (the picture shown: its pixels replaced in place as the movie goes)
+    std::string movie_title, movie_path, movie_note;
+    float movie_bar{};                      // (seconds the controls stay up)
+    float movie_note_left{}, movie_jump_left{};
+    double movie_jump{};
+    bool movie_info{}, movie_touch{};
+    int movie_tx{}, movie_ty{};
     // The duplicates screen: each file, the game folder it repeats, whether it is marked.
     struct Dup {
         Game file;

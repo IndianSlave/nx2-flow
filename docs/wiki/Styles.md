@@ -366,6 +366,7 @@ The actions:
 | `source` | | the games of the SD card, or of a USB drive (experimental): Settings > Games from, switched | yes | yes | yes |
 | `page_prev`, `page_next` | ZL / ZR on the games | a page back or on: in an arranged style a page, elsewhere a jump of several games, as ZL / ZR | | | yes |
 | `prev`, `next` | | one game back or on (in an arranged style: a page, as `page_prev` / `page_next`) | | | yes |
+| `games`, `media` | | the style's games, or its movies (only in a style with a [Media section](#media)) | | | yes |
 
 An action a pill or the row doesn't know is left out. The menu's default pills are Play, Flip, Options, Start settings,
 Style, Views. The row's icons and size are the menu's.
@@ -388,6 +389,7 @@ Each entry of `buttons.items`:
 | `textSize` | number | `16` | the words' size (8..64) |
 | `shadow` | bool | `true` | a soft shadow under it |
 | `hint` | bool | `true` | read but currently not drawn |
+| `activeBackground`, `activeColor` | colour | none | a `games` or `media` button's fill and words while its section is the one shown (a tab) |
 
 A transparent `background` (`"#FFFFFF00"`) and `"shadow": false` give a bare icon, as the page arrows of Channels and
 Glass:
@@ -444,6 +446,43 @@ B on the banner goes back to the shelf; B during an intro stops it. After the in
 before. One game can skip all of this: its options, Troubleshooting, **Launch screen: Skipped**.
 
 ![A banner, with the game's picture](images/style-launch-banner.png)
+
+### Media
+
+A style can have a Media section: the movies of a folder of the card, shown where the games are and as the games are (the
+layout is the same; each movie's icon is a picture from its first minutes, its name is its file's name without its
+extension). Its `games` and `media` buttons switch between the two; L or R also goes back to the games. `"media"` is an
+object (or `true`, for the defaults):
+
+| key | type | default | description |
+|---|---|---|---|
+| `media.enabled` | bool | `true` | the section is there |
+| `media.folder` | string | `"/nx2-flow/movies"` | where the movies are (and in its folders, one level down) |
+| `media.extensions` | array | `["mp4", "mkv"]` | the files that are movies |
+
+The pictures are made on the console the first time the section is shown (a second or so each), and kept in
+`/nx2-flow/cache/movies/`. In texts, `{items}` says `games` or `movies` (Front: `"{count} {items}"`).
+
+A on a movie plays it. Movies are decoded by the console's processor (the Switch 2's video decoder can't be reached from a
+homebrew program); H.264 at 1080p plays in step with its sound. The player:
+
+| button | does |
+|---|---|
+| A or + | pause, play |
+| Left, Right | 10 seconds back, on |
+| Up, Down | a minute on, back |
+| L, R (or ZL, ZR) | 5 minutes back, on |
+| Y | from the start |
+| X or - | what the file is (its video and sound) |
+| B | back to the list (where it was left is kept, and played from there next time) |
+
+A tap (or a click of the Joy-Con 2's pointer) shows the controls; on the line, it jumps there.
+
+The built-in style Front has it:
+
+```json
+"media": { "folder": "/nx2-flow/movies", "extensions": ["mp4", "mkv"] }
+```
 
 ### Models
 

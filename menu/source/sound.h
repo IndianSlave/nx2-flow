@@ -6,6 +6,8 @@
 // (48000 Hz plays as it is, the rest is resampled). Nothing is required: without the output, everything is silent.
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 
@@ -29,6 +31,19 @@ void Music(const std::string& file, float volume, bool loop);
 
 /// The menu's own levels (its settings), 0..1: everything is played at these, times a style's own.
 void Levels(float effects, float music);
+
+/// A movie's sound (Media): stereo 16-bit frames at Rate(), queued as they are decoded and played after the rest, at full
+/// volume. MovieRoom: how many more frames fit (two seconds are held at most). MovieFeed queues them (what doesn't fit is
+/// left out). MovieClear empties the queue and counts from 0 again. MoviePlayed: frames played since. MoviePause: none
+/// played (nor counted) while paused.
+int Rate();
+bool Running();
+int MovieRoom();
+void MovieFeed(const std::int16_t* frames, int count);
+void MovieClear();
+std::uint64_t MoviePlayed();
+std::size_t MovieQueued();
+void MoviePause(bool paused);
 
 /// What couldn't be played lately (a file that isn't a WAV this reads), for the style's log; emptied by reading it.
 std::string Problems();

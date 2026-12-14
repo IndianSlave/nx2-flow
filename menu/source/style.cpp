@@ -743,6 +743,8 @@ bool ParseStyle(const std::string& text, Style& out) {
                         b.text = br.Str("text");
                         b.text_size = std::clamp(static_cast<float>(br.Num("textSize", 16)), 8.0f, 64.0f);
                         b.shadow = br.Bool("shadow", true);
+                        b.active_background = br.Color("activeBackground", 0u);
+                        b.active_color = br.Color("activeColor", 0u);
                         out.buttons.push_back(std::move(b));
                     }
                     JS_FreeValue(ctx, e);
@@ -829,6 +831,45 @@ bool ParseStyle(const std::string& text, Style& out) {
             JS_FreeValue(ctx, la);
         } else {
             JS_FreeValue(ctx, la);
+        }
+        if (JSValue me = r.Get("media"); JS_IsObject(me)) {
+            const Reader m{ctx, me};
+            StyleMedia& M = out.media;
+            M.enabled = m.Bool("enabled", true);
+            M.folder = m.Str("folder", M.folder);
+            while (M.folder.size() > 1 && M.folder.back() == '/') {
+                M.folder.pop_back();
+            }
+            if (JSValue ex = m.Get("extensions"); JS_IsArray(ex)) {
+                int64_t n = 0;
+                JS_GetLength(ctx, ex, &n);
+                M.extensions.clear();
+                for (int64_t k = 0; k < n && k < 16; ++k) {
+                    JSValue e = JS_GetPropertyUint32(ctx, ex, static_cast<uint32_t>(k));
+                    if (const char* s = JS_IsString(e) ? JS_ToCString(ctx, e) : nullptr) {
+                        std::string x = s;
+                        JS_FreeCString(ctx, s);
+                        if (!x.empty() && x[0] == '.') {
+                            x.erase(0, 1);
+                        }
+                        for (char& ch : x) {
+                            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        }
+                        if (!x.empty()) {
+                            M.extensions.push_back(x);
+                        }
+                    }
+                    JS_FreeValue(ctx, e);
+                }
+                JS_FreeValue(ctx, ex);
+            } else {
+                JS_FreeValue(ctx, ex);
+            }
+            JS_FreeValue(ctx, me);
+        } else if (JS_IsBool(me)) {
+            out.media.enabled = JS_ToBool(ctx, me) != 0;
+        } else {
+            JS_FreeValue(ctx, me);
         }
         if (JSValue cursor = r.Get("cursor"); JS_IsObject(cursor)) {
             const Reader c{ctx, cursor};

@@ -964,6 +964,26 @@ int main(int argc, char** argv) {
         scripts.Shot("91-intro-coverflow");
         scripts.Press(Key('b'), 30);
     }
+    // Media: Front's tabs reached with Up, its Media tab pressed with A (its movies, each by a picture of it and its name), the
+    // next movie, then one played (its controls, a jump ahead, paused), and its Games tab again
+    {
+        scripts.Press(Key('b'), 2, 30); // (the case Coverflow brought forward, put back)
+        scripts.app.UseStyleNamed("front");
+        scripts.Press({}, 40);
+        scripts.Act("media", 60);
+        scripts.Shot("94a-media-movies");
+        scripts.Press(Key('R'), 40);
+        scripts.Shot("94b-media-next");
+        scripts.Press(Key('a'), 30);
+        scripts.Shot("95-player");
+        scripts.Press(Key('R'), 15);
+        scripts.Shot("95a-player-jump");
+        scripts.Press(Key('a'), 30);
+        scripts.Shot("95b-player-paused");
+        scripts.Press(Key('b'), 30);
+        scripts.Act("games", 40);
+        scripts.Shot("94c-media-games-again");
+    }
     // a folder made on an empty place of Glass, then a game carried onto it (A held, then A on the folder)
     {
         scripts.app.UseStyleNamed("glass");

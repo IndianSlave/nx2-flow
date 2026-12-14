@@ -293,6 +293,10 @@ void Bind(const Image& img) {
         if (it != g_textures.end()) {
             it->second.used = g_frame;
             glBindTexture(GL_TEXTURE_2D, it->second.id);
+            if (img.gpu_stale) {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, img.w, img.h, GL_RGBA, GL_UNSIGNED_BYTE, img.px.data());
+                img.gpu_stale = false;
+            }
             return;
         }
     }
@@ -307,6 +311,7 @@ void Bind(const Image& img) {
     t.used = g_frame;
     img.gpu_id = g_next_id++;
     g_textures.emplace(img.gpu_id, t);
+    img.gpu_stale = false;
 }
 
 class Sink final : public GpuSink {

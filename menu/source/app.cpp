@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 
 #include "covers.h"
+#include "media.h"
 #include "platform.h"
 #include "transfer.h"
 
@@ -695,6 +696,8 @@ void App::SaveSettings() {
 }
 
 void App::Finish() {
+    Media::Close();
+    Media::StopPictures();
     StopUsbScan();
     if (settings_changed) {
         SaveSettings();
@@ -1229,7 +1232,9 @@ std::string App::ViewKey() const {
 
 void App::BuildView(const std::string& keep) {
     games.clear();
-    if (views.empty()) {
+    if (media_on) {
+        FillMovies();
+    } else if (views.empty()) {
         games = library;
     } else {
         const ViewDef& v = views[view];
@@ -1375,7 +1380,7 @@ Request App::Update(const Input& in, float dt) {
         }
     } watch{*this, in, update_depth == 0 ? SoundNow() : SoundState{}};
     ++update_depth;
-    if (update_depth == 1 && !styles.empty() && !CurStyle().music_per_game.empty()) {
+    if (update_depth == 1 && mode != Mode::Player && !styles.empty() && !CurStyle().music_per_game.empty()) {
         // (a style with each game's own music: changed once the selection has stayed a moment)
         const std::string now = Selected() ? Selected()->path : std::string{};
         music_wait = now == music_for ? 0.0f : music_wait + dt;
@@ -1409,6 +1414,10 @@ Request App::UpdateInner(const Input& in, float dt) {
             return {};
         }
         return Update(as, 0.0f);
+    }
+    if (mode == Mode::Player) {
+        UpdatePlayer(in); // (a movie playing: its own keys, its own taps)
+        return {};
     }
     if (in.touch || touch_was) {
         if (Request r = UpdateTouch(in); r.kind != Request::Kind::None) {
@@ -1549,6 +1558,8 @@ Request App::UpdateInner(const Input& in, float dt) {
         return UpdateZoom(in);
     case Mode::Launch:
         return UpdateLaunch(in);
+    case Mode::Player:
+        break; // (UpdatePlayer, above)
     case Mode::Advanced:
         UpdateAdvanced(in);
         break;
@@ -1648,6 +1659,10 @@ Request App::UpdateShelf(const Input& in) {
     if (in.lstick || in.rstick) {
         StepStyle(1); // (a stick pressed in: the next style)
         Notice(std::string{"Style: "} + CurStyle().name);
+        return {};
+    }
+    if ((in.l || in.r) && media_on) {
+        ShowMedia(false); // (the movies: L and R back to the games, and their views)
         return {};
     }
     if (in.l || in.r) {
@@ -5848,7 +5863,9 @@ void App::UpdateTransfer(const Input& in, float dt) {
 
 void App::Draw(Canvas& c) {
     hits.clear();
-    if (mode == Mode::Transfer) {
+    if (mode == Mode::Player) {
+        DrawPlayer(c);
+    } else if (mode == Mode::Transfer) {
         // (no shelf behind this one: drawing it would take time from the threads at work)
         DrawBackdrop(c);
         DrawTransfer(c);
@@ -5973,13 +5990,16 @@ void App::DrawShelfScreen(Canvas& c) {
     const int floor = static_cast<int>(ShelfFloorY(shelf));
     Style* look = styles.empty() ? nullptr : &CurStyle();
     std::shared_ptr<const Covers::Art> hero; // (the selected game's cover, for a style's background)
-    if (look && count > 0 && covers_shown) {
+    if (look && count > 0 && covers_shown && games[selected].form != Game::Form::Movie) {
         int one = 1;
         hero = Covers::Get(games[selected], one);
     }
     StyleSelected sel;
     if (count > 0) {
         sel.cover = hero ? &hero->image : nullptr;
+        if (const auto pic = movie_pics.find(games[selected].path); games[selected].form == Game::Form::Movie && pic != movie_pics.end()) {
+            sel.cover = &pic->second; // (a movie: its picture, whole)
+        }
         sel.id = games[selected].id;
         sel.name = games[selected].title;
     }
@@ -6271,7 +6291,10 @@ void App::DrawShelfScreen(Canvas& c) {
                 const float rw = b.ring_width;
                 FillRoundRectShaded(c, b.x - hw - rw, b.y - hh - rw, bw + 2 * rw, bh + 2 * rw, r + rw, b.ring, b.ring);
             }
-            FillRoundRectShaded(c, b.x - hw, b.y - hh, bw, bh, r, b.background, b.background);
+            const bool tab_on = (b.action == "media" && media_on) || (b.action == "games" && !media_on);
+            const u32 b_back = tab_on && b.active_background ? b.active_background : b.background;
+            const u32 b_color = tab_on && b.active_color ? b.active_color : b.color;
+            FillRoundRectShaded(c, b.x - hw, b.y - hh, bw, bh, r, b_back, b_back);
             if (const Image* img = StylePicture(*look, b.file, b.img, b.loaded)) {
                 const float in = b.size * 0.14f;
                 if (GpuSink* gpu = GpuFor(c)) {
@@ -6283,7 +6306,7 @@ void App::DrawShelfScreen(Canvas& c) {
                 const bool words = !b.text.empty();
                 for (const auto& ic : kIcons) {
                     if (b.icon == ic.name) {
-                        DrawIcon(c, ic.icon, b.x, words ? b.y - b.size * 0.12f : b.y, b.size * (words ? 0.40f : 0.56f), b.color);
+                        DrawIcon(c, ic.icon, b.x, words ? b.y - b.size * 0.12f : b.y, b.size * (words ? 0.40f : 0.56f), b_color);
                     }
                 }
             }
@@ -6292,7 +6315,7 @@ void App::DrawShelfScreen(Canvas& c) {
                 const int ts = static_cast<int>(b.text_size);
                 const bool under = (!b.icon.empty() || !b.file.empty()) && bw <= bh * 1.5f;
                 font.Draw(c, static_cast<int>(b.x) - font.Measure(said, ts) / 2,
-                          static_cast<int>(under ? b.y + bh * 0.32f : b.y + ts * 0.36f), said, ts, b.color);
+                          static_cast<int>(under ? b.y + bh * 0.32f : b.y + ts * 0.36f), said, ts, b_color);
             }
             if (const std::string key = b.hint && Labels() ? KeyFor(b.action) : std::string{}; !key.empty()) {
                 // (the pad's button that does its work, on a small badge)
@@ -6371,6 +6394,17 @@ void App::DrawShelfScreen(Canvas& c) {
 
 ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held) {
     ShelfItem item;
+    if (game.form == Game::Form::Movie) {
+        // (a movie: its picture, cut square, as its icon; its name)
+        MovieArt(game, budget);
+        if (!game.icon.empty()) {
+            item.icon = &game.icon;
+            item.icon_size = game.icon_size;
+        }
+        item.title = game.title;
+        item.back_text = {game.file, HumanSize(game.size)};
+        return item;
+    }
     if (covers_shown) {
         if (auto art = Covers::Get(game, budget)) {
             item.cover = &art->image;
@@ -6419,6 +6453,9 @@ bool App::ZoomStyle() const {
 }
 
 Request App::ChooseGame(Game& game) {
+    if (game.form == Game::Form::Movie) {
+        return OpenPlayer(game);
+    }
     if ((!game.IsGame() && game.form != Game::Form::Installed) || !game.error.empty()) {
         return StartGame(game); // (a folder opened, a program started, a game that can't be: said)
     }
@@ -7402,12 +7439,18 @@ Request App::DoAction(const std::string& action) {
         }
         return {};
     }
+    if (action == "media" || action == "games") {
+        ShowMedia(action == "media");
+        return {};
+    }
     Game* game = Selected();
     if (action == "play") {
         return game ? ChooseGame(*game) : Request{};
     }
     if (action == "flip") {
         flipped = !flipped;
+    } else if (action == "options" && game && game->form == Game::Form::Movie) {
+        Notice(game->file + "   " + HumanSize(game->size));
     } else if (action == "options") {
         if (game && (game->IsGame() || game->form == Game::Form::Installed)) {
             OpenSheet();
@@ -7630,6 +7673,8 @@ std::string App::StyleWords(const std::string& text) const {
             out += pct >= 0 ? std::to_string(pct) + "%" : std::string{};
         } else if (key == "count") {
             out += std::to_string(games.size());
+        } else if (key == "items") {
+            out += media_on ? (games.size() == 1 ? "movie" : "movies") : (games.size() == 1 ? "game" : "games");
         } else if (key == "index") {
             out += std::to_string(selected + 1);
         } else if (key == "style" && !styles.empty()) {
@@ -7947,7 +7992,10 @@ void App::UseStyle(int index) {
     script.Unload();
     slots_for.clear(); // (an arranged style's places: made again for it)
     carry = -1;
-    if (!library.empty()) {
+    if (media_on && !styles[style].media.enabled) {
+        media_on = false; // (a style without movies: the games again)
+        BuildView(media_keep);
+    } else if (!library.empty() || media_on) {
         // (a style that shows folders, or one that doesn't: the view made again)
         const std::string keep = Selected() ? Selected()->path : std::string{};
         BuildView(keep);
@@ -9412,6 +9460,341 @@ bool App::SelectRow(std::string_view label) {
     }
     default:
         return false;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Media: a style's movies (style.json's "media") in place of its games, and the player
+
+namespace {
+constexpr const char* kMovieResume = "/nx2-flow/cache/movies/resume.txt"; // (where each movie was left: its file's name=seconds)
+
+std::string MovieClock(double seconds) {
+    const long t = static_cast<long>(std::max(0.0, seconds));
+    char buf[32];
+    if (t >= 3600) {
+        std::snprintf(buf, sizeof buf, "%ld:%02ld:%02ld", t / 3600, t / 60 % 60, t % 60);
+    } else {
+        std::snprintf(buf, sizeof buf, "%ld:%02ld", t / 60, t % 60);
+    }
+    return buf;
+}
+
+std::string ResumeKey(const std::string& path) {
+    std::string key = path.substr(path.rfind('/') + 1);
+    for (char& ch : key) {
+        if (ch == '=' || ch == '\n' || ch == '\r') {
+            ch = '_';
+        }
+    }
+    return key;
+}
+} // namespace
+
+bool App::MediaStyle() const {
+    return !styles.empty() && styles[style].media.enabled;
+}
+
+void App::FillMovies() {
+    if (!MediaStyle()) {
+        return;
+    }
+    const StyleMedia& m = styles[style].media;
+    const std::vector<std::string> paths = Media::List(m.folder, m.extensions);
+    for (const std::string& p : paths) {
+        Game g;
+        g.form = Game::Form::Movie;
+        g.path = p;
+        g.file = p.substr(p.rfind('/') + 1);
+        g.title = Media::Name(p);
+        struct stat st {};
+        if (stat(OnCard(p).c_str(), &st) == 0) {
+            g.size = static_cast<std::uint64_t>(st.st_size);
+        }
+        if (const auto pic = movie_pics.find(p); pic != movie_pics.end()) {
+            g.icon_tried = false; // (its icon made again from the picture already read: MovieArt)
+        }
+        games.push_back(std::move(g));
+    }
+    Media::Want(paths); // (their pictures, the ones not made yet, on a thread of their own)
+}
+
+void App::ShowMedia(bool on) {
+    if (on && !MediaStyle()) {
+        Notice("This style has no Media section");
+        return;
+    }
+    if (on == media_on) {
+        return;
+    }
+    const std::string was = Selected() ? Selected()->path : std::string{};
+    (on ? media_keep : movie_keep) = was;
+    media_on = on;
+    open_group.clear();
+    carry = -1;
+    BuildView(on ? movie_keep : media_keep);
+    if (on) {
+        Notice(games.empty() ? "No movies in " + styles[style].media.folder + " (mp4 or mkv)"
+                             : Count(games.size(), "movie", "movies"));
+    }
+}
+
+void App::MovieArt(Game& game, int& budget) {
+    if (game.icon_tried || game.form != Game::Form::Movie) {
+        return;
+    }
+    auto pic = movie_pics.find(game.path);
+    if (pic == movie_pics.end()) {
+        // (not read yet: looked for now and then, while its thread makes it)
+        float& looked = movie_looked[game.path];
+        if (budget <= 0 || (looked != 0.0f && time - looked < 1.0f)) {
+            return;
+        }
+        --budget;
+        looked = time + 0.001f;
+        Image img;
+        if (!Media::Picture(game.path, img) || img.Empty()) {
+            return;
+        }
+        pic = movie_pics.emplace(game.path, std::move(img)).first;
+    }
+    // its icon: the middle of its picture, square, at most 256 a side
+    const Image& img = pic->second;
+    const int side = std::min(img.w, img.h), size = std::min(side, 256);
+    const int x0 = (img.w - side) / 2, y0 = (img.h - side) / 2;
+    game.icon.resize(static_cast<std::size_t>(size) * size);
+    for (int y = 0; y < size; ++y) {
+        const int sy = y0 + y * side / size;
+        for (int x = 0; x < size; ++x) {
+            game.icon[static_cast<std::size_t>(y) * size + x] = img.px[static_cast<std::size_t>(sy) * img.w + x0 + x * side / size];
+        }
+    }
+    game.icon_size = size;
+    game.icon_tried = true;
+}
+
+Request App::OpenPlayer(Game& game) {
+    double from = 0.0;
+    const Settings resume = ReadSettings(kMovieResume);
+    if (const auto it = resume.find(ResumeKey(game.path)); it != resume.end()) {
+        from = std::atof(it->second.c_str());
+    }
+    Sound::Music(std::string{}, 0.0f, false); // (the style's music: quiet while a movie plays)
+    std::string why;
+    if (!Media::Open(game.path, from, why)) {
+        Notice("Can't play " + game.title + ": " + why, true);
+        ApplySound();
+        return {};
+    }
+    mode = Mode::Player;
+    notice_left = 0.0f; // (a note of the shelf's: not over the movie)
+    movie_title = game.title;
+    movie_path = game.path;
+    movie_frame = {};
+    movie_bar = 4.0f;
+    movie_info = false;
+    movie_touch = false;
+    movie_jump_left = 0.0f;
+    movie_note = from > 1.0 ? "Resumed at " + MovieClock(from) + " (Y: from the start)" : std::string{};
+    movie_note_left = movie_note.empty() ? 0.0f : 5.0f;
+    return {};
+}
+
+void App::ClosePlayer(bool ended) {
+    const Media::State s = Media::Look();
+    // (where it was left, to go on from there next time; not when it ended, nor near its start or its end)
+    Settings resume = ReadSettings(kMovieResume);
+    const std::string key = ResumeKey(movie_path);
+    const bool keep = !ended && s.position > 30.0 && (s.duration <= 0.0 || s.position < s.duration - 60.0);
+    if (keep || resume.count(key)) {
+        if (keep) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.1f", s.position);
+            resume[key] = buf;
+        } else {
+            resume.erase(key);
+        }
+        MakeFolders("/nx2-flow/cache/movies");
+        WriteSettings(kMovieResume, resume);
+    }
+    Media::Close();
+    movie_frame = {};
+    mode = Mode::Shelf;
+    ApplySound();
+}
+
+void App::UpdatePlayer(const Input& in) {
+    const Media::State s = Media::Look();
+    movie_bar = std::max(0.0f, movie_bar - last_dt);
+    movie_note_left = std::max(0.0f, movie_note_left - last_dt);
+    movie_jump_left = std::max(0.0f, movie_jump_left - last_dt);
+    if (!s.open || s.ended || in.b || in.right_click) {
+        if (!s.error.empty()) {
+            Notice("Playback stopped: " + s.error, true);
+        }
+        ClosePlayer(s.ended);
+        return;
+    }
+    const auto jump = [&](double by) {
+        Media::Seek(s.position + by);
+        movie_jump = by;
+        movie_jump_left = 1.2f;
+        movie_bar = 4.0f;
+    };
+    if (in.a || in.plus) {
+        Media::Pause(!s.paused);
+    }
+    if (in.left || in.right) {
+        jump(in.right ? 10.0 : -10.0);
+    }
+    if (in.up || in.down) {
+        jump(in.up ? 60.0 : -60.0);
+    }
+    if (in.l || in.r || in.zl || in.zr) {
+        jump(in.r || in.zr ? 300.0 : -300.0);
+    }
+    if (in.y) {
+        Media::Seek(0.0);
+        movie_note_left = 0.0f;
+        movie_bar = 4.0f;
+    }
+    if (in.x || in.minus) {
+        movie_info = !movie_info;
+    }
+    if (in.a || in.plus || in.x || in.minus || in.wheel) {
+        movie_bar = 4.0f;
+    }
+    if (in.wheel) {
+        jump(in.wheel > 0 ? 10.0 : -10.0);
+    }
+    // a tap (or a click): on the controls, what they do; elsewhere, the controls shown or hidden
+    bool tapped = false;
+    int tx = 0, ty = 0;
+    if (in.touch) {
+        movie_touch = true;
+        movie_tx = in.tx, movie_ty = in.ty;
+    } else if (movie_touch) {
+        movie_touch = false;
+        tapped = true;
+        tx = movie_tx, ty = movie_ty;
+    }
+    if (in.click) {
+        tapped = true;
+        tx = pointer_x, ty = pointer_y;
+    }
+    if (!tapped) {
+        return;
+    }
+    if (movie_bar <= 0.0f && !s.paused) {
+        movie_bar = 4.0f;
+        return;
+    }
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (tx < it->x0 || tx > it->x1 || ty < it->y0 || ty > it->y1) {
+            continue;
+        }
+        movie_bar = 4.0f;
+        if (it->action == "movie_seek" && s.duration > 0.0) {
+            Media::Seek(s.duration * std::clamp((tx - it->x0) / std::max(1.0f, it->x1 - it->x0), 0.0f, 1.0f));
+        } else if (it->action == "movie_play") {
+            Media::Pause(!s.paused);
+        } else if (it->action == "movie_back") {
+            jump(-10.0);
+        } else if (it->action == "movie_ahead") {
+            jump(10.0);
+        } else if (it->action == "movie_close") {
+            ClosePlayer(false);
+        }
+        return;
+    }
+    movie_bar = 0.0f; // (beside the controls: they go)
+}
+
+void App::DrawPlayer(Canvas& c) {
+    const int W = c.Width(), H = c.Height();
+    const Media::State s = Media::Look();
+    Media::Frame(movie_frame);
+    FillGradientV(c, 0, 0, W, H, 0xFF000000u, 0xFF000000u);
+    if (!movie_frame.Empty()) {
+        DrawFitted(c, movie_frame, 0.0f, 0.0f, static_cast<float>(W), static_cast<float>(H), 1.0f, false);
+    } else {
+        const char* wait = "Loading...";
+        font.Draw(c, (W - font.Measure(wait, 24)) / 2, H / 2 + 8, wait, 24, 0xFFB0B0B0u);
+    }
+    const u32 white = 0xFFFFFFFFu, dim = 0xFFC8CCD2u;
+    if (movie_jump_left > 0.0f) {
+        // (the jump just made, large, on its side)
+        const std::string said = std::string{movie_jump > 0 ? "+" : "-"} + MovieClock(std::abs(movie_jump));
+        const int x = movie_jump > 0 ? W * 3 / 4 : W / 4;
+        const u8 a = static_cast<u8>(std::min(1.0f, movie_jump_left / 0.3f) * 255);
+        c.FillRoundRect(x - 80, H / 2 - 40, 160, 64, 32, WithAlpha(0x000000u, static_cast<u8>(a * 0x90 / 255)));
+        font.Draw(c, x - font.Measure(said, 30) / 2, H / 2 + 3, said, 30, WithAlpha(white, a));
+    }
+    if (s.paused && movie_bar <= 0.0f) {
+        movie_bar = 0.01f; // (paused: the controls stay)
+    }
+    const bool shown = movie_bar > 0.0f || s.paused;
+    if (!shown) {
+        return;
+    }
+    const float fade = s.paused ? 1.0f : std::min(1.0f, movie_bar / 0.4f);
+    const auto A = [&](u32 col) { return WithAlpha(col, static_cast<u8>(((col >> 24) & 0xFF) * fade)); };
+    // the top: its name, and what it is
+    ShadeV(c, 0, 0, W, 120, A(0xB8000000u), 0x00000000u);
+    font.Draw(c, 48, 56, font.Truncate(movie_title, 28, W - 220), 28, A(white));
+    if (movie_info && !s.about.empty()) {
+        font.Draw(c, 48, 86, s.about + (s.sound ? std::string{} : std::string{"  (no sound)"}), 16, A(dim));
+    } else if (movie_note_left > 0.0f) {
+        font.Draw(c, 48, 86, movie_note, 16, A(dim));
+    }
+    {
+        const float bx = W - 60.0f, by = 46.0f;
+        FillDisc(c, bx, by, 24, A(0x40FFFFFFu));
+        DrawIcon(c, Icon::Back, bx, by, 24, A(white));
+        hits.push_back({bx - 28, by - 28, bx + 28, by + 28, -1, -1, "movie_close"});
+    }
+    // the bottom: where it is, its length, and the buttons
+    ShadeV(c, 0, H - 190, W, 190, 0x00000000u, A(0xD0000000u));
+    const int x0 = 64, x1 = W - 64, line_y = H - 122;
+    if (s.duration > 0.0) {
+        const float t = static_cast<float>(std::clamp(s.position / s.duration, 0.0, 1.0));
+        const int done = static_cast<int>((x1 - x0) * t);
+        c.FillRoundRect(x0, line_y - 3, x1 - x0, 6, 3, A(0x50FFFFFFu));
+        if (done > 0) {
+            c.FillRoundRect(x0, line_y - 3, std::max(6, done), 6, 3, A(white));
+        }
+        FillDisc(c, static_cast<float>(x0 + done), static_cast<float>(line_y), 9, A(white));
+        hits.push_back({static_cast<float>(x0), static_cast<float>(line_y - 18), static_cast<float>(x1), static_cast<float>(line_y + 18), -1, -1,
+                        "movie_seek"});
+        const std::string length = MovieClock(s.duration);
+        font.Draw(c, x1 - font.Measure(length, 18), line_y + 32, length, 18, A(dim));
+    }
+    font.Draw(c, x0, line_y + 32, MovieClock(s.position), 18, A(white));
+    const float row_y = static_cast<float>(H - 58);
+    const struct {
+        float dx;
+        const char* action;
+        float r;
+    } kButtons[] = {{-110.0f, "movie_back", 26.0f}, {0.0f, "movie_play", 34.0f}, {110.0f, "movie_ahead", 26.0f}};
+    for (const auto& b : kButtons) {
+        const float bx = W / 2.0f + b.dx;
+        FillDisc(c, bx, row_y, b.r, A(b.dx == 0.0f ? 0xE6FFFFFFu : 0x40FFFFFFu));
+        hits.push_back({bx - b.r - 6, row_y - b.r - 6, bx + b.r + 6, row_y + b.r + 6, -1, -1, b.action});
+        if (b.dx == 0.0f) {
+            if (s.paused) {
+                DrawIcon(c, Icon::Play, bx + 3, row_y, 30, A(0xFF15171Cu));
+            } else {
+                c.FillRoundRect(static_cast<int>(bx - 11), static_cast<int>(row_y - 13), 8, 26, 2, A(0xFF15171Cu));
+                c.FillRoundRect(static_cast<int>(bx + 3), static_cast<int>(row_y - 13), 8, 26, 2, A(0xFF15171Cu));
+            }
+        } else {
+            DrawIcon(c, b.dx < 0 ? Icon::Left : Icon::Right, bx, row_y - 5, 18, A(white));
+            font.Draw(c, static_cast<int>(bx) - font.Measure("10", 13) / 2, static_cast<int>(row_y + 17), "10", 13, A(white));
+        }
+    }
+    if (Labels()) {
+        const char* keys = "A Pause   Left Right 10 s   Up Down 1 min   L R 5 min   X Info   B Back";
+        font.Draw(c, x1 - font.Measure(keys, 14), H - 20, keys, 14, A(0xFF9AA0ACu));
     }
 }
 

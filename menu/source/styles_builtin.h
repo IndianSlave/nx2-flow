@@ -3213,20 +3213,6 @@ function layout(ctx) {
     "subtitle": false,
     "texts": [
       {
-        "text": "Games",
-        "x": 60,
-        "y": 52,
-        "size": 26,
-        "color": "#FFFFFF"
-      },
-      {
-        "text": "Media",
-        "x": 192,
-        "y": 52,
-        "size": 26,
-        "color": "#9AA0AC"
-      },
-      {
         "text": "{time12} {ampm}",
         "x": 1222,
         "y": 54,
@@ -3235,7 +3221,7 @@ function layout(ctx) {
         "align": "right"
       },
       {
-        "text": "{count} games",
+        "text": "{count} {items}",
         "x": 140,
         "y": 703,
         "size": 17,
@@ -3261,6 +3247,38 @@ function layout(ctx) {
     "x": "start_settings",
     "y": "options",
     "items": [
+      {
+        "action": "games",
+        "x": 98,
+        "y": 44,
+        "w": 112,
+        "h": 42,
+        "shape": "rounded",
+        "background": "#00000000",
+        "color": "#9AA0AC",
+        "activeBackground": "#FFFFFF1F",
+        "activeColor": "#FFFFFF",
+        "text": "Games",
+        "textSize": 26,
+        "hint": false,
+        "shadow": false
+      },
+      {
+        "action": "media",
+        "x": 228,
+        "y": 44,
+        "w": 112,
+        "h": 42,
+        "shape": "rounded",
+        "background": "#00000000",
+        "color": "#9AA0AC",
+        "activeBackground": "#FFFFFF1F",
+        "activeColor": "#FFFFFF",
+        "text": "Media",
+        "textSize": 26,
+        "hint": false,
+        "shadow": false
+      },
       {
         "action": "views",
         "x": 70,
@@ -3346,6 +3364,10 @@ function layout(ctx) {
   },
   "cursor": {
     "shape": "arrow"
+  },
+  "media": {
+    "folder": "/nx2-flow/movies",
+    "extensions": ["mp4", "mkv"]
   },
   "launch": {
     "screen": "intro",
