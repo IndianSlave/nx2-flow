@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Repack an uncompressed (or mixed raw/LZ4B) NUP v1 container into a streaming
+Repack an uncompressed (or mixed raw/Zstandard/LZ4B) NUP v1 container into a streaming
 block-compressed LZ4B (codec = 2, 64 KiB LZ4-HC blocks) NUP v1 container.
 
 Features:
@@ -20,12 +20,166 @@ import hashlib
 import os
 import struct
 import sys
+import re
 import time
 import lz4.block
+
+try:
+    import zstandard  # only needed for sources with Zstandard (codec = 1) files: pip install zstandard
+except ImportError:
+    zstandard = None
 
 NUP_HEADER_SIZE = 0x80
 BLOCK_SHIFT = 16
 BLOCK_SIZE = 1 << BLOCK_SHIFT  # 65536
+# A part of a split output: just under 4 GiB, for FAT32 cards.
+PART_SIZE_DEFAULT = (4 << 30) - (64 << 10)
+
+
+def find_parts(path: str) -> list[str]:
+    """The files a NUP is kept in: `Game.nup.000`/`.001`... (from 0 or 1, given the first part or `Game.nup` when only the
+    parts exist), else the one file itself."""
+    m = re.match(r"^(.*)\.(\d{2,3})$", path)
+    base = m.group(1) if m else path
+    if not m and os.path.exists(path):
+        return [path]
+    for width in ((len(m.group(2)),) if m else (3, 2)):
+        for start in (0, 1):
+            first = f"{base}.{start:0{width}d}"
+            if not os.path.exists(first):
+                continue
+            parts, k = [], start
+            while os.path.exists(f"{base}.{k:0{width}d}"):
+                parts.append(f"{base}.{k:0{width}d}")
+                k += 1
+            if len(parts) >= 2 or (m and path == first):
+                return parts
+    if os.path.exists(path):
+        return [path]
+    raise FileNotFoundError(path)
+
+
+class PartsFile:
+    """A NUP kept in parts, read as the one file they were (seek/read/tell, read-only)."""
+
+    def __init__(self, paths: list[str]):
+        self.paths = paths
+        self.files = [open(p, "rb") for p in paths]
+        self.starts = []
+        at = 0
+        for p in paths:
+            self.starts.append(at)
+            at += os.path.getsize(p)
+        self.size = at
+        self.pos = 0
+
+    def seek(self, pos: int, whence: int = 0):
+        self.pos = pos if whence == 0 else (self.pos + pos if whence == 1 else self.size + pos)
+        return self.pos
+
+    def tell(self) -> int:
+        return self.pos
+
+    def read(self, n: int = -1) -> bytes:
+        if n < 0:
+            n = self.size - self.pos
+        out = []
+        while n > 0 and self.pos < self.size:
+            k = len(self.starts) - 1
+            while self.starts[k] > self.pos:
+                k -= 1
+            f = self.files[k]
+            end = self.starts[k + 1] if k + 1 < len(self.starts) else self.size
+            f.seek(self.pos - self.starts[k])
+            chunk = f.read(min(n, end - self.pos))
+            if not chunk:
+                break
+            out.append(chunk)
+            self.pos += len(chunk)
+            n -= len(chunk)
+        return b"".join(out)
+
+    def close(self):
+        for f in self.files:
+            f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class ExtentReader:
+    """Reads `size` bytes of the source from `at` (sequentially)."""
+
+    def __init__(self, fin, at: int, size: int):
+        self.fin, self.at, self.left = fin, at, size
+
+    def read(self, n: int = -1) -> bytes:
+        if n < 0 or n > self.left:
+            n = self.left
+        if n <= 0:
+            return b""
+        self.fin.seek(self.at)
+        chunk = self.fin.read(n)
+        self.at += len(chunk)
+        self.left -= len(chunk)
+        return chunk
+
+
+class ExactReader:
+    """Wraps a stream whose read() may return less than asked: read(n) returns n bytes unless the stream ends."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def read(self, n: int) -> bytes:
+        out = []
+        while n > 0:
+            chunk = self.stream.read(n)
+            if not chunk:
+                break
+            out.append(chunk)
+            n -= len(chunk)
+        return b"".join(out)
+
+
+def file_source(fin, fe: dict):
+    """A function that opens a fresh sequential reader of the file's unpacked bytes (raw or Zstandard in the source)."""
+    if fe["codec"] == 0:
+        return lambda: ExtentReader(fin, fe["at"], fe["size"])
+    if fe["codec"] == 1:
+        if zstandard is None:
+            raise RuntimeError("the source has Zstandard (codec=1) files: install the zstandard module (pip install zstandard)")
+        dctx = zstandard.ZstdDecompressor(max_window_size=1 << 31)
+        return lambda: ExactReader(dctx.stream_reader(ExtentReader(fin, fe["at"], fe["kept"]), read_across_frames=True))
+    raise ValueError(f"no reader for codec={fe['codec']}")
+
+
+def split_output(path: str, part_size: int) -> list[str]:
+    """Cuts `path` into `path.000`, `path.001`, ... of part_size bytes, the last part first, so that only one part's
+    size of extra disk space is needed. Returns the parts."""
+    size = os.path.getsize(path)
+    if size <= part_size:
+        return [path]
+    count = (size + part_size - 1) // part_size
+    names = [f"{path}.{k:03d}" for k in range(count)]
+    with open(path, "r+b") as f:
+        for k in range(count - 1, 0, -1):
+            start = k * part_size
+            f.seek(start)
+            with open(names[k], "wb") as out:
+                left = size - start if k == count - 1 else part_size
+                while left > 0:
+                    chunk = f.read(min(16 << 20, left))
+                    if not chunk:
+                        raise IOError("short read while splitting the output")
+                    out.write(chunk)
+                    left -= len(chunk)
+            f.truncate(start)
+    os.replace(path, names[0])
+    return names
 
 
 def align16(v: int) -> int:
@@ -152,8 +306,11 @@ def compress_block(blk: bytes, level: int) -> bytes:
 
 
 def copy_raw(fin, src_at: int, size: int, fout) -> bytes:
+    return copy_stream(ExtentReader(fin, src_at, size), size, fout)
+
+
+def copy_stream(fin, size: int, fout) -> bytes:
     h = hashlib.sha256()
-    fin.seek(src_at)
     left = size
     buf_sz = 4 << 20
     while left > 0:
@@ -167,8 +324,7 @@ def copy_raw(fin, src_at: int, size: int, fout) -> bytes:
 
 
 def compress_file_streaming(
-    fin,
-    src_at: int,
+    open_src,
     size: int,
     fout,
     pool: concurrent.futures.ThreadPoolExecutor,
@@ -177,7 +333,7 @@ def compress_file_streaming(
     batch_blocks: int = 64,
 ) -> tuple[int, int, bytes]:
     """
-    Attempt streaming LZ4B compression of file at `src_at` (`size` bytes) into `fout`.
+    Attempt streaming LZ4B compression of a file (`size` unpacked bytes, read from a fresh `open_src()`) into `fout`.
     Returns (codec, extent_size, uncompressed_sha256).
     Falls back to raw (codec=0) if overall saving < min_saving_pct.
     """
@@ -192,7 +348,7 @@ def compress_file_streaming(
     cur = table_end
     h = hashlib.sha256()
 
-    fin.seek(src_at)
+    fin = open_src()
     remaining = size
     aborted_incompressible = False
     processed_raw = 0
@@ -231,7 +387,7 @@ def compress_file_streaming(
     if aborted_incompressible or cur > int(size * (1.0 - min_saving_pct / 100.0)):
         fout.seek(extent_start)
         fout.truncate(extent_start)
-        digest = copy_raw(fin, src_at, size, fout)
+        digest = copy_stream(open_src(), size, fout)
         return 0, size, digest
 
     assert len(offsets) == nblocks + 1
@@ -252,7 +408,9 @@ def compress_nup(src_path: str, dst_path: str, level: int, min_size: int, min_sa
     print(f"Output : {dst_path}")
     print(f"Config : LZ4B 64 KiB, LZ4-HC level={level}, min_size={min_size}, min_saving={min_saving}%, workers={workers}")
 
-    with open(src_path, "rb") as fin:
+    with PartsFile(find_parts(src_path)) as fin:
+        if len(fin.paths) > 1:
+            print(f"Parts  : {len(fin.paths)} ({fin.paths[0]} ... {fin.paths[-1]})")
         info = parse_nup(fin)
         pkgs = info["pkgs"]
         files = info["files"]
@@ -299,9 +457,9 @@ def compress_nup(src_path: str, dst_path: str, level: int, min_size: int, min_sa
             last_report = time.time()
 
             for idx, fe in enumerate(files):
-                if fe["codec"] not in (0, 2):
+                if fe["codec"] not in (0, 1, 2):
                     raise ValueError(
-                        f"File #{idx} ({fe['name']}) has codec={fe['codec']}; expected codec=0 or codec=2 source NUP"
+                        f"File #{idx} ({fe['name']}) has codec={fe['codec']}; expected codec=0, 1 (Zstandard) or 2 (LZ4B)"
                     )
 
                 sz = fe["size"]
@@ -332,11 +490,16 @@ def compress_nup(src_path: str, dst_path: str, level: int, min_size: int, min_sa
                         copy_raw(fin, fe["at"], fe["kept"], fout)
                         codec, kept, digest = 2, fe["kept"], fe["hash"]
                     elif is_exefs or sz < min_size:
-                        digest = copy_raw(fin, fe["at"], sz, fout)
+                        # (a Zstandard file is unpacked to raw here: the loader unpacks a Zstandard file whole in its memory,
+                        # which a large one doesn't fit)
+                        digest = copy_stream(file_source(fin, fe)(), sz, fout)
                         codec, kept = 0, sz
                     else:
+                        if fe["codec"] == 1:
+                            print(f"  file #{idx} ({fe['name']}): Zstandard, {fe['kept'] / (1 << 20):.0f} MiB -> "
+                                  f"{sz / (1 << 20):.0f} MiB unpacked, repacked as LZ4B", flush=True)
                         codec, kept, digest = compress_file_streaming(
-                            fin, fe["at"], sz, fout, pool, level, min_saving
+                            file_source(fin, fe), sz, fout, pool, level, min_saving
                         )
 
                     if digest != fe["hash"]:
@@ -400,7 +563,7 @@ def compress_nup(src_path: str, dst_path: str, level: int, min_size: int, min_sa
             fout.write(sb)
 
     dt = time.time() - t0
-    src_sz = os.path.getsize(src_path)
+    src_sz = sum(os.path.getsize(p) for p in find_parts(src_path))
     dst_sz = os.path.getsize(dst_path)
     print(f"\nDONE in {dt:.1f}s!")
     print(f"  Source size : {src_sz:,} bytes ({src_sz / (1 << 30):.3f} GiB)")
@@ -413,8 +576,8 @@ def compress_nup(src_path: str, dst_path: str, level: int, min_size: int, min_sa
 def verify_nup(nup_path: str):
     t0 = time.time()
     print(f"Verifying NUP: {nup_path}")
-    file_size = os.path.getsize(nup_path)
-    with open(nup_path, "rb") as f:
+    with PartsFile(find_parts(nup_path)) as f:
+        file_size = f.size
         sb = f.read(NUP_HEADER_SIZE)
         assert len(sb) == NUP_HEADER_SIZE and sb[:4] == b"NUP\x01", "Bad superblock"
         header_size, header_version = struct.unpack_from("<HH", sb, 0x04)
@@ -460,6 +623,15 @@ def verify_nup(nup_path: str):
                 while left > 0:
                     c = f.read(min(4 << 20, left))
                     assert len(c) > 0
+                    h.update(c)
+                    left -= len(c)
+                raw_ok += 1
+            elif codec == 1:
+                rd = file_source(f, fe)()
+                left = sz
+                while left > 0:
+                    c = rd.read(min(4 << 20, left))
+                    assert len(c) > 0, f"Zstandard file #{idx} ends early"
                     h.update(c)
                     left -= len(c)
                 raw_ok += 1
@@ -516,6 +688,9 @@ def main():
     ap.add_argument("--workers", type=int, default=max(1, os.cpu_count() or 4), help="Parallel compression threads")
     ap.add_argument("--verify", action="store_true", help="Verify output .nup after packing")
     ap.add_argument("--verify-only", action="store_true", help="Only verify `src` without repacking")
+    ap.add_argument("--split", action="store_true",
+                    help="Cut the output in parts of just under 4 GiB (dst.000, dst.001, ...) for a FAT32 card")
+    ap.add_argument("--part-mb", type=int, default=0, help="Part size in MiB with --split (default: just under 4 GiB)")
     args = ap.parse_args()
 
     if args.verify_only:
@@ -528,6 +703,12 @@ def main():
     compress_nup(args.src, args.dst, args.level, args.min_size, args.min_saving, args.workers)
     if args.verify:
         verify_nup(args.dst)
+    if args.split:
+        part = (args.part_mb << 20) if args.part_mb > 0 else PART_SIZE_DEFAULT
+        if part >= 1 << 32:
+            ap.error("--part-mb must be under 4096 for a FAT32 card")
+        parts = split_output(args.dst, part)
+        print(f"Split  : {len(parts)} part(s): " + ", ".join(os.path.basename(p) for p in parts))
 
 
 if __name__ == "__main__":
