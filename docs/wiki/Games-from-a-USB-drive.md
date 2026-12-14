@@ -21,7 +21,7 @@ Games from a computer over the network work the same way: see [Games from a PC](
 | nx2-flow | **0.7.0** or later. |
 | kaiHEN | **The nx2 fork's kaiHEN files, both of them** (below). Without them a USB drive can't be chosen. |
 | A USB drive | FAT32 or exFAT (with or without a partition table; its first partition is read). The faster the better: see [speeds](#how-fast-it-has-to-be). |
-| Games | **Game folders**: each with its `exefs/` and its `romfs.bin`. NUP, NSP and XCI files are not read from a drive. |
+| Games | For LayeredFS, **game folders**: each with its `exefs/` and its `romfs.bin`. For the game loader, NUP, NSP and XCI files as they are ([below](#files-on-the-drive-080)). |
 
 ### The nx2 fork's kaiHEN files (needed)
 
