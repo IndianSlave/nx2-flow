@@ -499,6 +499,7 @@ int main(int argc, char **argv) {
                 u64 there = 0;
                 if (R_SUCCEEDED(svcGetInfo(&there, 16, CUR_PROCESS_HANDLE, 0))) {
                     const u64 made_for = (u64)NX2_GAME_SYSRES_KB << 10;
+                    nx2_vam_none = !there;
                     if (!there && made_for) vam_auto = 1;  // (the pool is taken for it, below, unless <folder>/vam says otherwise)
                     nx2_log("[nx2] memory the system keeps for a program's own mappings (\"system resource\"): the title this was started over has %u MB; the game was made for %u MB%s\n",
                             there >> 20, made_for >> 20,

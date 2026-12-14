@@ -53,6 +53,11 @@ void nx2_heap_pool(u64 mb) {
     if (got) nx2_log("[vam] the game is told of %u MB of heap now, the pool's %u MB less\n", heap_max >> 20, got >> 20);
 }
 
+u64 nx2_heap_left(void) {  // (vam.c)
+    const u64 all = heap_max + compat_block(), now = heap_now;
+    return all > now ? all - now : 0;
+}
+
 static u32 counts[0xC0];
 
 #ifdef NX2_LOADER
@@ -1484,7 +1489,9 @@ int nx2_svc(u64 *r, u32 n) {
             // (Memory in use counts the heap the game has set, as on its console: nn::os::QueryMemoryInfo takes the heap from it
             // to find the program's size, and with the program alone said to be in use after the game had set a heap of 7242 MB,
             // that came out below nothing and the same game ended itself at the same check; log, 2026-11-26.)
-            r[0] = 0, r[1] = program + (type == 6 || type == 21 ? heap_max : heap_now);
+            // (With the Switch 2's code for Switch games, that heap has the code's own block in it, set before the game's main: without
+            // the block in the total, a game was told that much less was free than there is; 2026-12-14.)
+            r[0] = 0, r[1] = program + (type == 6 || type == 21 ? heap_max + compat_block() : heap_now);
             return 1;
         }
 #endif

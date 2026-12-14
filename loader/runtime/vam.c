@@ -23,6 +23,7 @@
 enum { VAM_MAX = 8192, VAM_ALIGN = 0x10000 };
 
 int nx2_vam;          // the pool is in use (<folder>/vam)
+int nx2_vam_none;     // the title this was started over has no system resource (main.c), pool or not
 static u64 pool_base, pool_size;
 static struct {
     u64 at, size;     // a region: where it is in the pool, how large (rounded to VAM_ALIGN)
@@ -134,6 +135,43 @@ static u32 free_pages(u64 address, u64 size) {
 
 static bool enabled(void) { return true; }
 
+// nn::mem::StandardAllocator::Initialize with no address asks the SDK's allocator to reserve its own, which it does inside the SDK,
+// past the calls answered above: the SDK found no such memory there and ended the program at the game's start (Unity's nninitStartup,
+// which asks IsVirtualAddressMemoryEnabled first, and an engine that doesn't ask; 2026-12-14). It is given a block of the heap instead, as that same start does on a
+// title where the answer is no: nn::os::SetMemoryHeapSize, then AllocateMemoryBlock. Once: another such allocator has the pool's.
+static void (*real_standard)(void *, void *, u64);
+static void (*real_standard_cache)(void *, void *, u64, int);
+static u32 (*real_heap_size)(u64);
+static u32 (*real_heap_block)(u64 *, u64);
+static void *standard_memory(u64 *size) {
+    static u32 asked;
+    u64 at = 0;
+    if (!__atomic_exchange_n(&asked, 1, __ATOMIC_ACQ_REL) && real_heap_size && real_heap_block) {
+        const u64 left = nx2_heap_left(), all = (*size < left ? *size : left) & ~0x1FFFFFull;
+        const u32 ra = real_heap_size(all), rb = ra ? ra : real_heap_block(&at, all);
+        nx2_log("[vam] StandardAllocator of %u MB with no address: a block of the game's heap, %x (%x, %x)\n", all >> 20, at, (u64)ra, (u64)rb);
+        if (!rb && at) {
+            *size = all;
+            return (void *)at;
+        }
+    }
+    at = 0;
+    if (!nx2_vam) return NULL;  // (as the SDK would have it)
+    u64 some = *size < pool_size ? *size : pool_size / 2;
+    while (some >= (1ull << 20) && allocate_region(&at, some)) some >>= 1;
+    *size = some;
+    nx2_log("[vam] StandardAllocator with no address: %u MB of the pool, %x\n", *size >> 20, at);
+    return (void *)at;
+}
+static void standard(void *self, void *at, u64 size) {
+    if (!at) at = standard_memory(&size);
+    real_standard(self, at, size);
+}
+static void standard_cache(void *self, void *at, u64 size, int cache) {
+    if (!at) at = standard_memory(&size);
+    real_standard_cache(self, at, size, cache & 1);
+}
+
 typedef struct {
     u64 assigned, used;
 } usage_t;
@@ -143,7 +181,7 @@ static usage_t usage(void) {
 }
 
 void *nx2_vam_override(const char *name) {
-    if (!nx2_vam) return NULL;
+    if (!nx2_vam && !nx2_vam_none) return NULL;
     static const struct {
         const char *name;
         void *with;
@@ -153,12 +191,27 @@ void *nx2_vam_override(const char *name) {
         {"_ZN2nn2os19AllocateMemoryPagesEmm", allocate_pages},
         {"_ZN2nn2os15FreeMemoryPagesEmm", free_pages},
         {"_ZN2nn2os29IsVirtualAddressMemoryEnabledEv", enabled},
-        {"_ZN2nn2os37GetVirtualAddressMemoryResourceUsageEv", usage},
+        {"_ZN2nn2os36GetVirtualAddressMemoryResourceUsageEv", usage},
     };
-    for (u32 k = 0; k < sizeof calls / sizeof *calls; k++)
+    for (u32 k = 0; nx2_vam && k < sizeof calls / sizeof *calls; k++)
         if (!strcmp(name, calls[k].name)) {
             nx2_log("[vam] %s: answered by the pool\n", name);
             return calls[k].with;
         }
+    static const char initialize[] = "_ZN2nn3mem17StandardAllocator10InitializeEPvm";
+    if (!strncmp(name, initialize, sizeof initialize - 1)) {
+        const char *const rest = name + sizeof initialize - 1;  // ("b": the one told whether to keep a cache for each thread)
+        real_heap_size = (u32(*)(u64))nx2_symbol("_ZN2nn2os17SetMemoryHeapSizeEm");
+        real_heap_block = (u32(*)(u64 *, u64))nx2_symbol("_ZN2nn2os19AllocateMemoryBlockEPmm");
+        void *const real = nx2_symbol(name);
+        if (!real || (*rest && strcmp(rest, "b"))) return NULL;
+        nx2_log("[vam] %s: with no address, given memory here\n", name);
+        if (*rest) {
+            real_standard_cache = (void (*)(void *, void *, u64, int))real;
+            return standard_cache;
+        }
+        real_standard = (void (*)(void *, void *, u64))real;
+        return standard;
+    }
     return NULL;
 }

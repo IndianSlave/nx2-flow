@@ -140,7 +140,8 @@ void nx2_heap_live(u64 base, u64 host, u64 most);  // (a Switch 2 game's: no blo
 void nx2_heap_pool(u64 mb);  // svc.c: a pool for the game's address regions put after the host's part (<folder>/vam; vam.c)
 
 // vam.c: the SDK's address regions answered from a pool of the heap, for a title with no system resource (<folder>/vam)
-extern int nx2_vam;
+extern int nx2_vam, nx2_vam_none;
+u64 nx2_heap_left(void);  // svc.c: what is left for the game's heap of what it was told of
 u64 nx2_vam_init(u64 base, u64 host, u64 mb);  // the pool taken: its bytes, or 0
 void *nx2_vam_override(const char *name);       // the imports it answers, or null
 // peek.c: with <folder>/debug, the files the game opens and the strings it compares, said when it ends itself
