@@ -2921,7 +2921,9 @@ void App::AskUnpack(const Game& game) {
                     (keep ? (card && unpack_games > 1 ? " (source multi-game XCI is kept)."
                                                       : " (source " + what + " is kept per Extraction settings).")
                           : " and deletes the source " + what +
-                                (nsp || card ? " afterward." : " afterward, its DLC too.")) +
+                                " afterward.") +
+                    // (ExtractNupAddons puts a NUP's DLC in the folder's aoc/; the NSP and XCI reader takes none)
+                    (nsp || card ? " DLC is NOT unpacked: if this file has the game's DLC, keep a copy of it." : "") +
                     in_parts,
                 "Unpack", "Back");
 }
