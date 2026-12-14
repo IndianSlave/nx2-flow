@@ -113,6 +113,7 @@ private:
     void LoadSettings();
     void SaveSettings();
     void Rescan();
+    void NspFacts(std::vector<Game>& games);
     void Notice(std::string text, bool error = false);
     Game* Selected();
 

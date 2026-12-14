@@ -2248,6 +2248,45 @@ bool Games(const std::string& path, const std::string& keys_path, std::vector<Ti
     return true;
 }
 
+bool Peek(const std::string& path, const std::string& keys_path, ContainerFacts& out, std::string& error) {
+    Keys keys;
+    if (!LoadKeys(keys_path, keys)) {
+        error = "could not read console keys: " + keys_path;
+        return false;
+    }
+    Nsp nsp;
+    if (!OpenNsp(path, keys, nsp, error) || !nsp.program) {
+        if (error.empty()) {
+            error = "no program in it";
+        }
+        return false;
+    }
+    const u64 title = nsp.program->program_id & ~0xFFFull;
+    out.title_id = title;
+    const auto facts = ControlFacts(nsp.control, title);
+    out.title = facts.title, out.publisher = facts.publisher, out.version = facts.version;
+    out.icon.assign(facts.icon.begin(), facts.icon.end());
+    // (main.npdm, from the program's ExeFS: its flags byte at 0x0C)
+    for (const Section& s : nsp.program->sections) {
+        if (s.fs != 1 || !s.has_data) {
+            continue;
+        }
+        Nca* program = nsp.program;
+        std::map<std::string, Pfs0Entry> files;
+        const auto read = [&](u64 at, void* to, std::size_t n) { return program->Read(s, at, static_cast<u8*>(to), n); };
+        if (!Pfs0(read, files) || !files.count("main.npdm")) {
+            continue;
+        }
+        u8 head[0x10];
+        if (files["main.npdm"].size >= sizeof head && read(files["main.npdm"].offset, head, sizeof head) && Rd32(head) == 0x4154454D) {
+            out.bits = head[0x0C] & 1 ? 64 : 32;
+            out.aspace = out.bits == 32 ? (head[0x0C] >> 1) & 7 : -1;
+        }
+        break;
+    }
+    return true;
+}
+
 Progress Look() {
     std::lock_guard lock{g_mutex};
     Progress p = g_progress;

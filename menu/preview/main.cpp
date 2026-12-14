@@ -229,6 +229,10 @@ bool Games(const std::string&, const std::string&, std::vector<Title>&, std::str
     error = "not on a PC";
     return false;
 }
+bool Peek(const std::string&, const std::string&, ContainerFacts&, std::string& error) {
+    error = "not on a PC";
+    return false;
+}
 Progress Look() {
     return {};
 }

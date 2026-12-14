@@ -1679,7 +1679,7 @@ int nx2_game_open(const char *path) {
     }
     const Package with_code = nup_package(layers[code]);
     u64 npdm_pid = 0;
-    int got_npdm = 0;
+    int got_npdm = 0, bits32 = 0;
     u32 sysres_bytes = 0;
     {  // what its own description asks of the console (and its ProgramId if the NUP packages have title 0)
         const s64 npdm = nup_find(with_code.exefs, "main.npdm");
@@ -1716,8 +1716,10 @@ int nx2_game_open(const char *path) {
                 nx2_big_free(raw), nx2_big_free(scratch);
             }
         }
+        if (got_head && !memcmp(head, "META", 4) && !(head[0x0C] & 1)) bits32 = head[0x0C] | 0x100;  // (said once its folder is known)
         if (got_head && !memcmp(head, "META", 4)) {
             got_npdm = 1;
+            nx2_log("[game] main.npdm: flags %x (64-bit code: %s; address space %u)\n", (u64)head[0x0C], head[0x0C] & 1 ? "yes" : "no", (u64)(head[0x0C] >> 1 & 7));
             sysres_bytes = r32(head + 0x14);
             nx2_game_remote_mb = r32(head + 0x10) >> 20, nx2_game_sysres_kb = sysres_bytes >> 10;
             if (nx2_game_remote_mb > 4096) nx2_game_remote_mb = 0;
@@ -1745,6 +1747,13 @@ int nx2_game_open(const char *path) {
                 (u64)aoc_pkg_count, home);
     else
         nx2_log("[game] %s: the game %s, of %u package(s); its folder is sdmc:%s\n", path, nx2_game_id, (u64)count, home);
+    if (bits32) {
+        // (a 32-bit game: its modules are ARM32 code, with 32-bit dynamic entries and REL relocations. Read as 64-bit, its
+        //  tables were nonsense and the program ended in a data abort before the game's first line; 2026-12-13)
+        nx2_log("[game] THIS GAME IS 32-BIT (its main.npdm's flags: %x): the game loader runs 64-bit games only. Start it through "
+                "LayeredFS, in place of a title, from nx2-flow's menu\n", (u64)(bits32 & 0xFF));
+        return -1;
+    }
 
     char patches_dir[96] = "";
     {

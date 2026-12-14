@@ -132,11 +132,24 @@ static void build_table(void) {
     table_mask = size - 1;
     u64 defined = 0;
     for (unsigned k = 0; k < nx2_module_count; k++) {
-        const Nx2Module *m = &nx2_modules[k];
+        Nx2Module *m = &nx2_modules[k];
+        // (a table said to run past the module's end, or strings outside it: the count is cut to what is there, and a name
+        //  past the strings is skipped. Not trusted blindly: a module whose count was misread ended the program here, with a
+        //  data abort before the game's first line, and no word of which module)
+        if (m->dynsym >= m->end || m->dynstr >= m->end) {
+            nx2_log("[load] %s: its symbols (%x) or their names (%x) are past its end (%x): none of its symbols are used\n", m->name, m->dynsym, m->dynstr, m->end);
+            m->nsyms = 0;
+        } else if (m->dynsym + m->nsyms * sizeof(Sym) > m->end) {
+            nx2_log("[load] %s: %u symbols said, more than fit before its end: %u kept\n", m->name, m->nsyms, (m->end - m->dynsym) / sizeof(Sym));
+            m->nsyms = (m->end - m->dynsym) / sizeof(Sym);
+        }
+        const u64 names = m->dynstr_size && m->dynstr + m->dynstr_size <= m->end ? m->dynstr_size : m->end - m->dynstr;
+        nx2_log("[load] %s: %u symbols at %x, their names at %x (%x bytes)\n", m->name, m->nsyms, m->dynsym, m->dynstr, names);
         for (u64 i = 1; i < m->nsyms; i++) {
             const Sym *s = sym_at(m, i);
             if (!s->shndx || (s->info >> 4) == 0) continue;  // undefined here, or local
             if ((s->other & 3) == 1 || (s->other & 3) == 2) continue;  // (kept to its own module: not for the others to find)
+            if (s->name >= names) continue;
             const char *name = name_of(m, s);
             u32 h = hash_of(name) & table_mask;
             while (table[h].name && strcmp(table[h].name, name)) h = (h + 1) & table_mask;

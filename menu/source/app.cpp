@@ -656,9 +656,62 @@ void App::Finish() {
     }
 }
 
+// What an NSP (or a game card's dump) holds that its file's header doesn't say: its icon and whether its program is 32-bit.
+// Read with the console's keys the first time it is seen, and kept: the icon as kCache/<id>.jpg (where every game's icon is
+// looked for), the rest in kCache/<id>.nspfacts (by the file's size, so that another dump of the same game is read again).
+// A 32-bit game is kind 4: never offered to the game loader, which runs 64-bit code only (a 32-bit game read as 64-bit ended
+// in a data abort before its first line; 2026-12-13).
+void App::NspFacts(std::vector<Game>& games) {
+    const bool keys = Exists(kKeys);
+    for (Game& game : games) {
+        if (game.form != Game::Form::Nsp || game.id.empty()) {
+            continue;
+        }
+        const std::string facts_at = std::string{kCache} + "/" + game.id + ".nspfacts";
+        const std::string size = std::to_string(game.size);
+        Settings facts = ReadSettings(facts_at);
+        if (Value(facts, "size") != size && keys) {
+            Extract::ContainerFacts read;
+            std::string error;
+            facts.clear();
+            facts["size"] = size;
+            if (Extract::Peek(OnCard(game.path), OnCard(kKeys), read, error)) {
+                facts["bits"] = std::to_string(read.bits);
+                facts["aspace"] = std::to_string(read.aspace);
+                facts["publisher"] = read.publisher;
+                facts["version"] = read.version;
+                facts["title"] = read.title;
+                const std::string icon_at = std::string{kCache} + "/" + game.id + ".jpg";
+                if (!read.icon.empty() && !Exists(icon_at)) {
+                    MakeFolders(kCache);
+                    if (std::FILE* out = std::fopen(OnCard(icon_at).c_str(), "wb")) {
+                        std::fwrite(read.icon.data(), 1, read.icon.size(), out);
+                        std::fclose(out);
+                    }
+                }
+            } else {
+                facts["error"] = error;
+            }
+            MakeFolders(kCache);
+            WriteSettings(facts_at, facts);
+        }
+        if (Value(facts, "bits") == "32") {
+            game.kind = 4;
+            game.aspace = std::atoi(Value(facts, "aspace").c_str());
+        }
+        if (game.publisher.empty()) {
+            game.publisher = Value(facts, "publisher");
+        }
+        if (game.version.empty()) {
+            game.version = Value(facts, "version");
+        }
+    }
+}
+
 void App::Rescan() {
     const std::string keep = Selected() ? Selected()->path : std::string{};
     library = source_usb || source_pc ? UsbGames() : ScanGames(games_folder);
+    NspFacts(library);
     for (Game& game : library) {
         if (!game.id.empty()) {
             game.slot = Value(ReadSettings(game.Folder() + "/game.cfg"), "save");
