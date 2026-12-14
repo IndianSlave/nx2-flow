@@ -140,6 +140,13 @@ static int ov_top_first;  // (the game's windows have their origin at the upper 
 static void *get_watched(void *device, const char *name) {
     void *p = real_get(device, name);
     if (device) fps_device = device;
+    // (a game that loads its functions twice, the second time with the device and the getter the first round gave it: that
+    // getter is this one again, or nothing of the second round is watched and the overlay never comes, 2026-12-13)
+    if (p && !strcmp(name, "nvnDeviceGetProcAddress")) {
+        static int said_getter;
+        if (!said_getter++) nx2_log("[nvn] the game asks for nvnDeviceGetProcAddress itself: given this watcher's\n");
+        return (void *)get_watched;
+    }
     if (p && nx2_overlay && !strcmp(name, "nvnWindowBuilderSetTextures")) return real_set_textures = (FnN)p, (void *)set_textures;
     if (p && nx2_overlay && !strcmp(name, "nvnWindowSetPresentInterval")) return real_set_interval = (FnN)p, (void *)set_interval;
     if (p && nx2_overlay && !strcmp(name, "nvnWindowSetCrop")) return real_set_crop = (FnN)p, (void *)set_crop;

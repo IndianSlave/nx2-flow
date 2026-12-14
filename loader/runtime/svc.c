@@ -1322,7 +1322,10 @@ int nx2_svc(u64 *r, u32 n) {
     switch (n) {
 #ifdef __SWITCH2__
     case 0x10:  // GetCurrentProcessorNumber: with cores=wide, cores 3 to 5 told as 0 to 2, the only ones a Switch game knows
-        if (!wide_used) return 0;  // (once on: a thread may still be on one of them a moment after it is turned off)
+        // (once on: a thread may still be on one of them a moment after it is turned off. And on from game.cfg too: only the
+        // overlay's switch said so once, and a game that indexes its own per-core data by this number read past it and ended at
+        // its start, a data abort each time, 2026-12-13)
+        if (!wide_used && !nx2_wide) return 0;
         r[0] = (u64)svcGetCurrentProcessorNumber();
         if (r[0] >= 3 && r[0] < 6) r[0] -= 3;
         return 1;
