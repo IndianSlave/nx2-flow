@@ -39,7 +39,8 @@ s64 nx2_zbic_to_zstd(const u8 *data, u64 size, u8 *out, u64 room);  // zbic.c
 #define MODULES 16
 char nx2_game_id[17] = "unknown";
 char nx2_game_display_version[16];
-char nx2_game_language[8];  // game.cfg's "language": a console language code (\"it\", \"es-419\"...) the game is told to use; empty: not set
+char nx2_game_language[8];  // game.cfg's "language": a console language code (it, es-419...) the game is told to use; empty: not set
+int nx2_log_behind;         // game.cfg's logwait=off: the game's threads don't wait for their lines to be on the card
 u64 nx2_game_title_id;
 char nx2_mods_code[FS_MAX_PATH];
 char nx2_game_update_label[16];
@@ -1959,6 +1960,8 @@ int nx2_game_open(const char *path) {
         svcGetInfo(&allowed, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
         svcGetThreadId(&nx2_wide_main, CUR_THREAD_HANDLE);
         nx2_wide_ok = nx2_compat && (allowed & 0x3f) == 0x3f;
+        setting("logwait", said, sizeof said);
+        nx2_log_behind = !strcmp(said, "off");
         setting("cores", said, sizeof said);
         if (!strcmp(said, "wide")) {
             nx2_wide = nx2_wide_ok;

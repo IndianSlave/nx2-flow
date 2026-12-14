@@ -1062,7 +1062,11 @@ static u64 compat_start_made(void) {
 
 // rtld's __rtld_start_app
 void nx2_start(u32 main_thread) {
-    nx2_log_wait(1);
+    // (Each line is on the card before its caller goes on: the last ones before a fault are the ones a report needs. A game whose
+    // start depends on how long its threads take can be told not to wait, game.cfg's logwait=off: with the card busy a line
+    // holds its thread up to half a second. Never with a diagnostic log on.)
+    if (!nx2_log_behind || nx2_debug || nx2_ipclog || nx2_trace_on || nx2_tracein_count) nx2_log_wait(1);
+    else nx2_log("[game] game.cfg logwait=off: the game's threads don't wait for the log\n");
     // what a module asks rtld for by name at run time (nn::ro::LookupSymbol, lazy binding)
     u64 (**look)(const char *) = nx2_symbol("_ZN2nn2ro6detail34g_pLookupGlobalAutoFunctionPointerE");
     if (look) *look = lookup;

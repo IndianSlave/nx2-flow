@@ -189,6 +189,7 @@ void nx2_ipc_answer(u8 *message, u32 result, const u8 *raw, u32 raw_size, u32 ob
 // console's own in theirs). %s %x %X (64 bit) %u %d %p %c only. A thread of the port's writes it to <folder>/log.txt.
 void nx2_log(const char *fmt, ...);
 void nx2_log_start(void);
+extern int nx2_log_behind;  // (game.cfg logwait=off)
 void nx2_log_wait(int on);  // 1: every line is on the card before nx2_log returns
 // 1: the long log, every system call the game makes for its first 1500 and more besides. For finding out why a game doesn't run;
 // each line is on the card before the game goes on, which took the first sixty pictures of a game 3.3 seconds in place of
