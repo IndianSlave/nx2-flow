@@ -13,6 +13,9 @@
 // say, and opens no port on the PC. The receiver itself runs on a PC too, for trying it against
 // a sender: transfer_test.cpp.
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -502,6 +505,178 @@ void ViewsManager(Run& run) {
     }
 }
 
+/// A PNG of RGBA pixels (stored, not compressed: a picture a few hundred bytes long).
+void WritePng(const std::string& path, int w, int h, const std::vector<std::uint32_t>& rgba) {
+    std::uint32_t table[256];
+    for (std::uint32_t n = 0; n < 256; ++n) {
+        std::uint32_t c = n;
+        for (int k = 0; k < 8; ++k) {
+            c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        }
+        table[n] = c;
+    }
+    const auto be32 = [](std::string& s, std::uint32_t v) {
+        for (int k = 3; k >= 0; --k) {
+            s += static_cast<char>((v >> (k * 8)) & 0xFF);
+        }
+    };
+    std::string png = "\x89PNG\r\n\x1a\n";
+    const auto chunk = [&](const char* type, const std::string& data) {
+        be32(png, static_cast<std::uint32_t>(data.size()));
+        const std::string body = std::string(type, 4) + data;
+        std::uint32_t crc = 0xFFFFFFFFu;
+        for (unsigned char ch : body) {
+            crc = table[(crc ^ ch) & 0xFF] ^ (crc >> 8);
+        }
+        png += body;
+        be32(png, crc ^ 0xFFFFFFFFu);
+    };
+    std::string head;
+    be32(head, static_cast<std::uint32_t>(w));
+    be32(head, static_cast<std::uint32_t>(h));
+    head += std::string("\x08\x06\x00\x00\x00", 5); // (8 bits, RGBA)
+    chunk("IHDR", head);
+    std::string raw;
+    for (int y = 0; y < h; ++y) {
+        raw += '\0';
+        for (int x = 0; x < w; ++x) {
+            const std::uint32_t p = rgba[static_cast<std::size_t>(y) * w + x]; // (0xAABBGGRR, as the canvas)
+            raw += static_cast<char>(p & 0xFF), raw += static_cast<char>((p >> 8) & 0xFF);
+            raw += static_cast<char>((p >> 16) & 0xFF), raw += static_cast<char>(p >> 24);
+        }
+    }
+    std::string z = "\x78\x01";
+    std::uint32_t a = 1, b = 0;
+    for (std::size_t at = 0; at < raw.size() || at == 0;) {
+        const std::size_t n = std::min<std::size_t>(65535, raw.size() - at);
+        z += static_cast<char>(at + n >= raw.size() ? 1 : 0);
+        z += static_cast<char>(n & 0xFF), z += static_cast<char>(n >> 8);
+        z += static_cast<char>(~n & 0xFF), z += static_cast<char>((~n >> 8) & 0xFF);
+        z += raw.substr(at, n);
+        at += n;
+        if (n == 0) {
+            break;
+        }
+    }
+    for (unsigned char ch : raw) {
+        a = (a + ch) % 65521, b = (b + a) % 65521;
+    }
+    be32(z, b << 16 | a);
+    chunk("IDAT", z);
+    chunk("IEND", "");
+    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(png.data(), 1, png.size(), f);
+        std::fclose(f);
+    }
+}
+
+/// Two styles of the card's own, on a built-in layout: one with the hand in colours of its own, one with a picture of its
+/// folder (a red ring, its point in its middle), as a user's style sets its pointer.
+void PutPointerStyles(const std::string& card) {
+    const std::string root = card + "/nx2-flow/styles/";
+    std::filesystem::create_directories(root + "my-hand");
+    std::filesystem::create_directories(root + "my-picture");
+    const auto put = [](const std::string& path, const char* text) {
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fputs(text, f);
+            std::fclose(f);
+        }
+    };
+    put(root + "my-hand/style.json",
+        "{\n  \"name\": \"My hand\",\n  \"layout\": \"builtin:grid\",\n  \"navigation\": {\"type\": \"grid\"},\n"
+        "  \"cursor\": {\"shape\": \"hand\", \"size\": 80, \"color\": \"#FFE9A8\", \"outline\": \"#7A3A10\",\n"
+        "             \"player\": true, \"playerText\": \"P2\", \"playerColor\": \"#E04040\"}\n}\n");
+    put(root + "my-picture/style.json",
+        "{\n  \"name\": \"My picture\",\n  \"layout\": \"builtin:grid\",\n  \"navigation\": {\"type\": \"grid\"},\n"
+        "  \"cursor\": {\"image\": \"ring.png\", \"hotspot\": [16, 16], \"size\": 64}\n}\n");
+    std::vector<std::uint32_t> ring(32 * 32, 0);
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const float d = std::hypot(x - 15.5f, y - 15.5f);
+            if (d > 10.0f && d < 15.0f) {
+                ring[static_cast<std::size_t>(y) * 32 + x] = 0xFF3030E0u;
+            } else if (d < 2.5f) {
+                ring[static_cast<std::size_t>(y) * 32 + x] = 0xFFFFFFFFu;
+            }
+        }
+    }
+    WritePng(root + "my-picture/ring.png", 32, 32, ring);
+}
+
+/// The pointer (a Joy-Con 2 as a mouse) on each built-in style, and on the card's two of PutPointerStyles: drawn over its
+/// games, the game it rests on the one it selects (in a grid or a list), and a click on what is under it the one chosen
+/// (on a shelf, brought to the front). Each style a picture (97-pointer-<style>) and a line of what happened; a line with
+/// FAIL is a style the pointer doesn't work in.
+int PointerEveryStyle(Run& run, const std::string& card) {
+    std::vector<std::string> ids;
+    for (const auto& e : std::filesystem::directory_iterator("styles")) {
+        if (std::filesystem::exists(e.path() / "style.json")) {
+            ids.push_back(e.path().filename().string());
+        }
+    }
+    std::sort(ids.begin(), ids.end());
+    for (const char* own : {"my-hand", "my-picture"}) {
+        if (std::filesystem::exists(card + "/nx2-flow/styles/" + own + "/style.json")) {
+            ids.push_back(own);
+        }
+    }
+    // (sent every frame, as the console does while a Joy-Con lies on a table)
+    const auto hold = [&](Flow::Input in, int frames) {
+        for (int k = 0; k < frames; ++k) {
+            run.last = run.app.Update(in, 1.0f / 60);
+            run.app.Draw(run.canvas);
+            in.click = in.right_click = false;
+            in.wheel = 0;
+        }
+    };
+    int failed = 0;
+    for (const std::string& id : ids) {
+        run.app.UseStyleNamed(id);
+        run.Press({}, 60);
+        Flow::Input point;
+        point.pointer = true;
+        point.px = 200, point.py = 200;
+        hold(point, 2);
+        point.px = 202;
+        hold(point, 30); // (drawn by its layout.js now, which records where each game is)
+        // a game other than the selected one, nearest the middle of the screen
+        const int was = run.app.SelectedGame();
+        std::array<int, 3> pick{-1, -1, -1};
+        long best = -1;
+        for (const auto& t : run.app.PointerTargets()) {
+            const long d = static_cast<long>(t[0] - 640) * (t[0] - 640) + static_cast<long>(t[1] - 360) * (t[1] - 360);
+            if (t[2] >= 0 && t[2] != was && t[0] >= 0 && t[0] < 1280 && t[1] >= 0 && t[1] < 720 && (best < 0 || d < best)) {
+                best = d, pick = t;
+            }
+        }
+        if (pick[2] < 0) {
+            std::printf("pointer %-12s FAIL: no other game to point at (%zu places)\n", id.c_str(), run.app.PointerTargets().size());
+            ++failed;
+            continue;
+        }
+        point.px = pick[0], point.py = pick[1];
+        hold(point, 40);
+        const int hovered = run.app.SelectedGame();
+        // (what is under it now: in a list that scrolls to its selection, another may have slid there)
+        const int under = run.app.GameUnderPointer();
+        run.Shot(("97-pointer-" + id).c_str());
+        // a click: the game under it is the one chosen (on a shelf, brought to the front)
+        point.click = true;
+        hold(point, 40);
+        const int clicked = run.app.SelectedGame();
+        // (between two, where a list slid it: a click there does nothing)
+        const bool ok = under >= 0 ? clicked == under : clicked == hovered;
+        std::printf("pointer %-12s %s: pointed at game %d at %d,%d (selected %d before), selected %d, under it %d, clicked %d\n",
+                    id.c_str(), ok ? "ok" : "FAIL", pick[2], pick[0], pick[1], was, hovered, under, clicked);
+        failed += ok ? 0 : 1;
+        // (back to the shelf: whatever the click opened, closed)
+        run.Press(Key('b'), 30);
+        run.Press(Key('b'), 30);
+    }
+    std::printf("pointer: %zu styles, %d failed\n", ids.size(), failed);
+    return failed;
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) {
         std::printf("preview <card folder> <output folder>\n");
@@ -510,6 +685,9 @@ int main(int argc, char** argv) {
     Flow::SetCardRoot(argv[1]);
     Run run;
     run.out = argv[2];
+    if (std::getenv("PREVIEW_POINTER")) {
+        PutPointerStyles(argv[1]); // (the card's own styles, for that part alone: the other pictures stay as they are)
+    }
     run.app.Start();
     run.Press({}, 240);
     run.Press(Key('R'), 2, 90);
@@ -526,6 +704,9 @@ int main(int argc, char** argv) {
     if (std::getenv("PREVIEW_HOMEBREW")) {
         HomebrewTour(run); // (that part alone)
         return 0;
+    }
+    if (std::getenv("PREVIEW_POINTER")) {
+        return PointerEveryStyle(run, argv[1]) == 0 ? 0 : 1; // (that part alone)
     }
     // A on a game: brought forward, as WiiFlow does, with its Start and Options buttons; halfway there, then there
     run.Press(Key('a'), 6);
@@ -1177,5 +1358,6 @@ int main(int argc, char** argv) {
     scripts.Shot("62-exit-question");
     scripts.Press(Key('b'), 30);
     ViewsManager(scripts);
+    PointerEveryStyle(scripts, argv[1]);
     return 0;
 }

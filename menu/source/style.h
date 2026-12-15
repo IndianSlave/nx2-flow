@@ -237,6 +237,7 @@ struct Style {
     bool cursor_player{};
     std::string cursor_player_text{"P1"};
     u32 cursor_player_color{0xFFE0B000u};
+    u32 cursor_color{}, cursor_outline{}; // (the drawn arrow's or hand's fill and edge; 0: its own white and dark)
     bool cursor_loaded{};
     std::map<std::string, Model> models; // (style.json's "models": made of boxes, or read from an OBJ file of its folder)
     StyleLaunch launch;

@@ -51,7 +51,7 @@ So make pictures at, or just under, the size they are shown, never a little over
 | a game's background (`selected` layer) | `/nx2-flow/backgrounds/...` | PNG, JPEG, GIF | 1280 × 720 | 1920 (still), 1280 (GIF) | read from the card each time the selection changes: keep it small (JPEG, a few hundred KB) |
 | panel picture (`panels[].file`) | style folder | PNG, JPEG | the panel's `w` × `h` | 512 | stretched to `w` × `h`. For a picture wider than 512, use a background `image` layer instead |
 | button picture (`buttons.items[].file`) | style folder | PNG (with transparency) | 128 × 128 | 512 | drawn inside the button, 14% in from each edge |
-| cursor (`cursor.image`) | style folder | PNG (with transparency) | 64 × 64 to 128 × 128 | 256 | drawn with its longer side at `cursor.size` (48 by default). Set `cursor.hotspot` to the tip, in the picture's own pixels |
+| cursor (`cursor.image`) | style folder | PNG (with transparency) | 64 × 64 to 128 × 128 | 256 | drawn with its longer side at `cursor.size` (48 by default). Set `cursor.hotspot` to the tip, in the picture's own pixels. Without a picture, `cursor.color` and `cursor.outline` colour the drawn arrow or hand |
 | `preview.png` | style folder | PNG or JPEG | 640 × 360 or 1280 × 720 | | only for the companion; the menu doesn't read it |
 | front cover | `/nx2-flow/covers/` | JPEG, PNG | about 394 × 640 (0.615 wide for 1 tall) | 640 | a 500 × 813 front works, but is kept at half size (250 × 406) |
 | whole wrap | `/nx2-flow/covers/full/` | JPEG, PNG | about 1100 × 846 | 1100 | back, spine and front, left to right |

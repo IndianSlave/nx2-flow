@@ -733,6 +733,120 @@ struct Repeat {
     }
 };
 
+/// A Joy-Con 2 slid on a table as a mouse, read through libounce's PadPointer (hid's Nmouse).
+/// PadPointer tells which Joy-Con the pointer follows, where it is and what moved, but not whether the Joy-Con lies on a
+/// table: its `engaged` is in the header only. padPointerUpdate never writes it (read in libounce.a's code, 2026-12-15:
+/// it sets active, side, x, y, the movement, the wheel and the buttons), so it stays false, and the menu, which waited for
+/// it, never had a pointer. Here a Joy-Con is on a table once its sensor has moved the pointer a little, until it has
+/// rested as long as the menu shows a pointer that rests (8 s, app.cpp), or the pointer leaves it for the other Joy-Con.
+struct Mouse {
+    static constexpr int kWake = 6;          // (pixels moved, in a quarter of a second, that wake it: not the sensor's twitch)
+    static constexpr float kRest = 8.0f;     // (seconds still, no button held, after which it is a controller again)
+    bool ready{};
+    Result rc{};
+    PadPointer p{};
+    bool on_table{};
+    int travel{};
+    float quiet{}, still{};
+    // (where it points: the service's own place, once it is seen to move; till then the movement summed here)
+    bool service_moves{};
+    int last_x{-1}, last_y{-1};
+    int x{kPanelW / 2}, y{kPanelH / 2};
+    // (the wheel, the Joy-Con's stick: a step, then steps while it is held, as the pad's directions repeat)
+    bool wheel_held{};
+    float wheel_wait{};
+    char note[64] = "mouse: -";
+
+    void Start() {
+        rc = padPointerInitialize(&p, kPanelW, kPanelH);
+        ready = R_SUCCEEDED(rc);
+        if (!ready) {
+            std::snprintf(note, sizeof note, "mouse: unavailable (%x)", rc);
+        }
+    }
+    void Stop() {
+        if (ready) {
+            padPointerExit(&p);
+        }
+        ready = false;
+    }
+
+    /// After padUpdate. On a table: the pointer in `in`, its clicks and wheel; the shoulder buttons of that Joy-Con are its
+    /// clicks and its stick the wheel, so they are taken out of the pad's (`drop`: the buttons the pad is to lose).
+    void Update(PadState& pad, float dt, Flow::Input& in, u64& drop) {
+        if (!ready) {
+            return;
+        }
+        padPointerUpdate(&p, &pad);
+        if (!p.active) {
+            on_table = false;
+            travel = 0;
+            std::snprintf(note, sizeof note, "mouse: no Joy-Con 2");
+            return;
+        }
+        if (p.x != last_x || p.y != last_y) {
+            service_moves = service_moves || last_x >= 0;
+            last_x = p.x, last_y = p.y;
+        }
+        const int moved = std::abs(p.delta_x) + std::abs(p.delta_y);
+        if (moved > 0) {
+            travel += moved;
+            quiet = 0.0f;
+            still = 0.0f;
+        } else {
+            quiet += dt;
+            still += dt;
+            if (quiet > 0.25f) {
+                travel = 0;
+            }
+        }
+        if (service_moves) {
+            x = p.x, y = p.y;
+        } else {
+            x = std::clamp(x + p.delta_x, 0, kPanelW - 1);
+            y = std::clamp(y + p.delta_y, 0, kPanelH - 1);
+        }
+        const u32 held = padPointerGetButtons(&p), down = padPointerGetButtonsDown(&p);
+        if (!on_table && travel >= kWake) {
+            on_table = true;
+        }
+        if (on_table && held) {
+            still = 0.0f; // (a button held down: not resting)
+        }
+        if (on_table && still > kRest) {
+            on_table = false;
+        }
+        const char* side = p.side == PadPointerSide_Left ? "L" : p.side == PadPointerSide_Right ? "R" : "?";
+        std::snprintf(note, sizeof note, "mouse: %s %s %d,%d%s", side, on_table ? "on table" : "in hand", x, y,
+                      service_moves ? "" : " (own)");
+        if (!on_table) {
+            wheel_held = false;
+            return;
+        }
+        in.pointer = true;
+        in.px = x, in.py = y;
+        in.click = down & HidMouseButton_Left;
+        in.right_click = down & HidMouseButton_Right;
+        if (p.wheel_delta_y != 0) {
+            wheel_wait -= dt;
+            if (!wheel_held || wheel_wait <= 0.0f) {
+                in.wheel = p.wheel_delta_y > 0 ? 1 : -1;
+                wheel_wait = wheel_held ? 0.12f : 0.38f;
+            }
+            wheel_held = true;
+        } else {
+            wheel_held = false;
+        }
+        if (p.side == PadPointerSide_Left) {
+            in.l = in.zl = false;
+            drop |= HidNpadButton_StickLUp | HidNpadButton_StickLDown | HidNpadButton_StickLLeft | HidNpadButton_StickLRight;
+        } else {
+            in.r = in.zr = false;
+            drop |= HidNpadButton_StickRUp | HidNpadButton_StickRDown | HidNpadButton_StickRLeft | HidNpadButton_StickRRight;
+        }
+    }
+};
+
 // The GPU draws the menu when it started (gpu.h); else the canvas is copied to a framebuffer, as it always was.
 bool g_use_gpu;
 
@@ -901,8 +1015,8 @@ int main(int argc, char** argv) {
         return R_SUCCEEDED(serviceDispatchIn(hidGetServiceSession(), 11, aruid, .in_send_pid = true)); // (ActivateTouchScreen)
     }();
     // (a Joy-Con 2 slid on a table: the menu's pointer)
-    PadPointer pointer{};
-    const bool pointer_ready = R_SUCCEEDED(padPointerInitialize(&pointer, kPanelW, kPanelH));
+    Mouse mouse;
+    mouse.Start();
 
     Repeat up, down, left, right;
     u64 last = armGetSystemTick();
@@ -938,22 +1052,15 @@ int main(int argc, char** argv) {
             in.tx = static_cast<int>(touch.touches[0].x);
             in.ty = static_cast<int>(touch.touches[0].y);
         }
-        if (pointer_ready) {
-            padPointerUpdate(&pointer, &pad);
-            if (pointer.engaged) {
-                in.pointer = true;
-                in.px = pointer.x, in.py = pointer.y;
-                in.click = padPointerGetButtonsDown(&pointer) & HidMouseButton_Left;
-                in.right_click = padPointerGetButtonsDown(&pointer) & HidMouseButton_Right;
-                in.wheel = pointer.wheel_delta_y > 0 ? 1 : pointer.wheel_delta_y < 0 ? -1 : 0;
-                // (its L, ZL, R and ZR are its clicks, not the pad's)
-                in.l = in.r = in.zl = in.zr = false;
-            }
-        }
-        in.up = up.Step(pressed & HidNpadButton_AnyUp, held & HidNpadButton_AnyUp, dt);
-        in.down = down.Step(pressed & HidNpadButton_AnyDown, held & HidNpadButton_AnyDown, dt);
-        in.left = left.Step(pressed & HidNpadButton_AnyLeft, held & HidNpadButton_AnyLeft, dt);
-        in.right = right.Step(pressed & HidNpadButton_AnyRight, held & HidNpadButton_AnyRight, dt);
+        // (on a table, the Joy-Con's L/ZL or R/ZR are its clicks and its stick the wheel: not the pad's)
+        u64 drop = 0;
+        mouse.Update(pad, dt, in, drop);
+        app->SetPointerNote(mouse.note);
+        const u64 dir_pressed = pressed & ~drop, dir_held = held & ~drop;
+        in.up = up.Step(dir_pressed & HidNpadButton_AnyUp, dir_held & HidNpadButton_AnyUp, dt);
+        in.down = down.Step(dir_pressed & HidNpadButton_AnyDown, dir_held & HidNpadButton_AnyDown, dt);
+        in.left = left.Step(dir_pressed & HidNpadButton_AnyLeft, dir_held & HidNpadButton_AnyLeft, dt);
+        in.right = right.Step(dir_pressed & HidNpadButton_AnyRight, dir_held & HidNpadButton_AnyRight, dt);
 
         const Flow::Request request = app->Update(in, dt);
         if (request.kind == Flow::Request::Kind::Exit) {
@@ -1016,9 +1123,7 @@ int main(int argc, char** argv) {
     if (!Covers::Downloading()) {
         Platform::StopNetwork(); // (a download's thread is left to end by itself)
     }
-    if (pointer_ready) {
-        padPointerExit(&pointer);
-    }
+    mouse.Stop();
     if (g_use_gpu) {
         std::remove(kGpuStarting); // (left before a second of frames: not the GPU's doing)
         Gpu::Stop();

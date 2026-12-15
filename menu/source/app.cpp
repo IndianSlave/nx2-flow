@@ -2102,6 +2102,7 @@ Request App::UpdateInner(const Input& in, float dt) {
         return {};
     }
     // the pointer: shown while it is used, hidden after a while still or when the pad is used
+    pointer_moved = in.pointer && (in.px != pointer_x || in.py != pointer_y || !pointer_on);
     if (in.pointer && (in.px != pointer_x || in.py != pointer_y || in.click || in.right_click || in.wheel)) {
         pointer_on = true;
         pointer_idle = 0.0f;
@@ -7279,6 +7280,11 @@ void App::Draw(Canvas& c) {
         const int w = font.Measure(text, 15);
         c.FillRoundRect(c.Width() - w - 40, 60, w + 16, 24, 8, WithAlpha(kColBg, 0xC0));
         font.Draw(c, c.Width() - w - 32, 77, text, 15, kColAccent);
+        if (!pointer_note.empty()) { // (the Joy-Con mouse, under it: which one, on a table or not, where it points)
+            const int nw = font.Measure(pointer_note, 15);
+            c.FillRoundRect(c.Width() - nw - 40, 88, nw + 16, 24, 8, WithAlpha(kColBg, 0xC0));
+            font.Draw(c, c.Width() - nw - 32, 105, pointer_note, 15, kColAccent);
+        }
     }
 }
 
@@ -10030,7 +10036,9 @@ Request App::UpdatePointer(const Input& in) {
     const std::string nav = styles.empty() ? std::string{"line"} : CurStyle().navigation;
     const bool hover_selects = Arranged() || nav == "grid" || nav == "vertical";
     const auto select = [&](const Hit& h) { SelectHit(h); };
-    if (under && hover_selects && under->action.empty()) {
+    // (in a grid or a list, what it moves onto is selected; once still, what slides under it is left alone: a list that
+    // scrolls to its selection would otherwise run on under a pointer at rest)
+    if (under && hover_selects && under->action.empty() && pointer_moved) {
         select(*under);
     }
     if (in.wheel) {
@@ -10065,6 +10073,9 @@ Request App::UpdatePointer(const Input& in) {
     if (!under->action.empty()) {
         return DoAction(under->action);
     }
+    if (hover_selects) {
+        select(*under); // (a click is on what is under it now, whatever slid there since it last moved)
+    }
     if (Arranged()) {
         // a click: a game started, or (moving one) put down in the place clicked
         if (carry >= 0) {
@@ -10086,6 +10097,55 @@ Request App::UpdatePointer(const Input& in) {
     }
     select(*under); // (one at a side: brought to the front)
     return {};
+}
+
+std::vector<std::array<int, 3>> App::PointerTargets() const {
+    std::vector<std::array<int, 3>> out;
+    const int count = static_cast<int>(games.size());
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        const Hit& h = hits[k];
+        // (a point of it nothing drawn later covers, the nearest its middle: its middle, or what shows of one in a pile)
+        float cx = 0, cy = 0, best = -1;
+        for (int sy = 1; sy < 8; ++sy) {
+            for (int sx = 1; sx < 8; ++sx) {
+                const float x = h.x0 + (h.x1 - h.x0) * sx / 8, y = h.y0 + (h.y1 - h.y0) * sy / 8;
+                bool covered = false;
+                for (std::size_t j = k + 1; j < hits.size() && !covered; ++j) {
+                    covered = x >= hits[j].x0 - 2 && x <= hits[j].x1 + 2 && y >= hits[j].y0 - 2 && y <= hits[j].y1 + 2;
+                }
+                const float d = std::fabs(sx - 4.0f) + std::fabs(sy - 4.0f);
+                if (!covered && (best < 0 || d < best)) {
+                    best = d, cx = x, cy = y;
+                }
+            }
+        }
+        if (best < 0) {
+            continue;
+        }
+        int game = -1;
+        if (Arranged() && h.slot >= 0 && h.slot < static_cast<int>(slots.size())) {
+            game = slots[h.slot];
+        } else if (h.place >= 0 && count > 0) {
+            game = ((h.place % count) + count) % count;
+        } else {
+            continue; // (a button)
+        }
+        out.push_back({static_cast<int>(cx), static_cast<int>(cy), game});
+    }
+    return out;
+}
+
+int App::GameUnderPointer() const {
+    const int count = static_cast<int>(games.size());
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (pointer_x >= it->x0 && pointer_x <= it->x1 && pointer_y >= it->y0 && pointer_y <= it->y1) {
+            if (Arranged() && it->slot >= 0 && it->slot < static_cast<int>(slots.size())) {
+                return slots[it->slot];
+            }
+            return it->place >= 0 && count > 0 ? ((it->place % count) + count) % count : -1;
+        }
+    }
+    return -1;
 }
 
 void App::DrawCursor(Canvas& c) {
@@ -10116,30 +10176,36 @@ void App::DrawCursor(Canvas& c) {
             c.FillRoundRect(static_cast<int>(x + bx * u), static_cast<int>(y + by * u), static_cast<int>(bw * u), static_cast<int>(bh * u),
                             static_cast<int>(r * u), col);
         };
-        const u32 edge = MakeColor(70, 70, 80), skin = MakeColor(255, 255, 255);
+        const u32 edge = look->cursor_outline ? look->cursor_outline : MakeColor(70, 70, 80);
+        const u32 skin = look->cursor_color ? look->cursor_color : MakeColor(255, 255, 255);
+        // (the creases: the fill three quarters, the edge a quarter)
+        const auto mix = [](u32 a, u32 b) {
+            const auto ch = [&](int s) { return static_cast<u8>((((a >> s) & 0xFF) * 3 + ((b >> s) & 0xFF)) / 4); };
+            return MakeColor(ch(0), ch(8), ch(16));
+        };
         box(-8, -2, 16, 34, 8, edge);   // the finger's outline
         box(-11, 22, 38, 34, 12, edge); // the palm's
         box(-5, 1, 10, 30, 5, skin);
         box(-8, 25, 32, 28, 10, skin);
         for (int k = 0; k < 3; ++k) { // the folded fingers' creases
             c.FillRect(static_cast<int>(x + (6 + k * 7) * u), static_cast<int>(y + 27 * u), static_cast<int>(1.5f * u + 1),
-                       static_cast<int>(9 * u), MakeColor(190, 190, 200));
+                       static_cast<int>(9 * u), mix(skin, edge));
         }
     } else {
         // the menu's own arrow
         const float u = size / 48.0f;
+        const u32 edge = look && look->cursor_outline ? look->cursor_outline : MakeColor(30, 30, 36);
+        const u32 fill = look && look->cursor_color ? look->cursor_color : MakeColor(255, 255, 255);
         for (int row = 0; row < static_cast<int>(34 * u); ++row) {
             const int w = std::min(row, static_cast<int>(22 * u)) * 2 / 3 + 1;
             const bool tail = row > static_cast<int>(22 * u);
-            c.FillRect(static_cast<int>(x) - 1, static_cast<int>(y) + row, tail ? 0 : w + 2, 1, MakeColor(30, 30, 36));
+            c.FillRect(static_cast<int>(x) - 1, static_cast<int>(y) + row, tail ? 0 : w + 2, 1, edge);
             if (!tail) {
-                c.FillRect(static_cast<int>(x), static_cast<int>(y) + row, std::max(0, w - 1), 1, MakeColor(255, 255, 255));
+                c.FillRect(static_cast<int>(x), static_cast<int>(y) + row, std::max(0, w - 1), 1, fill);
             }
         }
-        c.FillRect(static_cast<int>(x + 6 * u), static_cast<int>(y + 18 * u), static_cast<int>(5 * u), static_cast<int>(16 * u),
-                   MakeColor(30, 30, 36));
-        c.FillRect(static_cast<int>(x + 7 * u), static_cast<int>(y + 18 * u), static_cast<int>(3 * u), static_cast<int>(15 * u),
-                   MakeColor(255, 255, 255));
+        c.FillRect(static_cast<int>(x + 6 * u), static_cast<int>(y + 18 * u), static_cast<int>(5 * u), static_cast<int>(16 * u), edge);
+        c.FillRect(static_cast<int>(x + 7 * u), static_cast<int>(y + 18 * u), static_cast<int>(3 * u), static_cast<int>(15 * u), fill);
     }
     if (look && look->cursor_player) {
         // the player's number, on a badge by the hand
@@ -11485,14 +11551,27 @@ bool App::DrawStyleShelf(Canvas& c, const ShelfView& shelf, const std::function<
         }
         placed.push_back(p);
     }
-    // (for the pointer: each game's face, and each empty place's, where it was drawn)
+    // (for the pointer: each game's face, and each empty place's, where it was drawn; in the order they are drawn, from the
+    // lowest z, so the one on top is found first from the end)
+    std::vector<const LayoutItem*> by_z;
+    by_z.reserve(layout_items.size());
     for (const LayoutItem& it : layout_items) {
-        const float w = it.h * std::clamp(it.aspect, 0.05f, 40.0f);
-        if (it.empty && it.slot < 0) {
+        by_z.push_back(&it);
+    }
+    std::stable_sort(by_z.begin(), by_z.end(), [](const LayoutItem* a, const LayoutItem* b) { return a->z < b->z; });
+    for (const LayoutItem* item : by_z) {
+        const LayoutItem& it = *item;
+        // (as wide as it shows: its front, turned, and its side; a spine on a shelf is its side)
+        const float front = it.h * std::clamp(it.aspect, 0.05f, 40.0f), side = it.h * std::max(0.0f, it.depth);
+        const float w = it.yaw == 0.0f ? front : front * std::fabs(std::cos(it.yaw)) + side * std::fabs(std::sin(it.yaw));
+        // (an empty item of no arranged place is a game's panel, drawn behind it: its row, its card; the pointer on it is on
+        // that game, its name and facts too)
+        const bool panel = it.empty && it.slot < 0;
+        if (panel && (it.place < 0 || shelf.count <= 0 || (!shelf.loop && it.place >= shelf.count))) {
             continue;
         }
         hits.push_back({it.x - w / 2 - it.plate_pad, it.y - it.h / 2 - it.plate_pad_y, it.x + w / 2 + it.plate_pad,
-                        it.y + it.h / 2 + it.plate_pad_y, it.empty ? -1 : it.place, it.slot, {}});
+                        it.y + it.h / 2 + it.plate_pad_y, it.empty && !panel ? -1 : it.place, it.slot, {}});
     }
     DrawShelfPlaced(c, font, shelf, std::move(placed), get);
     // (the titles a style writes beside its games)

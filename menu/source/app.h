@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <set>
@@ -79,6 +80,14 @@ public:
     /// What draws the menu now: the GPU, or software (`why_not`: why the GPU isn't used, when it isn't by choice).
     void SetRenderer(bool on_gpu, const std::string& why_not);
     void SetFrameRate(float fps) { frame_rate = fps; }
+    /// What the Joy-Con mouse is doing (main_switch.cpp), shown under the frame rate when that is shown.
+    void SetPointerNote(const char* note) { pointer_note = note ? note : ""; }
+    /// For the PC's previews: for each game's place as it was last drawn, a point of it that nothing drawn over it covers, and
+    /// its game (-1: an empty place); and the game selected now.
+    std::vector<std::array<int, 3>> PointerTargets() const;
+    int SelectedGame() const { return selected; }
+    /// For the PC's previews: the game drawn under the pointer now, on top (-1: none, or a button).
+    int GameUnderPointer() const;
     /// A button's work, as if it were chosen on the shelf (the PC's previews).
     Request Act(const std::string& action) { return DoAction(action); }
     /// The styles' layout.js even where the menu's own drawing of a built-in one would do (software): for the PC's previews.
@@ -350,6 +359,7 @@ private:
     int lap{};          // (an endless shelf: how many times it went round, either way; position is then past the games' own places)
     bool ShelfLoops() const;
     float frame_rate{};
+    std::string pointer_note;
     std::string games_folder{kDefaultGames};
     // menu.cfg's "source": the games listed are the card's (games_folder) or a USB drive's, never both (as WiiFlow's). The
     // drive's are game folders (exefs/ and romfs.bin), each with a small folder on the card (kUsbGames); usb_why: why the
@@ -479,6 +489,7 @@ private:
     bool pointer_on{};
     int pointer_x{}, pointer_y{};
     float pointer_idle{};
+    bool pointer_moved{}; // (this frame: a list that scrolls to what is pointed at isn't chased by a pointer at rest)
     void AddButtonHit(float x0, float y0, float x1, float y1, const std::string& hint);
     // The focus on the shelf: a game (the selected one), or one of the buttons drawn, moved to with the pad
     bool focus_buttons{};

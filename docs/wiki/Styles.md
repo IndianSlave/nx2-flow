@@ -495,17 +495,47 @@ buttons drawn that way, and A presses the focused one.
 
 ### Cursor
 
-How the pointer looks (when a controller is used as a mouse). `"cursor"` is an object:
+How the pointer looks (when a Joy-Con 2 is used as a mouse). Each style has its own; a style of yours on the card sets
+its own the same way, in its `style.json`. `"cursor"` is an object:
 
 | key | type | default | description |
 |---|---|---|---|
 | `cursor.image` | string | none | a picture of the style's folder |
 | `cursor.hotspot` | [x, y] | [0, 0] | the point of the picture that points, in the picture's own pixels |
-| `cursor.size` | number | `48` | the drawn size of the picture's longer side (8..256) |
-| `cursor.shape` | string | the menu's arrow | without `image`: `"hand"` draws a pointing hand |
+| `cursor.size` | number | `48` | the drawn size: of the picture's longer side, or of the drawn arrow or hand (8..256) |
+| `cursor.shape` | string | the menu's arrow | without `image`: `"hand"` draws a pointing hand, `"arrow"` (or nothing) the arrow |
+| `cursor.color` | colour | white | without `image`: the fill of the arrow or the hand |
+| `cursor.outline` | colour | dark grey | without `image`: the edge round it |
 | `cursor.player` | bool | `false` | a small badge by the cursor |
 | `cursor.playerText` | string | `"P1"` | the badge's text |
 | `cursor.playerColor` | colour | `#00B0E0` | the badge's colour |
+
+A picture keeps its own colours: `color` and `outline` are for the drawn arrow and hand. The point of the drawn ones is
+their tip; a picture's is `hotspot`. A style with no `"cursor"` shows the white arrow at 48.
+
+```json
+"cursor": {
+  "shape": "hand",
+  "size": 64,
+  "color": "#FFE9A8",
+  "outline": "#5A3A10",
+  "player": true,
+  "playerText": "P1",
+  "playerColor": "#E04040"
+}
+```
+
+A picture instead, its tip 6 pixels in from its top left corner:
+
+```json
+"cursor": {
+  "image": "pointer.png",
+  "hotspot": [6, 6],
+  "size": 56
+}
+```
+
+The built-in styles: Channels, Glass and Pastel have the hand with a P1 badge, the others the arrow.
 
 ![The hand cursor with its badge](images/style-pointer-hand.png)
 
