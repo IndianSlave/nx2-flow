@@ -1650,6 +1650,69 @@ public:
         return true;
     }
 
+    /// Where each stretch of the section's data is in the files (rom32.map: a 32-bit game's files read from its NSP where it is,
+    /// by the module the Switch 1's menu puts in with its code, loader/rom32). `own`: the number of this NCA's file and key;
+    /// `under_file`: the game's NCA's (an update's patch lays its stretches over the game's).
+    struct Stretch {
+        u64 at, size, file_at, nca_at;
+        u8 upper[8];
+        u8 file, key, crypto;
+    };
+    bool Stretches(const Section& s, u8 own, u8 under_file, std::vector<Stretch>& out) {
+        if (!has_key && s.crypto != 1) {
+            return false;
+        }
+        if (!s.patch) {
+            if (s.crypto != 1 && s.crypto != 3) {
+                why = "unsupported NCA encryption type (" + std::to_string(s.crypto) + ")";
+                return false;
+            }
+            Stretch t{0, s.data_size, base + s.start + s.data_off, s.start + s.data_off, {}, own, own, static_cast<u8>(s.crypto)};
+            std::memcpy(t.upper, s.ctr, 8);
+            out.push_back(t);
+            return true;
+        }
+        if (!Tables(s) || !under || !under_section) {
+            why = "could not read update patch tables";
+            return false;
+        }
+        const u64 lo_all = s.data_off, hi_all = s.data_off + s.data_size;
+        for (std::size_t i = 0; i < where.size(); ++i) {
+            const Where& w = where[i];
+            const u64 end = i + 1 < where.size() ? where[i + 1].virt : patched_size;
+            u64 lo = std::max(w.virt, lo_all);
+            const u64 hi = std::min(end, hi_all);
+            if (lo >= hi) {
+                continue;
+            }
+            u64 src = w.phys + (lo - w.virt), n = hi - lo;
+            if (!w.in_patch) {
+                Stretch t{lo - lo_all, n, under->base + under_section->start + src, under_section->start + src, {}, under_file, 0, 3};
+                std::memcpy(t.upper, under_section->ctr, 8);
+                out.push_back(t);
+                continue;
+            }
+            while (n) {
+                auto c = std::upper_bound(counters.begin(), counters.end(), src, [](u64 v, const Counter& k) { return v < k.at; });
+                if (c == counters.begin()) {
+                    return false;
+                }
+                --c;
+                const u64 stop = c + 1 != counters.end() ? (c + 1)->at : src + n;
+                const u64 part = std::min<u64>(n, stop - src);
+                Stretch t{lo - lo_all, part, base + s.start + src, s.start + src, {}, own, 1, 3};
+                std::memcpy(t.upper, s.ctr, 4);
+                t.upper[4] = static_cast<u8>(c->value >> 24);
+                t.upper[5] = static_cast<u8>(c->value >> 16);
+                t.upper[6] = static_cast<u8>(c->value >> 8);
+                t.upper[7] = static_cast<u8>(c->value);
+                out.push_back(t);
+                lo += part, src += part, n -= part;
+            }
+        }
+        return !out.empty();
+    }
+
     File& f;
     u64 base, size;
     std::vector<u8> h;
@@ -2042,7 +2105,152 @@ Facts ControlFacts(Nca* control, u64 title_id) {
     return facts;
 }
 
-void RunNsp(std::string path, std::string update_path, std::string keys_path, std::string into, u64 want) {
+#ifdef NX2FLOW_SWITCH1
+} // namespace
+// The 32-bit module that gives a 32-bit game its files from its NSP where it is (loader/rom32, built into the menu: rom32_nso.S)
+extern "C" const u8 kRom32Nso[], kRom32NsoEnd[];
+namespace {
+
+constexpr std::size_t kRom32Tables = 6u << 20; // (the room the module has for the map's tables: rom32.c's TABLES_SIZE)
+
+/// A file's path as the console's file system service takes it on the card ("/nx2-flow/games/..."): empty for one not on it.
+std::string Rom32Path(const std::string& path) {
+    if (path.rfind("sdmc:/", 0) != 0 || path.size() - 5 >= 0x300) {
+        return {};
+    }
+    std::vector<Nup::Part> parts = Nup::PartsOf(path);
+    if (parts.size() > 1 || Nup::RemoteNamed(path)) {
+        return {};
+    }
+    return path.substr(5);
+}
+
+/// rom32.map (loader/rom32/rom32.c says what it holds): the RomFS section's stretches in the files, and its blocks when it is
+/// compressed.
+bool WriteRom32Map(Nca& program, const Section& romfs, const std::vector<std::string>& files, bool update_apart, const std::string& to,
+                   std::string& error) {
+    if (romfs.sparse || (program.under_section && program.under_section->sparse)) {
+        error = "sparse RomFS sections are not supported";
+        return false;
+    }
+    std::vector<Nca::Stretch> stretches;
+    const u8 own = romfs.patch && update_apart ? 1 : 0;
+    if (!program.Stretches(romfs, own, 0, stretches)) {
+        error = "could not map the RomFS" + (program.why.empty() ? std::string{} : ": " + program.why);
+        return false;
+    }
+    std::sort(stretches.begin(), stretches.end(), [](const Nca::Stretch& a, const Nca::Stretch& b) { return a.at < b.at; });
+    struct Block {
+        u64 virt, phys;
+        u32 kept;
+        u8 kind;
+    };
+    std::vector<Block> blocks;
+    u64 image = romfs.data_size;
+    if (romfs.packed) {
+        std::vector<u8> t(static_cast<std::size_t>(romfs.packed_size));
+        if (!program.Read(romfs, romfs.packed_off, t.data(), t.size())) {
+            error = "could not read RomFS block table";
+            return false;
+        }
+        image = Rd64(t.data() + 8);
+        const u32 buckets = Rd32(t.data() + 4);
+        for (u32 k = 0; k < buckets; ++k) {
+            const std::size_t at = 0x4000 * (k + 1);
+            if (at + 0x10 > t.size()) {
+                break;
+            }
+            const u32 count = Rd32(t.data() + at + 4);
+            for (u32 e = 0; e < count; ++e) {
+                const u8* p = t.data() + at + 0x10 + e * 0x18;
+                if (p + 0x18 > t.data() + t.size()) {
+                    break;
+                }
+                blocks.push_back({Rd64(p), Rd64(p + 8), Rd32(p + 20), p[16]});
+            }
+        }
+        std::sort(blocks.begin(), blocks.end(), [](const Block& a, const Block& b) { return a.virt < b.virt; });
+        for (std::size_t i = 0; i < blocks.size(); ++i) {
+            const u64 n = (i + 1 < blocks.size() ? blocks[i + 1].virt : image) - blocks[i].virt;
+            if (blocks[i].kind == 3 && (n > 0x40000 || blocks[i].kept > 0x40000)) { // (rom32.c's BLOCK_MAX)
+                error = "a compressed RomFS block is larger than the 32-bit module takes";
+                return false;
+            }
+            if (blocks[i].kind != 0 && blocks[i].kind != 1 && blocks[i].kind != 3) {
+                error = "unsupported RomFS block compression";
+                return false;
+            }
+        }
+    }
+    if (stretches.size() * 48 + blocks.size() * 24 > kRom32Tables) {
+        error = "the RomFS has too many pieces for the 32-bit module (" + std::to_string(stretches.size()) + " stretches, " +
+                std::to_string(blocks.size()) + " blocks)";
+        return false;
+    }
+    std::vector<u8> m(32);
+    std::memcpy(m.data(), "NXR32MAP", 8);
+    Wr32(m.data() + 8, 2);
+    Wr32(m.data() + 12, static_cast<u32>(stretches.size()));
+    Wr64(m.data() + 16, image);
+    Wr32(m.data() + 24, static_cast<u32>(files.size()));
+    Wr32(m.data() + 28, static_cast<u32>(blocks.size()));
+    for (const std::string& f : files) {
+        std::vector<u8> name(0x300);
+        std::memcpy(name.data(), f.data(), std::min<std::size_t>(f.size(), 0x2FF));
+        m.insert(m.end(), name.begin(), name.end());
+    }
+    // the keys: 0, the game's NCA's (or the only one's); 1, its update's
+    const Nca* game = romfs.patch && program.under ? program.under : &program;
+    const u8* keys[4] = {game->key, romfs.patch ? program.key : nullptr, nullptr, nullptr};
+    for (const u8* k : keys) {
+        u8 zero[16]{};
+        m.insert(m.end(), k ? k : zero, (k ? k : zero) + 16);
+    }
+    for (const Nca::Stretch& t : stretches) {
+        u8 e[48]{};
+        Wr64(e, t.at), Wr64(e + 8, t.size), Wr64(e + 16, t.file_at), Wr64(e + 24, t.nca_at);
+        std::memcpy(e + 32, t.upper, 8);
+        e[40] = t.file, e[41] = t.key, e[42] = t.crypto;
+        m.insert(m.end(), e, e + 48);
+    }
+    for (const Block& b : blocks) {
+        u8 e[24]{};
+        Wr64(e, b.virt), Wr64(e + 8, b.phys), Wr32(e + 16, b.kept);
+        e[20] = b.kind;
+        m.insert(m.end(), e, e + 24);
+    }
+    if (!WriteSmall(to, m.data(), m.size())) {
+        error = "could not write rom32.map";
+        return false;
+    }
+    return true;
+}
+
+/// The game's main.npdm let use the SD card (its file system service's permission bit 21, SdCard, in ACI0's and ACID's file
+/// system access): the module reads the game's NSP from it. False when it isn't a main.npdm that can be read.
+bool NpdmWithSdCard(std::vector<u8>& npdm) {
+    constexpr u64 kSdCard = 1ull << 21;
+    if (npdm.size() < 0x80 || std::memcmp(npdm.data(), "META", 4) != 0) {
+        return false;
+    }
+    const u32 aci0 = Rd32(npdm.data() + 0x70), acid = Rd32(npdm.data() + 0x78);
+    if (aci0 + 0x28 > npdm.size() || acid + 0x228 > npdm.size() || std::memcmp(npdm.data() + aci0, "ACI0", 4) != 0 ||
+        std::memcmp(npdm.data() + acid + 0x200, "ACID", 4) != 0) {
+        return false;
+    }
+    const u32 fah = aci0 + Rd32(npdm.data() + aci0 + 0x20), fac = acid + Rd32(npdm.data() + acid + 0x220);
+    if (fah + 12 > npdm.size() || fac + 12 > npdm.size()) {
+        return false;
+    }
+    Wr64(npdm.data() + fah + 4, Rd64(npdm.data() + fah + 4) | kSdCard);
+    Wr64(npdm.data() + fac + 4, Rd64(npdm.data() + fac + 4) | kSdCard);
+    return true;
+}
+#endif
+
+/// rom32: the game prepared in place of unpacked (the Switch 1's, a 32-bit game's): its code only, with the module that reads
+/// its files from its NSP (and its update's) where they are, and their map.
+void RunNsp(std::string path, std::string update_path, std::string keys_path, std::string into, u64 want, bool rom32) {
     std::string error;
     const std::string work = Parent(into) + "/." + into.substr(into.rfind('/') + 1) + ".unpacking";
     Keys keys;
@@ -2104,7 +2312,7 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
         for (const auto& [name, e] : modules) {
             total += e.size;
         }
-        const u64 romfs_size = romfs ? RomfsSize(*program, *romfs) : 0; // (a compressed one: its size unpacked)
+        const u64 romfs_size = romfs && !rom32 ? RomfsSize(*program, *romfs) : 0; // (a compressed one: its size unpacked)
         total += romfs_size;
         {
             std::lock_guard lock{g_mutex};
@@ -2143,7 +2351,39 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
             error = "could not write ExeFS stub files";
         }
     }
-    if (ok && romfs) {
+#ifdef NX2FLOW_SWITCH1
+    if (ok && romfs && rom32) {
+        // the module as the first subsdk the game hasn't (a module of the game's own name would take the game's place)
+        Stage("Writing the 32-bit module and the map of the game's files...");
+        std::string slot;
+        for (int k = 0; k <= 9 && slot.empty(); ++k) {
+            const std::string name = "subsdk" + std::to_string(k);
+            if (!modules.count(name)) {
+                slot = name;
+            }
+        }
+        std::vector<u8> npdm = ReadAll(work + "/exefs/main.npdm");
+        if (slot.empty()) {
+            error = "the game has every subsdk module: no room for the 32-bit module";
+            ok = false;
+        } else if (!NpdmWithSdCard(npdm) || !WriteSmall(work + "/exefs/main.npdm", npdm.data(), npdm.size())) {
+            error = "could not read or write exefs/main.npdm";
+            ok = false;
+        } else if (!WriteSmall(work + "/exefs/" + slot, kRom32Nso, static_cast<std::size_t>(kRom32NsoEnd - kRom32Nso)) ||
+                   (std::remove((work + "/exefs/" + slot + ".stub").c_str()), false)) {
+            error = "could not write exefs/" + slot;
+            ok = false;
+        } else {
+            std::vector<std::string> files{Rom32Path(path)};
+            const bool update_apart = !update_path.empty() && romfs->patch;
+            if (update_apart) {
+                files.push_back(Rom32Path(update_path));
+            }
+            ok = WriteRom32Map(*program, *romfs, files, update_apart, work + "/rom32.map", error);
+        }
+    }
+#endif
+    if (ok && romfs && !rom32) {
         Stage("Extracting RomFS...");
         Out out;
         ok = OpenRomfs(out, work, RomfsSize(*program, *romfs)) && WriteNspRomfs(*program, *romfs, out, error) && out.Close();
@@ -2281,9 +2521,28 @@ bool StartNsp(const std::string& nsp, const std::string& update, const std::stri
     if (!Begin(error)) {
         return false;
     }
-    g_thread = std::thread{RunNsp, nsp, update, keys, into, want};
+    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, false};
     return true;
 }
+
+#ifdef NX2FLOW_SWITCH1
+bool CanPrepare(const std::string& nsp, const std::string& update) {
+    return !Rom32Path(nsp).empty() && (update.empty() || !Rom32Path(update).empty());
+}
+
+bool StartPrepare(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
+                  std::string& error) {
+    if (!CanPrepare(nsp, update)) {
+        error = "only a whole NSP or XCI file on the SD card can be prepared";
+        return false;
+    }
+    if (!Begin(error)) {
+        return false;
+    }
+    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, true};
+    return true;
+}
+#endif
 
 bool CardLook(CardFacts& out, std::string& error) {
     std::lock_guard lock{g_card_mutex};

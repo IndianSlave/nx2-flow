@@ -990,7 +990,16 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     snprintf(from, sizeof from, "%s/exefs/main", G->home), snprintf(to, sizeof to, "%s/exefs.nsp", G->home);
     const int code = exists(from) || exists(to);
     snprintf(from, sizeof from, "%s/romfs.bin", G->home), snprintf(to, sizeof to, "%s/romfs", G->home);
-    const int image = exists(from) || lfs_usb_image, loose = !lfs_usb_image && is_dir(to);
+    int image = exists(from) || lfs_usb_image;
+    const int loose = !lfs_usb_image && is_dir(to);
+#ifdef NX2FLOW_SWITCH1
+    // (a 32-bit game prepared, not unpacked: rom32.map in place of romfs.bin, and the module in its exefs/ that reads the game's
+    // files from its NSP with it (loader/rom32). The title's own RomFS is never opened by the game)
+    char rom32_map[300];
+    snprintf(rom32_map, sizeof rom32_map, "%s/rom32.map", G->home);
+    const int rom32 = !image && !loose && exists(rom32_map);
+    if (rom32) image = 1;
+#endif
     if (lfs_usb_image && lfs_net_host && !lfs_hen_reads_net()) {
         say("an image on a PC needs the nx2 fork's kaiHEN files that read one (hen/main and ro/main): nothing moved\n");
         snprintf(move_why, sizeof move_why, "an image on a PC needs the nx2 fork's kaiHEN files (hen/main and ro/main)");
@@ -1133,6 +1142,26 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         }
         say("main.npdm: the game's own, %s (Atmosphère's loader gives it the title's program id)\n",
             game_flags < 0 ? "its kind not read" : (game_flags & 1) ? "64-bit" : "32-bit");
+        if (rom32) {
+            // (the map where the module reads it: one at a time, the game started last's)
+            mkdir("sdmc:/nx2-flow", 0777);
+            FILE *in = fopen(rom32_map, "rb"), *out = in ? fopen("sdmc:/nx2-flow/rom32.map", "wb") : NULL;
+            static char buf[0x10000];
+            size_t n, all = 0;
+            int good = in && out;
+            while (good && (n = fread(buf, 1, sizeof buf, in)) > 0) good = fwrite(buf, 1, n, out) == n, all += n;
+            if (in) fclose(in);
+            if (out && fclose(out)) good = 0;
+            remove("sdmc:/nx2-flow/rom32-log.txt");
+            if (!good) {
+                say("rom32.map couldn't be copied to sdmc:/nx2-flow/: nothing started\n");
+                snprintf(move_why, sizeof move_why, "could not copy rom32.map to sdmc:/nx2-flow/");
+                flow_put_back();
+                return -1;
+            }
+            say("prepared, not unpacked: rom32.map (%u KB) copied to sdmc:/nx2-flow/; the game's files are read from its NSP "
+                "(sdmc:/nx2-flow/rom32-log.txt says how)\n", (unsigned)(all >> 10));
+        }
         // (a romfs.bin written in parts, romfs.bin/00, 01...: marked as one file, the console's own way of a file larger than FAT32
         // takes, which Atmosphère then reads as the one image)
         char bin[400];

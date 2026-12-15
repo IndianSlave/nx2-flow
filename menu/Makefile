@@ -85,7 +85,7 @@ UHS      := third_party/libusbhsfs
 UHS_C    := $(patsubst $(UHS)/source/%.c,%,$(wildcard $(UHS)/source/*.c $(UHS)/source/fatfs/*.c $(UHS)/source/sxos/*.c))
 USB_O    := $(foreach u,$(UHS_C),$(OUT)/uhs/$(u).o)
 SHADERS  := vsh color_fsh layer_fsh picture_fsh piece_fsh quad_fsh box_fsh
-USB_O    += $(foreach s,$(SHADERS),$(OUT)/shaders/$(s)_dksh.o)
+USB_O    += $(foreach s,$(SHADERS),$(OUT)/shaders/$(s)_dksh.o) $(OUT)/rom32_nso.o
 endif
 OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/standin_nro.o $(OUT)/lfs_run.o $(OUT)/compat_core.o $(USB_O) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
 HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
@@ -107,6 +107,15 @@ $(STANDIN_NRO): standin/source/main.c standin/Makefile
 
 $(OUT)/standin_nro.o: source/standin_nro.S $(STANDIN_NRO) | $(OUT)
 	$(CC) $(ARCH) -DSTANDIN_NRO='"$(STANDIN_NRO)"' -c $< -o $@
+
+# (the Switch 1's: the 32-bit module that gives a 32-bit game its files from its NSP, ../loader/rom32, built by its build.py with
+# devkitARM and built in: extract.cpp writes it into the game's exefs/ when it is prepared)
+ROM32_NSO := ../loader/rom32/out/rom32.nso
+$(ROM32_NSO): $(wildcard ../loader/rom32/*.c ../loader/rom32/*.h ../loader/rom32/*.S ../loader/rom32/*.ld ../loader/rom32/build.py)
+	$(PYTHON) ../loader/rom32/build.py
+
+$(OUT)/rom32_nso.o: source/rom32_nso.S $(ROM32_NSO) | $(OUT)
+	$(CC) $(ARCH) -DROM32_NSO='"$(ROM32_NSO)"' -c $< -o $@
 
 $(OUT)/lfs_run.o: source/lfs/lfs_run.c $(wildcard source/lfs/*.h) | $(OUT)
 	$(CC) $(CFLAGS) -Wno-format-truncation -c $< -o $@

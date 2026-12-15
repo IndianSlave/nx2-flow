@@ -737,6 +737,7 @@ private:
     float unpack_since{};
     // A game card's dump of several games: which one is unpacked (0: not chosen yet), how many it has, and the list to choose from.
     std::uint64_t unpack_want{};
+    bool unpack_prepare{}; // (the Switch 1's: a 32-bit game prepared, its code only, its files read from its NSP: Extract::StartPrepare)
     int unpack_games{1};
     std::vector<Extract::Title> pick_games;
     std::string left_home;                  // The folder the left game was told to be of ("" not told).

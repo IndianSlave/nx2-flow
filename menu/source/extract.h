@@ -47,6 +47,16 @@ bool StartNup(const std::vector<Nup::Part>& parts, const std::string& into, std:
 bool StartNsp(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
               std::string& error);
 
+#ifdef NX2FLOW_SWITCH1
+/// The Switch 1's, for a 32-bit game: prepared in place of unpacked. Its code is written into `into` (exefs/, with the 32-bit
+/// module loader/rom32 as a subsdk the game hasn't, and its main.npdm let use the SD card) with rom32.map, the map of its files in
+/// the NSP (and its update's): the module reads them from there as the game runs, so the files have to stay where they are. Only
+/// for files on the SD card, each whole (CanPrepare).
+bool CanPrepare(const std::string& nsp, const std::string& update);
+bool StartPrepare(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
+                  std::string& error);
+#endif
+
 /// The games in an NSP or a game card's dump (a collection's card has several): read with the keys, at once.
 struct Title {
     std::uint64_t title{};

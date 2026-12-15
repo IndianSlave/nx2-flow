@@ -3592,7 +3592,15 @@ void App::AskUnpack(const Game& game) {
         unpack_want = 0;
         unpack_games = 1;
     }
-    if (nsp) {
+    unpack_prepare = false;
+#ifdef NX2FLOW_SWITCH1
+    // (a 32-bit game's NSP or XCI on the SD card, whole: prepared, its code only (about 30 MB), with the 32-bit module that reads its
+    // files from the NSP as it runs. The file stays where it is: moved or deleted, the game can't start)
+    unpack_prepare = nsp && game.kind == 4 && Extract::CanPrepare(OnCard(game.File()), game.update.empty() ? std::string{} : OnCard(game.update));
+#endif
+    if (unpack_prepare) {
+        size = 64ull << 20;
+    } else if (nsp) {
         size = game.size; // (about the game folder's size: an NSP's program and files; one compressed in it is checked as it is unpacked)
     } else if (!Extract::NupSize(NupPartsOf(game), size, error)) {
         Notice("Could not read NUP: " + error, true);
@@ -3623,6 +3631,15 @@ void App::AskUnpack(const Game& game) {
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
 #ifdef NX2FLOW_SWITCH1
+    if (unpack_prepare) {
+        PutQuestion(Ask::Unpack, "Prepare this 32-bit game?",
+                    "The game loader runs 64-bit games only. Writes the game's code (about 30 MB) into a game folder with a 32-bit "
+                    "module that reads the game's files from its " + what + " as it runs, nothing unpacked; the game then starts "
+                    "in place of an installed title through Atmosphère. Experimental. The " + what + " is kept, and must stay where "
+                    "it is: moved or deleted, the game can't start. DLC is not served.",
+                    "Prepare", "Back");
+        return;
+    }
     PutQuestion(Ask::Unpack, "Unpack this 32-bit game?",
                 "The game loader runs 64-bit games only. Extracts " + HumanSize(size) +
                     " into a game folder (exefs/ and romfs.bin), which then starts in place of an installed title through "
@@ -3655,9 +3672,14 @@ void App::BeginUnpack() {
     }
     unpack_into = into;
     std::string error;
+    const std::string update = unpacking.update.empty() ? std::string{} : OnCard(unpacking.update);
+#ifdef NX2FLOW_SWITCH1
+    const bool ok = unpack_prepare ? Extract::StartPrepare(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
+                    : unpacking.form == Game::Form::Nsp
+#else
     const bool ok = unpacking.form == Game::Form::Nsp
-                        ? Extract::StartNsp(OnCard(unpacking.File()), unpacking.update.empty() ? std::string{} : OnCard(unpacking.update),
-                                            OnCard(kKeys), OnCard(into), unpack_want, error)
+#endif
+                        ? Extract::StartNsp(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
                         : Extract::StartNup(NupPartsOf(unpacking), OnCard(into), error);
     if (!ok) {
         Notice("Could not unpack: " + error, true);
@@ -3687,6 +3709,8 @@ void App::FinishUnpack(const Extract::Progress& p) {
     Platform::KeepAwake(false);
     Extract::Clear();
     mode = Mode::Shelf;
+    const bool prepared = unpack_prepare;
+    unpack_prepare = false;
     if (dumping) {
         dumping = false;
         Extract::CardDone();
@@ -3723,7 +3747,8 @@ void App::FinishUnpack(const Extract::Progress& p) {
             Notice("Unpack canceled");
             return;
         }
-        PutQuestion(Ask::Told, "Unpack failed", "Could not unpack game: " + p.error + ".", "OK", "Back", true);
+        PutQuestion(Ask::Told, prepared ? "Prepare failed" : "Unpack failed",
+                    (prepared ? "Could not prepare game: " : "Could not unpack game: ") + p.error + ".", "OK", "Back", true);
         Rescan();
         if (files_return) {
             files_return = false;
@@ -3734,7 +3759,7 @@ void App::FinishUnpack(const Extract::Progress& p) {
     // the container, deleted now that the folder is whole (an NSP's update with it); a game card's dump of several games is kept,
     // and every file when the extraction screen says so
     const bool multi_card = unpack_games > 1;
-    const bool keep = multi_card || unpack_keep;
+    const bool keep = multi_card || unpack_keep || prepared; // (a prepared game's files are read from its file: never deleted)
     bool removed = keep || RemoveGame(unpacking);
     if (!keep && !unpacking.update.empty()) {
         removed = RemoveWithParts(unpacking.update) && removed;
@@ -3754,6 +3779,10 @@ void App::FinishUnpack(const Extract::Progress& p) {
     if (files_return) {
         files_return = false;
         OpenFiles();
+    }
+    if (prepared) {
+        Notice("Prepared: its files stay in the " + std::string{unpacking.card_dump ? "XCI" : "NSP"} + " file. Press A to start.");
+        return;
     }
     Notice(removed ? (keep && !multi_card ? "Unpacked (source file kept). Press A to start." : "Unpacked. Press A to start.")
                    : "Unpacked (could not delete all source files).",
@@ -13057,7 +13086,7 @@ void App::DrawUnpack(Canvas& c) {
     const int W = c.Width();
     const int w = 860, x = (W - w) / 2, y = 150, h = 330;
     c.FillRoundRect(x, y, w, h, 16, kColBg);
-    DrawGameHead(c, x, y, w, unpacking, !dumping ? "Unpacking for LayeredFS" : dump_xci ? "Backing up game card" : "Backing up game card for LayeredFS");
+    DrawGameHead(c, x, y, w, unpacking, !dumping ? unpack_prepare ? "Preparing the 32-bit game" : "Unpacking for LayeredFS" : dump_xci ? "Backing up game card" : "Backing up game card for LayeredFS");
     const Extract::Progress p = Extract::Look();
     const double part = p.total ? std::min(1.0, static_cast<double>(p.done) / static_cast<double>(p.total)) : 0.0;
     int ty = y + 96 + 46;

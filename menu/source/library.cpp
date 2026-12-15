@@ -487,6 +487,19 @@ Game ReadFolderGame(const std::string& card_path) {
             game.note += " (romfs.bin in parts)";
         }
     }
+#ifdef NX2FLOW_SWITCH1
+    else if (stat(OnCard(card_path + "/rom32.map").c_str(), &st) == 0) {
+        // (prepared, not unpacked: the map's own word for the size of the game's files, which stay in its NSP)
+        const std::vector<unsigned char> head = ReadSmall(OnCard(card_path + "/rom32.map"), 32);
+        if (head.size() == 32 && std::memcmp(head.data(), "NXR32MAP", 8) == 0) {
+            for (int k = 7; k >= 0; --k) {
+                game.size = game.size << 8 | head[16 + k];
+            }
+        }
+        game.mtime = st.st_mtime;
+        game.note = "Prepared (reads its NSP)";
+    }
+#endif
     return game;
 }
 
@@ -634,7 +647,11 @@ std::uint64_t RomfsBytes(const std::string& card_path) {
 
 bool IsGameFolder(const std::string& card_path) {
     return (Exists(card_path + "/exefs/main") || Exists(card_path + "/exefs.nsp")) &&
-           (Exists(card_path + "/romfs.bin") || IsFolder(card_path + "/romfs"));
+           (Exists(card_path + "/romfs.bin") || IsFolder(card_path + "/romfs")
+#ifdef NX2FLOW_SWITCH1
+            || Exists(card_path + "/rom32.map") // (a 32-bit game prepared: its files read from its NSP, extract.h's StartPrepare)
+#endif
+           );
 }
 
 std::string FolderNameFor(const std::string& title, const std::string& fallback) {
