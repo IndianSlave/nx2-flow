@@ -896,6 +896,8 @@ bool ParseStyle(const std::string& text, Style& out) {
             out.cursor_player = c.Bool("player", false);
             out.cursor_player_text = c.Str("playerText", "P1");
             out.cursor_player_color = c.Color("playerColor", out.cursor_player_color);
+            out.cursor_color = c.Color("color", 0);
+            out.cursor_outline = c.Color("outline", 0);
             JS_FreeValue(ctx, cursor);
         } else {
             JS_FreeValue(ctx, cursor);

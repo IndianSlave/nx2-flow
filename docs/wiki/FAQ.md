@@ -153,6 +153,13 @@ it to *GPU* to try again. The change takes effect the next time nx2-flow opens. 
 A Joy-Con 2 slid on a table works as a mouse. The cursor hides after 8 seconds without moving, or when you use the D-pad. See
 [Using the menu](Using-the-menu.md#joy-con-2-as-a-mouse).
 
+### The Joy-Con 2 mouse does nothing.
+
+Older builds never showed the cursor on the console: update nx2-flow. If it still does nothing, turn on **Settings > Show
+frame rate**: the line under it says what the menu reads. *mouse: no Joy-Con 2*: the Joy-Cons give no mouse. *in hand*:
+the Joy-Con hasn't slid on a surface yet. *on table*: the cursor should show. *unavailable*: the system didn't give the
+menu the mouse.
+
 ### The style doesn't change.
 
 A stick pressed in on the shelf changes the style; L and R go through the views. While a Joy-Con 2 is used as a mouse, its L, R, ZL and ZR are its clicks. Also, a style can be left out of L and R in

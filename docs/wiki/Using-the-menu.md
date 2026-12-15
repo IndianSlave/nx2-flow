@@ -97,7 +97,8 @@ On a question, only a tap on one of its buttons answers it. A tap anywhere else 
 
 ## Joy-Con 2 as a mouse
 
-Slide a Joy-Con 2 on a table, as a mouse. A cursor shows on the screen.
+Put a Joy-Con 2 on its side on a table, its sensor down, and slide it, as a mouse. A cursor shows on the screen once it
+has moved a little. Its R or ZR (L or ZL on a left Joy-Con) is the left click, and its stick is the wheel.
 
 ![The pointer as a hand](images/pointer-hand.png)
 
@@ -109,9 +110,14 @@ Slide a Joy-Con 2 on a table, as a mouse. A cursor shows on the screen.
 | Wheel | Move through the games. | Up and down. |
 
 - On a question, a left click answers only on one of its buttons; a right click is **B**.
-- The cursor hides after 8 seconds without moving, or when you use the D-pad or A.
-- While the Joy-Con 2 is a mouse, its L, ZL, R and ZR are its clicks, not the pad's buttons.
-- The style decides the cursor: an arrow, or a hand.
+- The cursor hides after 8 seconds without moving, or when you use the D-pad or A. After 8 seconds still, the Joy-Con
+  is a controller again: slide it to have the cursor back.
+- While the Joy-Con 2 is a mouse, its shoulder buttons are its clicks and its stick the wheel, not the pad's. The other
+  Joy-Con's buttons work as always.
+- The style decides the cursor: an arrow, a hand, or a picture of its own, its size and colours
+  ([Styles](Styles.md#cursor)).
+- **Settings > Show frame rate** also shows what the mouse is doing, under the frame rate: which Joy-Con (L or R),
+  *on table* or *in hand*, and where it points.
 
 ## Starting a game
 
