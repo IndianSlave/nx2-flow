@@ -610,8 +610,8 @@ static void apply_rela(const Nx2Module *m, const Rela *r, u64 count) {
             const int kept = s->shndx && ((s->info >> 4) == 0 || (s->other & 3));
             void *v = kept ? (void *)nx2_host(m, s->value) : nx2_symbol(name);
             if (!v && s->shndx) v = (void *)nx2_host(m, s->value);
-#ifdef __SWITCH2__
-            if (!s->shndx) {  // an import the port answers itself (gl2.c)
+#if defined(__SWITCH2__) || defined(NX2_LOADER)
+            if (!s->shndx) {  // an import the port answers itself (gl2.c; a Switch 1's loader: override1.c)
                 void *mine = nx2_override(name);
                 if (mine) v = mine, overridden++;
             } else if (!strncmp(name, "_ZN5movie", 9) || !strncmp(name, "_ZN2nn4diag6detail21GetProcessName", 34)) {
@@ -1140,6 +1140,12 @@ void nx2_start(u32 main_thread) {
     void (*sdk_start)(u64, u64, Fn, Fn, Fn) = (void (*)(u64, u64, Fn, Fn, Fn))nx2_symbol("_ZN2nn4init5StartEmmPFvvES2_");
     if (!sdk_start) sdk_start = (void (*)(u64, u64, Fn, Fn, Fn))nx2_symbol("_ZN2nn4init5StartEmmPFvvES2_S2_");
     watched = main_thread;
+#if !defined(__SWITCH2__) && defined(NX2_LOADER)
+    {
+        extern u32 nx2_main_handle;  // (override1.c)
+        nx2_main_handle = main_thread;
+    }
+#endif
 #ifdef __SWITCH2__
     {
         extern u32 nx2_main_handle;  // (gl2.c)

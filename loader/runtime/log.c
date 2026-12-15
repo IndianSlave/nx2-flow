@@ -185,7 +185,7 @@ static void crash_file(const char *why, const char *detail, const char *log_path
     fclose(out);
 }
 
-#ifdef __SWITCH2__
+#if defined(__SWITCH2__) || defined(NX2_LOADER)
 // How the console is set, said when it changes: docked or handheld, and the "performance configuration" the system has the
 // program on (its processor's and its graphics processor's speeds). A game that is slow in one mode and not in the other, or
 // slow after its loading is over (a game has the processor sped up and the graphics processor slowed while it loads, and asks
@@ -219,7 +219,7 @@ static void writer_main(void *arg) {
     for (;;) {
         svcSleepThread(waiting ? 500000 : 50000000);
         const int q = quit;
-#ifdef __SWITCH2__
+#if defined(__SWITCH2__) || defined(NX2_LOADER)
         // (every two seconds by the clock: the rounds of this loop are of no fixed length)
         static u64 looked;
         const u64 tick = armGetSystemTick();
@@ -230,7 +230,11 @@ static void writer_main(void *arg) {
 #endif
 #ifdef NX2_LOADER
         nx2_told_short_flush();
+#ifdef __SWITCH2__
         if (!q) nx2_patches_step(), nx2_keep_step(), nx2_hhboost_step(nx2_handheld);
+#else
+        if (!q) nx2_patches_step(), nx2_keep_step(), nx2_hhboost_step(-1);  // (the Switch 1's loader: docked or not, not asked)
+#endif
 #endif
         flush();
         if (crash_now) {

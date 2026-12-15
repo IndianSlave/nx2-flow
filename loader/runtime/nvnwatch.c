@@ -3,7 +3,7 @@
 // its eighteenth with a black screen and no word (2026-11-24): to tell whether that follows its first work for the graphics
 // processor, the driver's functions that hand work over (a queue's) and show a picture (a window's) are counted here as the game
 // calls them, and with <folder>/nogpu there the lists of commands are never handed over and no picture is shown.
-#ifdef __SWITCH2__
+#if defined(__SWITCH2__) || defined(NX2_LOADER)  // (a Switch 1's game loader too: a game's own NVN, as on a Switch 2)
 #include <stdio.h>
 
 #include <string.h>
@@ -1514,7 +1514,14 @@ static struct {
     float rows_x, rows_w, row_y0, row_h;
 } menu;
 // (the first page's rows: those for Switch games only are left out with a Switch 2 game. main_row: the nth that is there; main_pos: its place)
+#ifdef __SWITCH2__
 static int main_there(int row) { return nx2_compat || (row != ROW_REFRESH && row != ROW_CORES && row != ROW_FSR && row != ROW_COMPAT); }
+#else
+// (a Switch 1's game loader: no Switch 2 code for Switch games, and no variable refresh or docked speeds in handheld on a Switch)
+static int main_there(int row) {
+    return row != ROW_REFRESH && row != ROW_CORES && row != ROW_FSR && row != ROW_COMPAT && row != ROW_VRR && row != ROW_HHBOOST;
+}
+#endif
 static int main_row(int pos) {
     int row = 0;
     for (; row < ROWS_MAIN - 1; row++)

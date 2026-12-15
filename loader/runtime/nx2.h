@@ -69,7 +69,10 @@ void nx2_game_room_trimmed(u64 end);      // ... and that it ends there now: wha
 u64 nx2_game_bss_room_end(void);          // how far that stretch must grow for whole modules' bss when it falls short (0: already fits)
 void nx2_game_room_grown(u64 end);        // ... and that it was grown to end
 int nx2_merge_plan(const char *wish);     // merge.c: the modules that needn't be whole made into one image, when the game needs the room
-int nx2_merge_map(void *ro_service);      // ... and that image mapped by the loader service, after the modules kept whole
+int nx2_merge_map(void);                  // ... and that image mapped by the loader service, after the modules kept whole
+// An image (an NRO's header in its first page) and its bss mapped as code (whole.c): by the loader service on a Switch 2, by the
+// program itself on a Switch 1. Where it is, in *at.
+u32 nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at);  // (a Result)
 u64 nx2_game_rom_size(void);               // the game's files as one image, made from the NUP's (and a mods folder's) as it is read
 u32 nx2_game_rom_read(u64 offset, u8 *to, u64 size, u64 *got);
 u32 nx2_game_aoc_count(void);              // its add-on content (kind 2 packages of the NUP file), each an image of its own

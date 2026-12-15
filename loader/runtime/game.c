@@ -13,6 +13,7 @@
 // part of its own code on a computer; a game with more than seven that have to be whole still needs a port.
 #ifdef NX2_LOADER
 #include <stdio.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -86,6 +87,11 @@ static char save[80] = "save";  // (game.cfg: the slot of saved data in use: "sa
 const char *nx2_game_save(void) { return save; }
 
 const char *nx2_home(void) { return home; }
+#ifdef __SWITCH2__
+#define NX2_SWITCH1 0
+#else
+#define NX2_SWITCH1 1  // (the game loader on a Switch 1)
+#endif
 const char *nx2_file(const char *name) {
     static char ring[8][192];
     static u32 next;
@@ -1154,12 +1160,21 @@ static void give(u32 *lock) { nx2_spin_unlock(lock); }
 // How much of the loader's own memory can still be had, found by asking: the largest piece, and how much in pieces of 8 MB.
 // (Only where the C library may be used: the program's start, the thread that unpacks.)
 static void room_said(const char *when) {
+#ifdef __SWITCH2__
     extern u64 heapGetTotalSize(void), heapGetFreeSize(void);  // (libounce's: its allocator's own count)
+#else
+    // (a Switch's: newlib's allocator, which counts the same two)
+    const struct mallinfo mi = mallinfo();
+#define heapGetFreeSize() ((u64)mi.fordblks)
+#define heapGetTotalSize() ((u64)mi.arena)
+#endif
     u64 all, largest;
     big_left(&all, &largest);
     nx2_log("[game] the loader's own memory, %s: of the %u MB kept for large pieces %u MB are free, %u MB in one piece; the allocator has %u MB free of %u\n", when,
             nx2_big_size >> 20, all >> 20, largest >> 20, heapGetFreeSize() >> 20, heapGetTotalSize() >> 20);
 }
+#undef heapGetFreeSize
+#undef heapGetTotalSize
 
 static void unpack_one(u32 rom_idx, u32 file) {
     const Ent *e = &roms[rom_idx].files[file];
@@ -1851,6 +1866,10 @@ int nx2_game_open(const char *path) {
         }
         if (nx2_compat && !strcmp(no, "off")) nx2_compat = 0, nx2_log("[game] game.cfg compat=off\n");
     }
+#ifndef __SWITCH2__
+    // (a Switch 1: a Switch game's SDK is this console's own, so none of the Switch 2's code for Switch games is put with it)
+    if (nx2_compat) nx2_compat = 0, nx2_log("[game] on a Switch: the game runs on its own SDK, without the Switch 2's code for Switch games\n");
+#endif
     if (nx2_compat) {
         char mb[16];
         setting("compat_memory", mb, sizeof mb);
@@ -1993,8 +2012,13 @@ int nx2_game_open(const char *path) {
         // (on by default for a Switch game run with the compat code, which it was made and tried with; off for a Switch 2
         // game's, whose own driver it hasn't been tried with and whose memory is tighter: game.cfg overlay=on turns it on)
         setting("overlay", said, sizeof said);
+#ifdef __SWITCH2__
         nx2_overlay = !strcmp(said, "on") ? 1 : !strcmp(said, "off") ? 0 : nx2_compat;
-        if (nx2_overlay && !nx2_compat) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): tried with few such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
+#else
+        // (a Switch 1: every game is a Switch game, on its own SDK, as a Switch game on a Switch 2 is under the compat code: on)
+        nx2_overlay = strcmp(said, "off") != 0;
+#endif
+        if (nx2_overlay && !nx2_compat && !NX2_SWITCH1) nx2_log("[overlay] on for a Switch 2 game (game.cfg overlay=on): tried with few such games; it takes %u MB of the game's memory\n", (u64)(NX2_OVERLAY_POOL >> 20));
         if (nx2_overlay) {  // (the buttons that open its menu: the game's own game.cfg overlay_keys, else the menu's, menu.cfg)
             void nx2_overlay_keys(const char *text, const char *from);
             char keys[200];
@@ -2014,6 +2038,12 @@ int nx2_game_open(const char *path) {
                 if (m) fclose(m);
             }
             nx2_overlay_keys(keys, from);
+        }
+        {  // (<folder>/accok: svc.c)
+            extern int nx2_accok;
+            FILE *f = fopen(NX2_F("accok"), "rb");
+            nx2_accok = f != NULL;
+            if (f) fclose(f), nx2_log("[ipc] <folder>/accok: the account service's 140 answered done when the system refuses it (2c7c)\n");
         }
         setting("screen", said, sizeof said);  // (screen=full: a Switch game told of the screen as it is, 4K too; svc.c)
         nx2_screen_full = !strcmp(said, "full");
@@ -2100,6 +2130,10 @@ int nx2_game_open(const char *path) {
                 setting("resolution", said, sizeof said);
                 nx2_res_force = atoi(said);
                 if (nx2_res_force < 240 || nx2_res_force > 2160) nx2_res_force = 0;
+#ifndef __SWITCH2__
+                // (a Switch 1: the 3D's targets made another size are a Switch 2's, not tried on this console's graphics processor)
+                if (nx2_res_force) nx2_log("[force] game.cfg says resolution=%s: not on a Switch 1 yet, left out\n", said), nx2_res_force = 0;
+#endif
                 // (a Switch 2 game needs the loader's memory for itself: 704 MB taken, one ended at once. Its twins get less)
                 // (and what it is given comes off what the game is told of: as little as the size chosen needs, the most for 4K)
                 const u16 want2 = nx2_res_force <= 540 ? 24 : nx2_res_force <= 720 ? 48 : nx2_res_force <= 1080 ? 96 : 160;

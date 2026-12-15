@@ -17,6 +17,7 @@ static u8 *heap_base;
 static u64 heap_max, heap_now;
 #ifdef NX2_LOADER
 extern int nx2_compat;
+int nx2_accok;  // (<folder>/accok: game.c reads it)
 extern u64 nx2_compat_block;
 #ifdef NX2_LOADER
 u64 nx2_hid_shmem;  // (the game's controllers' shared memory, as its SDK mapped it: nvnwatch.c reads it)
@@ -495,6 +496,9 @@ static int applet_ipc(u8 *m, u32 *h, u32 type, u32 cmd) {
     return 0;
 }
 #endif
+#ifndef COMPAT
+#define COMPAT 0  // (a Switch's: no Switch 2 code for Switch games)
+#endif
 
 // SendSyncRequest: made here, so the answer is seen too
 // ---------------------------------------------------------------- a service the started-over title may not open: stood in for
@@ -768,6 +772,13 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
         if (said) bytes_said("answered here", m);
         return;
     }
+    // (<folder>/accok: the account service's InitializeApplicationInfo, 140, answered done where the system refuses it with 2c7c,
+    // "no launch property": an emulator gives none to a homebrew program, where a console started over a game has the game's. For
+    // tries in one, of what comes after it; a game then has no user's account of the system's, the preselected user aside.)
+    // (game.c reads the file as the game is opened: no C library here)
+    extern int nx2_accok;
+    Nx2BcatReq acc_req;
+    const int acc_req_ok = nx2_accok && starts(who, "acc:u") && nx2_bcat_parse_req(m, &acc_req) && acc_req.cmd == 140;
     const int is_bcat = starts(who, "bcat");
     Nx2BcatReq bcat_req;
     int bcat_req_ok = 0;
@@ -1156,6 +1167,11 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
             nx2_log("[bcat] %s command %u returned %x: answered done\n", who, (u64)bcat_req.cmd, (u64)result);
             result = 0, got = 0;
         }
+    }
+    if (acc_req_ok && !rc && result == 0x2c7c) {
+        nx2_bcat_reply_ok(m, acc_req.is_domain);
+        nx2_log("[ipc] %s command 140 (InitializeApplicationInfo) refused with 2c7c: answered done (<folder>/accok)\n", who);
+        result = 0, got = 0;
     }
     if (is_sm && cmd == 1 && !rc && !got) {
         const u32 said = q ? result : short_result(m);

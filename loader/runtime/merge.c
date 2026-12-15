@@ -249,8 +249,7 @@ int nx2_merge_plan(const char *wish) {
 }
 
 // The image handed to the loader service, after the modules kept whole (whole.c), and each merged module told where it is.
-int nx2_merge_map(void *ro_service) {
-    Service *ro = ro_service;
+int nx2_merge_map(void) {
     if (!merged.count) return 0;
     u8 *bss = aligned_alloc(PAGE, PAGE);
     if (!bss) return -1;
@@ -265,11 +264,8 @@ int nx2_merge_map(void *ro_service) {
     memcpy(merged.image + 0x40, "nx2-recomp:merged", 17);
     nx2_log("[load] %u modules to be mapped as one image by the loader service: %u KB at %p\n", (u64)merged.count, merged.size >> 10, (u64)merged.image);
     nx2_log_flush();
-    const struct {
-        u64 pid, nro_address, nro_size, bss_address, bss_size;
-    } in = {0, (u64)merged.image, merged.size, (u64)bss, PAGE};
     u64 at = 0;
-    const Result rc = serviceDispatchInOut(ro, 0, in, at, .in_send_pid = true);
+    const Result rc = nx2_ro_map(merged.image, merged.size, bss, PAGE, &at);
     if (R_FAILED(rc) || !at) {
         nx2_log("[load] the merged image: the loader service refused it (%x)\n", (u64)rc);
         nx2_log_flush();

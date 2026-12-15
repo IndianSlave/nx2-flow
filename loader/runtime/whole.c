@@ -18,7 +18,13 @@
 //   - the thunks: a system call in the code becomes a branch to one, which calls nx2_svc_entry (svc_entry.s) with the call's number
 //     in w16, as the relinker's thunks do, and goes back. A branch reaches 128 MB either way: a module with more code than that
 //     has the thunks of its far system calls after its code, in what is left of the code's last page.
-#ifdef __SWITCH2__
+//
+// How, on a Switch 1 (the game loader there, under Atmosphere's homebrew loader): the program maps the same image itself, as the
+// homebrew loader maps an NRO. Its process may (hbl's own description lets it), with its own handle, which the homebrew loader hands
+// over: svcMapProcessCodeMemory puts the image and its bss after it at a place for code, and svcSetProcessMemoryPermission gives
+// each part its access, read from the image's own header (the code's end, the read-only data, the data), as the loader service
+// reads it on a Switch 2. nx2_ro_map below: one call for both.
+#if defined(__SWITCH2__) || defined(NX2_LOADER)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,16 +35,81 @@ void nx2_log(const char *fmt, ...);
 void nx2_log_flush(void);
 extern char nx2_svc_entry[];
 
-int nx2_map_modules(void) {
-    const u64 page = 0x1000;
+#ifdef __SWITCH2__
+static Service ro;
+static int ro_open(void) {
+    static int opened;
+    if (opened) return 0;
     const Handle session = smGetServiceOverride(smEncodeName("ldr:ro"));
     if (session == INVALID_HANDLE) {
         nx2_log("[load] the loader service's session (ldr:ro) wasn't handed to this program: the modules can't be mapped whole\n");
         return -1;
     }
-    Service ro;
     serviceCreate(&ro, session);
     ro.own_handle = 0;
+    opened = 1;
+    return 0;
+}
+// An image (an NRO's header in its first page) and its bss, mapped by the loader service: where it is now, in *at.
+Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
+    if (ro_open()) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    const struct {
+        u64 pid, nro_address, nro_size, bss_address, bss_size;
+    } in = {0, (u64)nro, nro_size, (u64)bss, bss_size};
+    *at = 0;
+    const Result rc = serviceDispatchInOut(&ro, 0, in, *at, .in_send_pid = true);
+    return R_SUCCEEDED(rc) && !*at ? MAKERESULT(Module_Libnx, LibnxError_BadInput) : rc;
+}
+#else
+// The same image mapped by this program itself: the image's pages, then the bss's, at a free place for code, each part with its
+// access. The memory it came from is the image's own after that (the kernel's: the program can't reach it there any more).
+Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
+    const u64 page = 0x1000;
+    *at = 0;
+    const u32 *w = (const u32 *)nro;
+    const u64 code_end = w[9], ro_at = w[10], ro_size = w[11], data_at = w[12];
+    if (((u64)nro | nro_size | (u64)bss | bss_size | code_end | ro_at | ro_size | data_at) & (page - 1) || w[4] != 0x304F524E ||
+        code_end != ro_at || ro_at + ro_size != data_at || data_at > nro_size || !code_end) {
+        nx2_log("[load] an image not of the shape mapped here: code to %x, read-only data %x+%x, data from %x, of %x\n", code_end, ro_at, ro_size, data_at,
+                nro_size);
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    }
+    const Handle given = envGetOwnProcessHandle(), self = given != INVALID_HANDLE ? given : CUR_PROCESS_HANDLE;
+    static int said;
+    if (!said++)
+        nx2_log("[load] modules mapped by this program itself, with %s\n", given != INVALID_HANDLE ? "its own process handle (the homebrew loader's)" :
+                                                                                                    "the current process's handle (none was handed over)");
+    // (what was written through the processor's cache reaches memory before the pages are code)
+    armDCacheFlush(nro, nro_size);
+    if (bss_size) armDCacheFlush(bss, bss_size);
+    virtmemLock();
+    void *dst = virtmemFindCodeMemory(nro_size + bss_size, page);
+    Result rc = dst ? svcMapProcessCodeMemory(self, (u64)dst, (u64)nro, nro_size) : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    if (R_SUCCEEDED(rc) && bss_size) {
+        rc = svcMapProcessCodeMemory(self, (u64)dst + nro_size, (u64)bss, bss_size);
+        if (R_FAILED(rc)) svcUnmapProcessCodeMemory(self, (u64)dst, (u64)nro, nro_size);
+    }
+    if (R_SUCCEEDED(rc)) virtmemAddReservation(dst, nro_size + bss_size);
+    virtmemUnlock();
+    if (R_FAILED(rc)) {
+        nx2_log("[load] mapping an image of %u KB as code: %x (at %p)\n", (nro_size + bss_size) >> 10, (u64)rc, (u64)dst);
+        return rc;
+    }
+    Result p = svcSetProcessMemoryPermission(self, (u64)dst, code_end, Perm_Rx);
+    if (R_SUCCEEDED(p) && ro_size) p = svcSetProcessMemoryPermission(self, (u64)dst + ro_at, ro_size, Perm_R);
+    if (R_SUCCEEDED(p) && nro_size - data_at + bss_size) p = svcSetProcessMemoryPermission(self, (u64)dst + data_at, nro_size - data_at + bss_size, Perm_Rw);
+    if (R_FAILED(p)) {
+        nx2_log("[load] the image's parts given their access: %x\n", (u64)p);
+        return p;
+    }
+    armICacheInvalidate(dst, code_end);
+    *at = (u64)dst;
+    return 0;
+}
+#endif
+
+int nx2_map_modules(void) {
+    const u64 page = 0x1000;
     for (unsigned k = 0; k < nx2_module_count; k++) {
         Nx2Module *m = &nx2_modules[k];
         const Nx2Image *im = &nx2_images[k];
@@ -135,11 +206,8 @@ int nx2_map_modules(void) {
         nx2_log("[load] %s: to be mapped whole by the loader service: an image of %u KB at %p, %u KB of bss at %p\n", m->name, nro_size >> 10, (u64)nro, bss_size >> 10,
                 (u64)bss);
         nx2_log_flush();
-        const struct {
-            u64 pid, nro_address, nro_size, bss_address, bss_size;
-        } in = {0, (u64)nro, nro_size, (u64)bss, bss_size};
         u64 at = 0;
-        const Result rc = serviceDispatchInOut(&ro, 0, in, at, .in_send_pid = true);
+        const Result rc = nx2_ro_map(nro, nro_size, bss, bss_size, &at);
         if (R_FAILED(rc) || !at) {
             nx2_log("[load] %s: the loader service refused it (%x)\n", m->name, (u64)rc);
             nx2_log_flush();
@@ -151,8 +219,9 @@ int nx2_map_modules(void) {
         nx2_log_flush();
     }
 #ifdef NX2_LOADER
-    if (nx2_merge_map(&ro)) return -1;
+    if (nx2_merge_map()) return -1;
 #endif
+#ifdef __SWITCH2__
     {
         // <folder>/rocount: how many images the loader service takes for one program, measured: three-page images of nothing are
         // asked for until one is refused, and all of them are taken away again.
@@ -189,6 +258,7 @@ int nx2_map_modules(void) {
             nx2_log_flush();
         }
     }
+#endif
     return 0;
 }
 #else

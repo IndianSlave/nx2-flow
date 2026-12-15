@@ -214,6 +214,11 @@ void __libnx_initheap(void) {
 #endif
     u64 game = size > keep ? (size - keep) & ~0x1FFFFFull : 0;
     if (game > most) game = most;
+#elif defined(NX2_LOADER)
+    // A Switch 1's game loader: as a Switch 2's, the heap was made the host's part alone (above) and the rest is the kernel's, to
+    // give the game as it asks: no block for the game is taken from the host's part.
+    const u64 keep = heap_given ? size : 4ull << 20;
+    u64 game = size > keep ? (size - keep) & ~0x1FFFFFull : 0;
 #else
     const u64 keep = 4ull << 20;
     u64 game = size > keep ? (size - keep) & ~0x1FFFFFull : 0;
@@ -364,7 +369,13 @@ int main(int argc, char **argv) {
             "Switch",
 #endif
             (u64)HOSVER_MAJOR(hos), (u64)HOSVER_MINOR(hos), (u64)HOSVER_MICRO(hos), (u64)appletGetAppletType(), total >> 20, used >> 20);
-#ifdef NX2_LOADER
+#if defined(NX2_LOADER) && !defined(__SWITCH2__)
+    // (a Switch 1: a game has the memory of the title the homebrew menu was started over, some 3200 MB; started as an applet, from
+    // the album, it has a few hundred, and a game won't start in that)
+    if (appletGetAppletType() != AppletType_Application && appletGetAppletType() != AppletType_SystemApplication)
+        nx2_log("[nx2] THE HOMEBREW MENU WAS STARTED AS AN APPLET, WITH %u MB OF MEMORY: a game needs a title's. Hold R while starting a game "
+                "to open the homebrew menu over it\n", total >> 20);
+#elif defined(NX2_LOADER)
     // (The loader's games are Switch 2 games. Started over a Switch game, the program has that game's share of the memory, some
     // 6900 MB where a Switch 2 game's is some 9100: a game that takes all it is told of then has nothing left to map and ends with
     // a fault a little later, which says nothing of why. nx2-flow's issue 12. Said here, at the top, where a report is read first.)
