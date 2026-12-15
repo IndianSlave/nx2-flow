@@ -465,6 +465,12 @@ static int is_native(u64 d) { return (d >> 56) == 0x04 && !has(base01(d)); }  //
 #define LFS_CROSS_FILE "sdmc:/nx2-flow/experiment-edition-over-native"
 static int lfs_cross(void) { return exists(LFS_CROSS_FILE); }
 static int of_kind(int kind, u64 d, int prefer) {
+#ifdef NX2FLOW_SWITCH1
+    // (nx2-flow for the Switch 1, through Atmosphère: the process is made from the game's own main.npdm, so any Switch title takes
+    // a 32-bit game, whatever its own kind; only one with a RomFS of its own, which Atmosphère lays the game's files over)
+    (void)prefer;
+    return kind == 4 && (d >> 56) == 0x01;
+#endif
     if (!srs_fits(d)) return 0;  // (a title known to keep less system memory for the process than the game needs: above)
     if ((kind == 1 || (kind == 3 && !prefer)) && is_native(d) && lfs_cross()) return 1;
     if (kind == 1) return is_compat(d) && !is_32bit(d);
@@ -490,6 +496,9 @@ static const char *kind_name(int kind) {
 static const char *kind_rule(int kind) {
     return kind == 1   ? "Runs in place of a 64-bit compatibility-mode title only."
            : kind == 2 ? "Runs in place of a native title only."
+#ifdef NX2FLOW_SWITCH1
+           : kind == 4 ? "Runs in place of any installed Switch title (Atmosphère makes the process from the game's own main.npdm)."
+#endif
            : kind == 4 ? (lfs_bits_swap ? "Runs in place of a 32-bit compatibility-mode title first, else of a 64-bit one (made 32-bit by its main.npdm; kaiHEN 20261201)."
                                         : "Runs in place of a 32-bit compatibility-mode title only (the same address space).")
                        : "Runs in place of an enhanced edition, or of a 64-bit compatibility-mode title.";

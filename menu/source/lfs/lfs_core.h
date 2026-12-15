@@ -24,7 +24,12 @@
 #define STATE ROOT "/.layered"
 #define OLD_ROOT "sdmc:/nx2-relink"            // (where these were before nx2-layered was its own tool: a state left there is put
 #define OLD_STATE OLD_ROOT "/.layered"         // back too)
-#define CONTENTS "sdmc:/kaihen/contents"
+#ifdef NX2FLOW_SWITCH1  // (nx2-flow for the Switch 1: Atmosphère reads a title's code and files from its own folder of contents)
+#define HEN_ROOT "sdmc:/atmosphere"
+#else
+#define HEN_ROOT "sdmc:/kaihen"
+#endif
+#define CONTENTS HEN_ROOT "/contents"
 
 static void (*lfs_said)(const char *line);
 static void (*lfs_copied)(const char *path);

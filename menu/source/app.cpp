@@ -771,7 +771,11 @@ void App::LoadSettings() {
     if (overlay_combos.empty()) {
         overlay_combos = ParseCombos<OverlayCombo>(kComboDefault);
     }
+#ifdef NX2FLOW_SWITCH1
+    unpack_keep = Value(cfg, "unpack_keep") != "off"; // (the Switch 1's: a 32-bit game's start is experimental there, so its file is kept unless asked)
+#else
     unpack_keep = Value(cfg, "unpack_keep") == "on";
+#endif
     romfs_parts = Value(cfg, "romfs_parts") == "always";
     Extract::SetRomfsAlwaysInParts(romfs_parts);
     const auto level = [&](const char* key) {
@@ -903,13 +907,6 @@ static void NspFacts(std::vector<Game>& games) {
         if (Value(facts, "bits") == "32") {
             game.kind = 4;
             game.aspace = std::atoi(Value(facts, "aspace").c_str());
-#ifdef NX2FLOW_SWITCH1
-            // (the Switch 1's menu starts games with the game loader only, which runs 64-bit code only: said here, before it is
-            // started and refused)
-            if (game.error.empty()) {
-                game.error = "a 32-bit game: the game loader runs 64-bit games only (the Switch 1's nx2-flow has no other way to start it yet)";
-            }
-#endif
         }
         if (game.publisher.empty()) {
             game.publisher = Value(facts, "publisher");
@@ -3051,7 +3048,9 @@ bool App::StartsLayered(const Game& game) const {
         return false; // (its own program starts it)
     }
 #ifdef NX2FLOW_SWITCH1
-    return false; // (the Switch 1's menu: the game loader only, for now)
+    // (the Switch 1's menu: the game loader, which runs 64-bit games only. A 32-bit game is unpacked on the card and started in place of
+    // an installed title through Atmosphère's contents folder, its own main.npdm making the process 32-bit: lfs_run.c)
+    return game.kind == 4 && !game.Remote();
 #endif
     if (game.Remote()) {
         return false; // (a file of a USB drive or a PC: read where it is)
@@ -3179,9 +3178,15 @@ Request App::StartGame(Game& game) {
     if (StartsLayered(game)) {
         if (!lfs.usable) {
             if (game.form != Game::Form::Nup && !NspByLoader(game) && !FolderByLoader(game)) {
+#ifdef NX2FLOW_SWITCH1
+                PutQuestion(Ask::Told, "Atmosphère required",
+                            "This is a 32-bit game, which the game loader can't run: it starts in place of an installed title through "
+                            "Atmosphère's contents folder. " + lfs.why, "OK", "Back", true);
+#else
                 PutQuestion(Ask::Told, "LayeredFS required",
                             "This game requires kaiHEN LayeredFS (kaiHEN 20261128.1 or later). " + lfs.why, "OK", "Back",
                             true);
+#endif
                 return {};
             }
             Notice("LayeredFS unavailable; starting with game loader");
@@ -3304,6 +3309,11 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
         s.whole = false, s.standin = false, s.sdsaves = false, s.gpu_mb = 0;
         s.usb_image.clear(), s.usb_code.clear(), s.net_host.clear();
     }
+#ifdef NX2FLOW_SWITCH1
+    // (Atmosphère: the game's own main.npdm and RomFS image as they are; kaiHEN's whole-RomFS mark, name filter and stand-in module
+    // aren't Atmosphère's)
+    s.whole = false, s.standin = false, s.sdsaves = false, s.ngc = false, s.gpu_mb = 0;
+#endif
     return s;
 }
 
@@ -3612,8 +3622,15 @@ void App::AskUnpack(const Game& game) {
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
+#ifdef NX2FLOW_SWITCH1
+    PutQuestion(Ask::Unpack, "Unpack this 32-bit game?",
+                "The game loader runs 64-bit games only. Extracts " + HumanSize(size) +
+                    " into a game folder (exefs/ and romfs.bin), which then starts in place of an installed title through "
+                    "Atmosphère" +
+#else
     PutQuestion(Ask::Unpack, "Unpack for LayeredFS?",
                 "Extracts " + HumanSize(size) + " into a LayeredFS folder" +
+#endif
                     (keep ? (card && unpack_games > 1 ? " (source multi-game XCI is kept)."
                                                       : " (source " + what + " is kept per Extraction settings).")
                           : " and deletes the source " + what +
@@ -4839,6 +4856,14 @@ std::vector<App::Row> App::SheetRows() {
         return rows;
     }
     const auto add = [&](int cat, int id, Row row) {
+#ifdef NX2FLOW_SWITCH1
+        // (a 32-bit game through Atmosphère: kaiHEN's own options and patches aren't Atmosphère's, and the game's own main.npdm
+        // is used as it is: not shown)
+        if (id == kSheetStandin || id == kSheetWhole || id == kSheetSdSaves || id == kSheetGpu ||
+            (id >= kSheetKaiItem && id < kSheetKaiItem + 100)) {
+            return;
+        }
+#endif
         row.cat = cat;
         row.id = id;
         rows.push_back(std::move(row));
@@ -4951,7 +4976,12 @@ std::vector<App::Row> App::SheetRows() {
                         : said == "layered" ? "LayeredFS"
                                             : "Game loader";
     std::string start_help = only_layered
+#ifdef NX2FLOW_SWITCH1
+                                 ? "A 32-bit game: the game loader runs 64-bit games only, so it is unpacked once and runs in place of an "
+                                   "installed title through Atmosphère's contents folder (no overlay)."
+#else
                                  ? "Runs in place of an installed title via kaiHEN LayeredFS."
+#endif
                                  : game->Remote()
                                      ? "Read straight from where it is, with the game loader. For LayeredFS, copy it to the SD card."
                                  : game->form == Game::Form::Nsp
@@ -4988,6 +5018,9 @@ std::vector<App::Row> App::SheetRows() {
         }
         const char* kind_rule = game->kind == 2   ? "Requires a native Switch 2 title."
                                 : game->kind == 3 ? "Requires a Switch 2 Edition or 64-bit Switch 1 title."
+#ifdef NX2FLOW_SWITCH1
+                                : game->kind == 4 ? "Any installed Switch title with a RomFS of its own (most games): Atmosphère makes the process from this game's main.npdm. Its saves are swapped into that title's while it runs."
+#endif
                                 : game->kind == 4 ? "Requires a 32-bit Switch 1 title with matching address space (or a 64-bit Switch 1 title with a scanned main.npdm on kaiHEN 20261201+). Never a native Switch 2 title or a Switch 2 Edition."
                                                   : "Requires a Switch 1 title.";
         add(kCatStart, kSheetDonor,
@@ -6459,6 +6492,13 @@ std::vector<App::Row> App::SettingsRows() {
     rows.push_back({"Switch games", "Game loader",
                     "Switch games start with the game loader, from the NSP, XCI or folder as it is, with the overlay and the performance "
                     "options. Starting them through LayeredFS isn't there yet on the Switch 1.",
+                    false});
+    rows.push_back({"32-bit Switch games", lfs.usable ? "Atmosphère" : "-",
+                    "The game loader runs 64-bit games only. A 32-bit game is unpacked on the SD card once, then started in place of a "
+                    "title installed on the console: its code and files go in atmosphere/contents/<title>/ (exefs/ and romfs.bin) and "
+                    "its own main.npdm makes the process 32-bit. Its saves are swapped into the title's, and the title's own are kept "
+                    "on the card; the next start of nx2-flow puts everything back. No overlay. Experimental." +
+                        (lfs.usable ? std::string{} : " " + lfs.why),
                     false});
 #else
     rows.push_back({"Switch 2 games", start_layered ? "LayeredFS" : "Game loader", start_help, true});
@@ -8872,7 +8912,11 @@ void App::DrawZoom(Canvas& c) {
         facts.push_back({"Size", HumanSize(game->size)});
     } else {
         facts = {
+#ifdef NX2FLOW_SWITCH1
+            {"Starts with", layered ? (lfs.usable ? "Atmosphère (in place of a title)" : "Can't start (needs Atmosphère)") : "Game loader"},
+#else
             {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
+#endif
             {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
             {"Mods", zoom_mods},
             {"Size", HumanSize(game->size)},

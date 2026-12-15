@@ -32,7 +32,8 @@ int lfs_unfiltered;  // (nx2-usb: the chosen title is taken whatever its kind)
 #define FLOW_STATE "sdmc:/nx2-flow/.layered"
 #endif
 #define SAVES_ROOT ROOT                                    // (.donor-saves/: nx2-layered's, so a donor's are copied once for both)
-#define PATCHES "sdmc:/kaihen/exefs_patches/nx2-flow"      // (a game's exefs_patches/ while it runs: kaiHEN reads them there)
+#define PATCHES_ROOT HEN_ROOT "/exefs_patches"
+#define PATCHES PATCHES_ROOT "/nx2-flow"  // (a game's exefs_patches/ while it runs: kaiHEN (Atmosphère, on a Switch 1) reads them there)
 
 // ---------------------------------------------------------------- what kaiHEN says of its LayeredFS
 // (kaiHEN's libkaihen/include/kaihen.h: the homebrew loader passes RO's session; RO gives a session of HEN's)
@@ -42,6 +43,16 @@ enum { PHASE_READY = 10, PHASE_FAILED = 11, PHASE_UNSAFE = 12, PHASE_DISABLED = 
 void lfs_support(LfsSupport *o) {
     memset(o, 0, sizeof *o);
     o->phase = -1;
+#ifdef NX2FLOW_SWITCH1
+    // (a Switch 1: a 32-bit game is started as a title installed on the console, with its own code and files put where Atmosphère
+    // takes a title's (atmosphere/contents/<id>/exefs and romfs.bin): its main.npdm, a 32-bit program's, makes the process 32-bit)
+    if (!hosversionIsAtmosphere()) {
+        snprintf(o->why, sizeof o->why, "32-bit games start through Atmosphère's contents folder, and this console isn't running Atmosphère.");
+        return;
+    }
+    o->answered = 1, o->phase = PHASE_READY, o->usable = 1;
+    return;
+#endif
     const Handle ro_handle = smGetServiceOverride(smEncodeName("ldr:ro"));
     if (ro_handle == INVALID_HANDLE) {
         snprintf(o->why, sizeof o->why, "Not launched under kaiHEN's homebrew loader (ldr:ro unavailable).");
@@ -925,6 +936,10 @@ static void mods_listed(void) {
     }
 }
 static int paths_in(const char *at, int image, int loose) {
+#ifdef NX2FLOW_SWITCH1
+    (void)at, (void)image, (void)loose;
+    return 0;  // (nx2.ini is kaiHEN's: Atmosphère takes the files moved in)
+#endif
     if (!hen_reads_nx2ini()) return 0;
     static char dirs[6][400];
     char p[400];
@@ -991,12 +1006,14 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         snprintf(move_why, sizeof move_why, "missing game code or RomFS in %s (requires exefs/main or exefs.nsp, and romfs.bin or romfs/)", G->home);
         return -1;
     }
+#ifndef NX2FLOW_SWITCH1
     {
         KaihenIni cfg;
         kaihen_ini_read(&cfg);
         if (!cfg.enabled) say("NOTE: %s: kaiHEN won't serve this game through LayeredFS\n", cfg.note);
     }
-    mkdir("sdmc:/kaihen", 0777);
+#endif
+    mkdir(HEN_ROOT, 0777);
     mkdir(CONTENTS, 0777);
     memset(s, 0, sizeof *s);
     snprintf(s->home, sizeof s->home, "%s", G->home);
@@ -1101,6 +1118,32 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     // (kaiHEN 20261201 serves a main.npdm in exefs/ with the title's own ACID and ACI0 in its own place too: there, the title's with
     // the game's system resource size, stack and graphics memory where they are larger, as in another title's place. The srs mark
     // above is only for the earlier nx2 fork's kaiHEN)
+#ifdef NX2FLOW_SWITCH1
+    // (Atmosphère: the game's own main.npdm is taken from exefs/, the program ids in it made the title's by Atmosphère's loader, and
+    // the process made 32-bit or 64-bit as it says; the title's own modules the game hasn't are hidden by the .stub files the unpack
+    // wrote. Nothing of the title's main.npdm is used, so none is made here, and no stand-in module goes in)
+    {
+        char npdm[400];
+        snprintf(npdm, sizeof npdm, "%s/main.npdm", ex);
+        if (!exists(npdm)) {
+            say("the game's exefs has no main.npdm: Atmosphère would start the title's own program. Nothing started\n");
+            snprintf(move_why, sizeof move_why, "the game's exefs/ has no main.npdm");
+            flow_put_back();
+            return -1;
+        }
+        say("main.npdm: the game's own, %s (Atmosphère's loader gives it the title's program id)\n",
+            game_flags < 0 ? "its kind not read" : (game_flags & 1) ? "64-bit" : "32-bit");
+        // (a romfs.bin written in parts, romfs.bin/00, 01...: marked as one file, the console's own way of a file larger than FAT32
+        // takes, which Atmosphère then reads as the one image)
+        char bin[400];
+        snprintf(bin, sizeof bin, "%s/romfs.bin", at);
+        if (is_dir(bin)) {
+            const Result rc = fsdevSetConcatenationFileAttribute(bin);
+            say("romfs.bin is in parts: marked as one file for Atmosphère: %x\n", rc);
+        }
+    }
+    (void)donor;
+#else
     lfs_gpu_forced = G->gpu_mb ? (u32)G->gpu_mb << 20 : 0;  // (the game's options: Graphics memory, forced)
     if (is_self(donor) && is_dir(ex)) npdm_made(at, donor, folder_of(folder_id), game_srs, game_stack, -1, game_gpu);
     // (kaiHEN 20261201: the title's main.npdm with the game's system resource size, stack and graphics memory (word 0x10, honoured:
@@ -1127,6 +1170,7 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
                               : "the service stand-in: off (the game's options): a service the title doesn't allow is refused, as the console "
                                 "does, and the saves are swapped with the title's\n");
     }
+#endif
     // (nx2-layered's name filter stand-in: when the game's folder has ngc-sdk.nso (nx2-layered's install makes it: the game's sdk
     // with its ProfanityFilter answering without the ngc:u service) and the game's options allow it, it goes in as the game's sdk,
     // the game's own set aside as sdk.nx2; only renames. Put back moves them back (stand_in_out))
@@ -1176,7 +1220,7 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     // the patches of the game's modules, copied where kaiHEN reads them (deleted when everything is put back)
     snprintf(from, sizeof from, "%s/exefs_patches", G->data);
     if (is_dir(from) && !exists(PATCHES)) {
-        mkdir("sdmc:/kaihen/exefs_patches", 0777);
+        mkdir(PATCHES_ROOT, 0777);
         snprintf(s->patches, sizeof s->patches, "%s", from);
         mods_errors = mods_files = 0;
         if (flow_state_write(s) || mkdir(PATCHES, 0777)) {
@@ -1216,7 +1260,7 @@ static int mods_in_title(u64 folder_id, FlowState *s, int with_slot) {
         kaihen_ini_read(&cfg);
         if (!cfg.enabled) say("NOTE: %s: kaiHEN won't lay the mods over this title\n", cfg.note);
     }
-    mkdir("sdmc:/kaihen", 0777);
+    mkdir(HEN_ROOT, 0777);
     mkdir(CONTENTS, 0777);
     snprintf(s->home, sizeof s->home, "%s", G->data);  // (nothing of a game's is moved: the put back finds nothing to move there)
     s->folder = folder_of(folder_id);
@@ -1274,7 +1318,7 @@ static int mods_in_title(u64 folder_id, FlowState *s, int with_slot) {
     }
     snprintf(from, sizeof from, "%s/exefs_patches", G->data);
     if (patches) {
-        mkdir("sdmc:/kaihen/exefs_patches", 0777);
+        mkdir(PATCHES_ROOT, 0777);
         snprintf(s->patches, sizeof s->patches, "%s", from);
         mods_errors = mods_files = 0;
         if (flow_state_write(s) || mkdir(PATCHES, 0777)) {
@@ -1460,7 +1504,12 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     mkdir(g->data, 0777);
     snprintf(path, sizeof path, "%s/layered-log.txt", g->data);
     log_file = fopen(path, "w");
-    say("%s (%016llx), %s, by kaiHEN's LayeredFS (nx2-flow " NX2FLOW_VERSION ")\nits files: %s\n", g->name, (unsigned long long)g->title, kind_name(g->kind), g->home);
+#ifdef NX2FLOW_SWITCH1
+#define LFS_BY "by Atmosphère's contents folder"
+#else
+#define LFS_BY "by kaiHEN's LayeredFS"
+#endif
+    say("%s (%016llx), %s, " LFS_BY " (nx2-flow " NX2FLOW_VERSION ")\nits files: %s\n", g->name, (unsigned long long)g->title, kind_name(g->kind), g->home);
     if (g->installed) say("an installed title, started as itself: only its mods are laid over it, nothing of its code or files is replaced\n");
     int result = -1;
     if (lfs_in_place()) {
@@ -1485,6 +1534,9 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     game_npdm();
     lfs_bits_swap = g->kind == 4 && game_flags >= 0 && hen_serves_npdm();
     lfs_srs = g->whole ? 0 : game_srs;
+#ifdef NX2FLOW_SWITCH1
+    lfs_srs = 0, lfs_bits_swap = 1;  // (Atmosphère: the process is made from the game's own main.npdm, whatever the title's)
+#endif
     lfs_by_hand = g->mode == MODE_CURRENT || g->mode == MODE_TITLE;  // (kind 4: a title of unknown kind only when chosen so)
     asked_n = 0;
     say("titles on the console (with any game card it knows): %d; the menu runs over %016llx\n", lfs_n, (unsigned long long)host);
@@ -1508,7 +1560,11 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     }
     // a 32-bit game in place of a title whose kind can't be read (chosen by hand): asked twice before (nx2-layered's), since in
     // place of a 64-bit title the console closes the game with an error as it starts
+#ifdef NX2FLOW_SWITCH1
+    if (0) {  // (Atmosphère: the title's kind doesn't matter)
+#else
     if (g->kind == 4 && !is_self(donor) && !is_32bit(donor) && !(lfs_bits_swap && !bits_unknown(donor)) && !g->bits_ok) {
+#endif
         say("the donor's kind can't be read: it may be 64-bit\n");
         snprintf(msg, size, "Could not verify whether %s is 32-bit. Running this 32-bit game over a 64-bit donor will close on launch "
                  "(no data is harmed; reopening nx2-flow restores all files).", dname);
@@ -1519,7 +1575,12 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     // (nx2-layered's: the services the game uses that the title doesn't allow: it runs with that title's permissions, and may close
     // with an error when it uses one. Said once; with `svc_ok` it starts all the same)
     char missing_svc[400];
+#ifdef NX2FLOW_SWITCH1
+    missing_svc[0] = 0;
+    if (0) {  // (Atmosphère: the game runs with the services its own main.npdm allows)
+#else
     if (!g->installed && !g->svc_ok && game_services_missing(donor, missing_svc, sizeof missing_svc)) {
+#endif
         say("services the game uses that %016llx doesn't allow: %s\n", (unsigned long long)donor, missing_svc);
         snprintf(msg, size, "%s lacks permissions for services used by this game: %s. The game may close with an error if it calls a "
                  "refused service.", dname, missing_svc);
