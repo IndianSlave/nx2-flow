@@ -915,9 +915,10 @@ int main(int, char**) {
             break;
         }
         if (request.kind == Flow::Request::Kind::Homebrew) {
-            // a homebrew program, as the homebrew menu starts one: its own path its first argument
+            // a homebrew program, as the homebrew menu starts one: its own path its first argument (a plugin's program: then
+            // its game, in the arguments its plugin gives it, request.args)
             const std::string nro = Flow::OnCard(request.nup);
-            const std::string args = "\"" + nro + "\"";
+            const std::string args = "\"" + nro + "\"" + request.args;
             if (!envHasNextLoad() || R_FAILED(envSetNextLoad(nro.c_str(), args.c_str()))) {
                 Say(fb, *canvas, pad, "This homebrew loader cannot chain-load another NRO (envSetNextLoad unavailable).");
                 continue;

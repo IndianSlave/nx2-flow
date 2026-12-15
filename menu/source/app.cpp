@@ -936,6 +936,10 @@ void App::Rescan() {
     }
     std::vector<Game> homebrew = ScanHomebrew();
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
+    // (the games of the plugins' programs: their files, by what the plugins say)
+    plugins = Plugins::Load();
+    std::vector<Game> plugged = Plugins::Scan(plugins);
+    library.insert(library.end(), std::make_move_iterator(plugged.begin()), std::make_move_iterator(plugged.end()));
     // (the titles installed on the console: read once per run, since reading every one's name takes a moment)
     if (!installed_read) {
         installed_read = true;
@@ -963,7 +967,28 @@ void App::Rescan() {
     if (views.empty()) {
         LoadViews();
     }
+    AddPluginViews();
     BuildView(keep);
+}
+
+void App::AddPluginViews() {
+    // (a plugin's view is added once: deleted by the user, it stays deleted)
+    Settings cfg = ReadSettings(kMenuCfg);
+    bool added = false;
+    for (const Plugins::Plugin& p : plugins) {
+        const std::string source = "plugin:" + p.id, mark = "plugin_view_" + p.id;
+        if (Value(cfg, mark.c_str()) == "added" ||
+            std::any_of(views.begin(), views.end(), [&](const ViewDef& v) { return v.source == source; })) {
+            continue;
+        }
+        views.push_back({p.name, source, {}, {}, {}});
+        cfg[mark] = "added";
+        added = true;
+    }
+    if (added) {
+        WriteSettings(kMenuCfg, cfg);
+        SaveViews();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1400,7 +1425,7 @@ void App::SaveViews() {
         Notice("Could not write views to the SD card", true);
         return;
     }
-    std::fprintf(f, "# nx2-flow's views: view<tab>name<tab>source (games, switch2, switch1, homebrew, all, picks)[<tab>style],\n"
+    std::fprintf(f, "# nx2-flow's views: view<tab>name<tab>source (games, switch2, switch1, homebrew, all, picks, plugins, plugin:<id>)[<tab>style],\n"
                     "# then pick<tab>path lines (picks), and folder<tab>name[<tab>colour] lines each followed by in<tab>path lines.\n");
     for (const ViewDef& v : views) {
         std::fprintf(f, "view\t%s\t%s%s%s\n", v.name.c_str(), v.source.c_str(), v.style.empty() ? "" : "\t", v.style.c_str());
@@ -1450,6 +1475,12 @@ void App::BuildView(const std::string& keep) {
             }
             if (v.source == "homebrew") {
                 return g.form == Game::Form::Homebrew;
+            }
+            if (v.source == "plugins") {
+                return g.form == Game::Form::Plugin;
+            }
+            if (v.source.rfind("plugin:", 0) == 0) {
+                return g.form == Game::Form::Plugin && g.plugin == v.source.substr(7);
             }
             if (v.source == "installed") {
                 return g.form == Game::Form::Installed;
@@ -2475,6 +2506,17 @@ Request App::StartGame(Game& game) {
     if (game.form == Game::Form::Homebrew) {
         Finish();
         return {Request::Kind::Homebrew, game.path, {}};
+    }
+    if (game.form == Game::Form::Plugin) {
+        // (a plugin's game: its program started, the game named in the arguments its plugin gives it)
+        const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin);
+        if (!p || !p->error.empty() || !Exists(game.launcher)) {
+            Notice(p && !p->error.empty() ? p->error : "Its program isn't on the SD card: " + game.launcher, true);
+            return {};
+        }
+        Finish();
+        const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro));
+        return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args};
     }
     if (game.form == Game::Form::Installed) {
         // (a title installed on the console: started as itself, with its mods laid over it. Never in place of another title)
@@ -7622,14 +7664,29 @@ void App::DrawZoom(Canvas& c) {
 
 namespace {
 const char* const kSources[] = {"games", "switch2", "switch1", "homebrew", "installed", "all", "picks"};
-constexpr int kSourceCount = static_cast<int>(sizeof kSources / sizeof *kSources);
-const char* SourceName(const std::string& s) {
+/// The sources a view can have: the menu's own, then every plugin's games together and each plugin's.
+std::vector<std::string> SourceList(const std::vector<Plugins::Plugin>& plugins) {
+    std::vector<std::string> out(std::begin(kSources), std::end(kSources));
+    if (!plugins.empty()) {
+        out.push_back("plugins");
+    }
+    for (const Plugins::Plugin& p : plugins) {
+        out.push_back("plugin:" + p.id);
+    }
+    return out;
+}
+std::string SourceName(const std::string& s, const std::vector<Plugins::Plugin>& plugins) {
+    if (s.rfind("plugin:", 0) == 0) {
+        const Plugins::Plugin* p = Plugins::Find(plugins, s.substr(7));
+        return p ? p->name : s.substr(7) + " (no plugin)";
+    }
     return s == "games"      ? "All games"
            : s == "switch2"  ? "Switch 2"
            : s == "switch1"  ? "Switch 1"
            : s == "homebrew" ? "Homebrew"
            : s == "installed" ? "Installed"
            : s == "all"      ? "All + Homebrew"
+           : s == "plugins"  ? "Plugins"
                              : "Custom picks";
 }
 } // namespace
@@ -7659,13 +7716,15 @@ void App::UpdateViews(const Input& in) {
     if (k < nv) {
         ViewDef& v = views[k];
         if (in.left || in.right) {
+            const std::vector<std::string> sources = SourceList(plugins);
+            const int n = static_cast<int>(sources.size());
             int at = 0;
-            for (int s = 0; s < kSourceCount; ++s) {
-                if (v.source == kSources[s]) {
+            for (int s = 0; s < n; ++s) {
+                if (v.source == sources[s]) {
                     at = s;
                 }
             }
-            v.source = kSources[(at + (in.left ? kSourceCount - 1 : 1)) % kSourceCount];
+            v.source = sources[(at + (in.left ? n - 1 : 1)) % n];
             if (k == view) {
                 BuildView();
             }
@@ -7743,7 +7802,7 @@ void App::DrawViews(Canvas& c) {
     for (std::size_t k = 0; k < views.size(); ++k) {
         Row r;
         r.label = views[k].name;
-        r.value = SourceName(views[k].source);
+        r.value = SourceName(views[k].source, plugins);
         r.arrows = true;
         r.check = static_cast<int>(k) == view;
         r.help = views[k].style.empty() ? std::string{} : "Pinned style: " + views[k].style;
@@ -8255,6 +8314,9 @@ std::string App::GameFact(const Game& game, const std::string& field) const {
     }
     if (field == "kind" && game.form == Game::Form::Homebrew) {
         return "Homebrew";
+    }
+    if (field == "kind" && game.form == Game::Form::Plugin) {
+        return game.note;
     }
     if (field == "kind" && game.form == Game::Form::Installed) {
         return game.note;

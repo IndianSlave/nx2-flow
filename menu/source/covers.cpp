@@ -91,6 +91,7 @@ std::vector<const char*> RegionsFor(const std::string& code) {
 
 struct Request {
     std::string code;
+    std::string site; // (GameTDB's site for it: "switch", or a plugin's, "wii")
 };
 
 void DownloadThread(std::vector<Request> requests) {
@@ -105,13 +106,16 @@ void DownloadThread(std::vector<Request> requests) {
     std::string last_error;
     for (std::size_t k = 0; k < requests.size(); ++k) {
         const std::string& code = requests[k].code;
+        // (the Switch's art is JPEG; the other sites' (Wii, GameCube) PNG)
+        const std::string site = requests[k].site.empty() ? std::string{"switch"} : requests[k].site;
+        const std::string ext = site == "switch" ? ".jpg" : ".png";
         SetStatus("Downloading covers: " + std::to_string(k + 1) + " of " + std::to_string(requests.size()) + " (" + code + ")");
         bool got = false;
         for (const Kind& kind : kinds) {
             for (const char* region : RegionsFor(code)) {
                 // (plainly: the site gives its pictures that way too, and the console then needs no secure connection)
-                const std::string url = std::string{"http://art.gametdb.com/switch/"} + kind.folder + "/" + region + "/" + code + ".jpg";
-                const std::string path = std::string{Flow::kCovers} + (kind.wrap ? "/full/" : "/") + code + ".jpg";
+                const std::string url = "http://art.gametdb.com/" + site + "/" + kind.folder + "/" + region + "/" + code + ext;
+                const std::string path = std::string{Flow::kCovers} + (kind.wrap ? "/full/" : "/") + code + ext;
                 std::string error;
                 if (Platform::Download(url, Flow::OnCard(path), error)) {
                     got = true;
@@ -148,6 +152,9 @@ std::string CodeFor(const Flow::Game& game) {
         g_codes_read = true;
         g_codes = Flow::ReadSettings(std::string{Flow::kCovers} + "/ids.txt");
     }
+    if (!game.cover_code.empty()) {
+        return game.cover_code; // (a plugin's game: its own file said it)
+    }
     for (const std::string& key : {game.id, Upper(game.id)}) {
         if (const auto it = g_codes.find(key); it != g_codes.end()) {
             return it->second;
@@ -163,10 +170,12 @@ bool HasFile(const Flow::Game& game) {
 }
 
 std::shared_ptr<const Art> Get(const Flow::Game& game, int& budget) {
-    if (game.id.empty()) {
+    // (a plugin's game has no title id: its code is its key)
+    const std::string& key = game.id.empty() ? game.cover_code : game.id;
+    if (key.empty()) {
         return nullptr;
     }
-    if (const auto it = g_cache.find(game.id); it != g_cache.end()) {
+    if (const auto it = g_cache.find(key); it != g_cache.end()) {
         return it->second;
     }
     if (budget <= 0) {
@@ -184,7 +193,7 @@ std::shared_ptr<const Art> Get(const Flow::Game& game, int& budget) {
             art.reset();
         }
     }
-    g_cache[game.id] = art;
+    g_cache[key] = art;
     return art;
 }
 
@@ -227,6 +236,13 @@ bool StartDownload(const std::vector<Flow::Game>& games) {
     std::vector<Request> requests;
     int unknown = 0;
     for (const Flow::Game& game : games) {
+        if (game.form == Flow::Game::Form::Plugin) {
+            // (a plugin's game: only when its file told its code and the plugin says where GameTDB has its art)
+            if (!game.cover_code.empty() && !game.cover_site.empty() && !HasFile(game)) {
+                requests.push_back({game.cover_code, game.cover_site});
+            }
+            continue;
+        }
         if (game.id.empty() || HasFile(game)) {
             continue;
         }
@@ -234,7 +250,7 @@ bool StartDownload(const std::vector<Flow::Game>& games) {
         if (code.empty()) {
             ++unknown;
         } else {
-            requests.push_back({code});
+            requests.push_back({code, {}});
         }
     }
     if (requests.empty()) {

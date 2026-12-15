@@ -20,6 +20,7 @@
 #include "nup_health.h"
 #include "parts.h"
 #include "platform.h"
+#include "plugins.h"
 #include "style.h"
 
 namespace Flow {
@@ -536,6 +537,8 @@ private:
     int console_savers{-1};               // (users with saved data of the selected game's title on the console; -1 not asked)
     bool ask_console{};                   // (Ask::MakeSlot: the slot is a copy of the console's saved data)
     std::vector<Game> installed;          // (the titles installed on the console, read once per run)
+    std::vector<Plugins::Plugin> plugins; // (/nx2-flow/plugins: other programs whose games the shelf shows, read at each scan)
+    void AddPluginViews();                // (a view of its own for each plugin, once)
     bool installed_read{};
     std::string busy;
 

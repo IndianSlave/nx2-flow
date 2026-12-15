@@ -63,7 +63,8 @@ struct Game {
     ///   Group     a folder of a view (views.txt): its games and programs, opened with A
     ///   Movie     a movie of a style's Media section (style.json's "media"): played by the menu itself (media.h)
     // (Installed: a title installed on the console or on a game card, started as itself; its path is "installed:<id>")
-    enum class Form { Nup, Nsp, Folder, Homebrew, Group, Installed, Movie };
+    // (Plugin: a game of another program's, a plugin's (plugins.h): its file, started by starting that program with it)
+    enum class Form { Nup, Nsp, Folder, Homebrew, Group, Installed, Movie, Plugin };
     Form form{Form::Nup};
     int kind{};                   // 1 a compatibility-mode game, 2 a native game, 3 an enhanced edition, 4 a 32-bit
                                   // compatibility-mode game; 0 not known yet.
@@ -110,6 +111,10 @@ struct Game {
     std::uint64_t icon_at{}, icon_bytes{};
     std::vector<std::string> members;
     std::uint32_t tint{0xF2B53A}; // (Group: its colour, 0xRRGGBB, for the folder drawn when it has no picture of its own)
+    // Plugin: its plugin's id and program (a path of the card; its icon is icon_at/icon_bytes there), and the code GameTDB
+    // files the game under with the site of GameTDB's that has it ("wii"), when its file tells it.
+    std::string plugin, launcher;
+    std::string cover_code, cover_site;
     bool IsGame() const { return form == Form::Nup || form == Form::Nsp || form == Form::Folder; }
     // The container's own icon: decoded when first shown.
     std::vector<SwitchFrontend::Ui::u32> icon;
@@ -146,6 +151,8 @@ int CountGames(const std::string& card_path);
 /// the title, author, version and icon its NRO holds (its file's name when it has none). The game loader and this menu
 /// are left out.
 std::vector<Game> ScanHomebrew();
+/// An NRO's title, author, version and where its icon is in it (Game::icon_at, icon_bytes). False when it can't be read.
+bool NroFacts(const std::string& card_path, Game& out);
 
 /// A game's container deleted from the card: every part of it, and the folder that was the
 /// game if nothing else is left in it. Its saved data and settings stay. False when a file

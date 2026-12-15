@@ -996,7 +996,8 @@ std::string FolderIconName(const std::string& folder) {
 }
 
 void LoadIcon(Game& game, int& budget) {
-    if (game.icon_tried || budget <= 0 || (game.id.empty() && game.form != Game::Form::Homebrew && game.form != Game::Form::Group)) {
+    if (game.icon_tried || budget <= 0 ||
+        (game.id.empty() && game.form != Game::Form::Homebrew && game.form != Game::Form::Group && game.form != Game::Form::Plugin)) {
         return;
     }
     game.icon_tried = true;
@@ -1018,13 +1019,13 @@ void LoadIcon(Game& game, int& budget) {
         game.icon_size = 128;
         return;
     }
-    if (game.form == Game::Form::Homebrew) {
-        // (its icon, a JPEG in its NRO's assets)
+    if (game.form == Game::Form::Homebrew || game.form == Game::Form::Plugin) {
+        // (its icon, a JPEG in its NRO's assets; a plugin's game: its program's)
         if (game.icon_bytes == 0 || game.icon_bytes > (4u << 20)) {
             return;
         }
         std::vector<std::uint8_t> jpeg(static_cast<std::size_t>(game.icon_bytes));
-        if (std::FILE* f = std::fopen(OnCard(game.path).c_str(), "rb")) {
+        if (std::FILE* f = std::fopen(OnCard(game.form == Game::Form::Plugin ? game.launcher : game.path).c_str(), "rb")) {
             const bool ok = std::fseek(f, static_cast<long>(game.icon_at), SEEK_SET) == 0 && std::fread(jpeg.data(), 1, jpeg.size(), f) == jpeg.size();
             std::fclose(f);
             if (ok && Images::LoadMemory(jpeg.data(), jpeg.size(), image, 256)) {
@@ -1074,6 +1075,10 @@ bool ReadNro(const std::string& card_path, Game& out) {
 }
 
 } // namespace
+
+bool NroFacts(const std::string& card_path, Game& out) {
+    return ReadNro(card_path, out);
+}
 
 std::vector<Game> ScanHomebrew() {
     std::vector<Game> out;
