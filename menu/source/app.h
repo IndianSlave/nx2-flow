@@ -24,7 +24,7 @@
 
 namespace Flow {
 
-inline constexpr const char* kVersion = "0.8.0";
+inline constexpr const char* kVersion = "0.8.1";
 
 /// What was pressed since the last frame (a direction held repeats: the caller sees to it).
 struct Input {

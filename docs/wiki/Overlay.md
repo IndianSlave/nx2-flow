@@ -78,7 +78,9 @@ Performance > **Restore defaults**.
 
 | Row | What it does | Watch for |
 |---|---|---|
-| Frame rate | *Unlocked*: as fast as the screen shows frames. *120*: that, and the screen is asked for 120 Hz. | Many games run too fast. *120* is the screen's Hz, not the game's fps: [what it does](Using-the-menu.md#120-hz-isnt-120-fps). |
+| Frame rate limit | The most frames a second: *Unlocked*, *30*, *40*, *60* or *120*. | Many games run too fast or too slow. A game held lower by its own clock stays there. |
+| Screen refresh rate | (Switch games) *Automatic*, *60 Hz* or *120 Hz*: the screen's, not the game's fps ([what it does](Using-the-menu.md#120-hz-isnt-120-fps)). | A screen without 120 Hz stays at 60. |
+| Experimental (unstable) | A page of its own: **3D resolution** (360p to 4K) and **Force frame rate** (60, 90 or 120). A choice opens a list with **A**; one that may not work with this game is red, and the riskiest ask for **A** twice. | **Completely experimental:** either may crash the game or break its picture or speed. The 3D resolution waits for a restart. |
 | Console mode | The game is told it is docked or in handheld. | Only the picture changes, not the console's speeds. |
 | Variable refresh (VRR) | The screen follows the game's frame rate. | Most TVs don't have it; some screens flicker. |
 | CPU boost | The boost made for loading screens, all the time. | The GPU slows down: most games **lose** frames. |
@@ -93,7 +95,7 @@ Performance > **Restore defaults**.
 
 ### Changes that need a restart
 
-**Patches** and **Compat memory** are read as the game starts. Once changed, a red notice says *Restart to apply changes*: close the
+**Patches**, **Compat memory** and **3D resolution** are read as the game starts. Once changed, a red notice says *Restart to apply changes*: close the
 game from HOME and start it again. Put the choice back and the notice goes.
 
 | | |

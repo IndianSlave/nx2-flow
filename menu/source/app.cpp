@@ -53,17 +53,30 @@ struct CfgOption {
     const char* key;
     const char* label;
     int count;
-    const char* values[5];
-    const char* shown[5];
+    const char* values[10];
+    const char* shown[10];
     const char* help;
     bool switch1_only;
 };
 constexpr CfgOption kCfgOptions[] = {
     // (a help's part after a \x02 is its warning, drawn in the warnings' colours: DrawHelp)
-    {kCatPerf, "framerate", "Frame rate", 3, {"", "unlocked", "120"}, {"Game's own", "Unlocked", "120 Hz (experimental)"},
-     "The game's frame rate from the start. Unlocked: as fast as the screen shows frames, 60 on a 60 Hz screen. 120 Hz: the screen is "
-     "asked for 120 Hz too, and it must be able to."
-     "\x02Many games count their time in frames: they run too fast, or misbehave. Set it back if this one does.", false},
+    {kCatPerf, "framerate", "Frame rate limit", 6, {"", "unlocked", "30", "40", "60", "120"},
+     {"Game's own", "Unlocked", "30 fps", "40 fps", "60 fps", "120 fps"},
+     "The most frames a second, in place of the game's own limit. A game with a limit of its own besides, or too heavy for the console, "
+     "stays below. Experimental."
+     "\x02Many games count their time in frames: they run too fast or too slow, or misbehave. Set it back if this one does.", false},
+    {kCatPerf, "refresh", "Screen refresh rate", 3, {"", "60", "120"}, {"Automatic", "60 Hz", "120 Hz"},
+     "How often the screen refreshes: it isn't the game's fps. Automatic: 120 Hz with a limit of 40 or 120 fps, else as the console has it. "
+     "A screen that can't do 120 Hz stays at 60. Experimental.", true},
+    {kCatPerf, "resolution", "3D resolution (EXPERIMENTAL)", 9, {"", "360", "480", "540", "720", "900", "1080", "1440", "2160"},
+     {"Game's own", "360p", "480p", "540p", "720p", "900p", "1080p", "1440p", "2160p (4K)"},
+     "The size the game's 3D is drawn at; the picture the TV gets keeps its size. More: sharper and slower. Less: faster. "
+     "The overlay's Experimental page changes it while playing."
+     "\x02\x03" "COMPLETELY EXPERIMENTAL: it may CRASH the game or break its picture. A Switch 2 game gives its own memory for it: above 720p "
+     "it may not work. Set it back to Game's own if anything goes wrong.", false},
+    {kCatPerf, "forcefps", "Force frame rate (EXPERIMENTAL)", 4, {"", "60", "90", "120"}, {"Off", "60 fps", "90 fps", "120 fps"},
+     "Past the game's own limit, for a game that waits for the screen. Over 60 fps only a 120 Hz screen shows them."
+     "\x02\x03" "COMPLETELY EXPERIMENTAL: a game that counts its time in frames runs much too fast, and some can't be forced at all.", false},
     {kCatPerf, "boost", "CPU boost", 2, {"", "always"}, {"Game's own", "Always"},
      "A faster CPU all the time, not only while the game loads."
      "\x02The console slows the GPU down for it, so most games LOSE frames. Only for a game held back by the CPU.", false},
@@ -819,8 +832,20 @@ static void NspFacts(std::vector<Game>& games) {
         if (game.publisher.empty()) {
             game.publisher = Value(facts, "publisher");
         }
+        // (the version an update beside it brings, read once and kept with the rest: the base's alone said 1.0.0)
+        if (!game.update.empty() && keys && Value(facts, "update_of") != game.update) {
+            Extract::ContainerFacts read;
+            std::string error;
+            facts["update_of"] = game.update;
+            facts["update_version"] = Extract::Peek(game.Remote() ? game.update : OnCard(game.update), OnCard(kKeys), read, error) ? read.version : "";
+            MakeFolders(kCache);
+            WriteSettings(facts_at, facts);
+        }
         if (game.version.empty()) {
             game.version = Value(facts, "version");
+        }
+        if (!game.update.empty() && !Value(facts, "update_version").empty()) {
+            game.version = Value(facts, "update_version");
         }
     }
 }
@@ -2381,6 +2406,14 @@ static std::string OverlayRisk(const Game& game) {
         return "Some risk: in its last run this game had about " + std::to_string(mb) + " MB to spare; the overlay takes " + need + ".";
     }
     return "Low risk: in its last run this game had at least about " + std::to_string(mb) + " MB to spare; the overlay takes " + need + ".";
+}
+// (the same, read once a game: the sheet's rows are made at every frame)
+static std::string OverlayRiskSeen(const Game& game) {
+    static std::string folder, said;
+    if (folder != game.Folder()) {
+        folder = game.Folder(), said = OverlayRisk(game);
+    }
+    return said;
 }
 
 bool App::StartsLayered(const Game& game) const {
@@ -4231,8 +4264,7 @@ std::vector<App::Row> App::SheetRows() {
                   "for Switch games."
                 : "Hold + and - for two seconds in the game: frame rate, console mode, VRR and the performance panel. Off by default "
                   "for Switch 2 games."
-                  "\x02It takes " + std::to_string(kOverlayMb) + " MB of the game's own memory: a game with little to spare may stutter or "
-                  "close. Set it back to Off if it does.",
+                  "\x02\x03" + OverlayRiskSeen(*game) + " Set it back to Off if the game stutters or closes.",
              true});
         // (the panel's choices, while the overlay is on: off, it shows nothing)
         if (ov == "on" || (ov.empty() && s1)) {
@@ -4704,13 +4736,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         const std::string now = Value(game_cfg, "overlay");
         int at = now == "on" ? 1 : now == "off" ? 2 : 0;
         at = (at + (dir < 0 ? 2 : 1)) % 3;
-        const bool s1 = !IsSwitch2(*game) || Exists(game->Folder() + "/compat");
-        if (!s1 && at == 1) {  // (on, for a Switch 2 game: asked first, with what its last run says of its memory)
-            PutQuestion(Ask::OverlaySure, "Overlay on a Switch 2 game?",
-                        OverlayRisk(*game) + " You can turn it off here again.", "Turn on",
-                        "Back", true);
-            break;
-        }
+        // (on, for a Switch 2 game too: its help says in red what its last run says of its memory)
         game_cfg["overlay"] = choices[at];
         WriteGameCfg();
         break;
@@ -9130,28 +9156,31 @@ void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows,
 // A help text's height: its lines, and those of its warning (what follows a \x02) in their box.
 int App::HelpHeight(const std::string& text, int w) {
     const std::size_t at = text.find('\x02');
+    const std::size_t from = at != std::string::npos && at + 1 < text.size() && text[at + 1] == '\x03' ? at + 2 : at + 1;
     int h = static_cast<int>(WrapLines(font, text.substr(0, at), 16, w).size()) * 21;
     if (at != std::string::npos) {
-        h += 14 + static_cast<int>(WrapLines(font, text.substr(at + 1), 16, w - 56).size()) * 21;
+        h += 14 + static_cast<int>(WrapLines(font, text.substr(from), 16, w - 56).size()) * 21;
     }
     return h;
 }
 
+// (a warning that starts \x02\x03 is drawn in red: one that may crash the game)
 void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text) {
     const std::size_t at = text.find('\x02');
+    const bool red = at != std::string::npos && at + 1 < text.size() && text[at + 1] == '\x03';
     for (const std::string& line : WrapLines(font, text.substr(0, at), 16, w)) {
         font.Draw(c, x, y, line, 16, kColTextDim);
         y += 21;
     }
     if (at != std::string::npos) {
-        const std::vector<std::string> lines = WrapLines(font, text.substr(at + 1), 16, w - 56);
+        const std::vector<std::string> lines = WrapLines(font, text.substr(at + (red ? 2 : 1)), 16, w - 56);
         const int h = static_cast<int>(lines.size()) * 21 + 14;
         y -= 10;
-        c.FillRoundRect(x - 6, y, w + 12, h, 8, kColWarnBg);
-        DrawIcon(c, Icon::Warning, x + 16.0f, y + h / 2.0f, 22.0f, kColWarnText);
+        c.FillRoundRect(x - 6, y, w + 12, h, 8, red ? MakeColor(84, 22, 24) : kColWarnBg);
+        DrawIcon(c, Icon::Warning, x + 16.0f, y + h / 2.0f, 22.0f, red ? MakeColor(255, 120, 112) : kColWarnText);
         y += 22;
         for (const std::string& line : lines) {
-            font.Draw(c, x + 40, y, line, 16, kColWarnText);
+            font.Draw(c, x + 40, y, line, 16, red ? MakeColor(255, 150, 142) : kColWarnText);
             y += 21;
         }
     }
@@ -9218,6 +9247,10 @@ void App::DrawSheet(Canvas& c) {
             c.FillRoundRect(cx + 8, cy + 12, 4, ch - 30, 2, kColAccent);
         }
         font.Draw(c, cx + 24, CenterBaseline(cy, ch - 6, 19), kCatNames[cat], 19, shown ? kColAccent : kColText);
+        if (cat == kCatPerf || cat == kCatOverlay) {  // (what the game loader gives: nothing of it through LayeredFS)
+            const char* tag = "Game loader";
+            font.Draw(c, cx + cw - 14 - font.Measure(tag, 13), CenterBaseline(cy, ch - 6, 13), tag, 13, kColTextDim);
+        }
         cy += ch;
     }
     if (Labels()) {

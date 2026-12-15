@@ -9,6 +9,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef int8_t s8;
+typedef int16_t s16;
 typedef int32_t s32;
 
 // ---- what that code asks of the rest of the loader
@@ -18,8 +19,11 @@ Nx2Patch nx2_patches[NX2_PATCHES];
 volatile int nx2_patch_count, nx2_patches_dirty;
 int nx2_compat = 1, nx2_compat_mb_want, nx2_compat_mb_was, nx2_handheld, nx2_hhboost, nx2_hhboost_state = HH_DOCKED;
 int nx2_show, nx2_hud_mode, nx2_hud_back, nx2_panel = 1, nx2_hud_alpha = 100, nx2_fps_view = 1, nx2_boost, nx2_wide = 1, nx2_wide_ok = 1;
-int nx2_vrr, nx2_mode_forced, nx2_fsr;
-static int fps_unlock, screen_hz, screen_vrr, ov_top_first = 1, menu_open;
+int nx2_vrr, nx2_mode_forced, nx2_fsr, nx2_limit, nx2_refresh;
+int nx2_fps_force, nx2_res_force;
+unsigned char *nx2_res_storage;
+static struct { int native; } force;  // (nvnforce.h's: the game's own 3D, for the Experimental page)
+static int screen_hz, screen_vrr, ov_top_first = 1, menu_open;
 static s32 vis_w = 1920, vis_h = 1080;
 static float hud_up = 1;
 static void no_boost_call(int mode) { (void)mode; }

@@ -138,6 +138,7 @@ typedef u64 (*FnN)(u64, u64, u64, u64, u64, u64);
 static FnN real_set_textures, real_set_device, real_set_interval, real_set_crop;
 static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f);
 #include "nvnres.h"
+static void *force_watched(const char *name, void *p);
 static u64 set_interval(u64 window, u64 interval, u64 c, u64 d);
 static void *fps_device;
 static int ov_top_first;  // (the game's windows have their origin at the upper left: a texture's first row is the screen's top)
@@ -158,7 +159,7 @@ static void *get_watched(void *device, const char *name) {
         if (!real_set_device || real_set_device == (FnN)p) return real_set_device = (FnN)p, (void *)set_device;
     }
     // the queue's and the window's functions that take a few whole numbers or pointers, and nothing by value in a vector register
-    if (nx2_overlay) p = res_watched(name, p);
+    if (nx2_overlay) p = res_watched(name, force_watched(name, p));
     const int queue = !strncmp(name, "nvnQueue", 8), window = !strncmp(name, "nvnWindow", 9);
     // (and what is made of the game's own memory and data: a pool of memory, a texture, a buffer, a program of shaders)
     const int made = !strcmp(name, "nvnMemoryPoolInitialize") || !strcmp(name, "nvnTextureInitialize") || !strcmp(name, "nvnBufferInitialize") ||
@@ -217,9 +218,11 @@ static void *loader_watched(const char *name) {
 // game.cfg overlay=off leaves all of this out (and the memory it takes).
 int nx2_fps_view, nx2_overlay = 1;
 extern u64 nx2_hid_shmem;  // (svc.c: the game's controllers' shared memory, as its SDK maps it)
-// The frame rate (the menu, or game.cfg framerate=unlocked/120): 0 the game's own; 1 unlocked (present interval 0, at most 120
-// a second); 2 the same, and the game told of a 120 Hz screen (below: its waits for the display's vsync come twice as often).
-int fps_unlock;
+// The frame rate limit and the screen's refresh rate (the menu, or game.cfg framerate= and refresh=): pace.h says what each does.
+#include "pace.h"
+int nx2_limit, nx2_refresh, nx2_fps_force;
+static inline const char *limit_said(int limit) { return limit == 90 ? "90" : pace_limit_said(limit); }
+static inline int limit_now(void) { return nx2_fps_force ? nx2_fps_force : nx2_limit; }  // (the frame rate in force: the one forced, or the limit)
 static int game_interval = 1;
 
 // The button combinations that open the menu (menu.cfg's overlay_keys, or the game's game.cfg: "plus+minus/2,l+up+rstick/0"),
@@ -331,9 +334,9 @@ static u64 set_device(u64 b, u64 dev, u64 c, u64 d) {
     if (dev) fps_device = (void *)dev;
     return real_set_device(b, dev, c, d, 0, 0);
 }
-static u64 set_interval(u64 window, u64 interval, u64 c, u64 d) {  // (the game's own figure, kept; 0 while the frame rate is unlocked)
+static u64 set_interval(u64 window, u64 interval, u64 c, u64 d) {  // (the game's own figure, kept; the limit's while there is one)
     game_interval = (int)interval;
-    return real_set_interval(window, fps_unlock ? 0 : interval, c, d, 0, 0);
+    return real_set_interval(window, (u64)pace_interval(limit_now(), game_interval), c, d, 0, 0);
 }
 // The crop each window was given by the game (nvnWindowGetCrop told the whole texture in handheld, where a game showed 1280x720 of
 // its 1920x1080: the menu was seen cut and the counter not at all, 2026-12-12)
@@ -414,12 +417,14 @@ static struct {
     u32 gslot;
     u8 gpending[4];
     u64 gpu_queue;
-    u64 since, frames, held_since, last_present;
+    u64 since, frames, held_since, paced_at;
     int interval_now, want_menu;
-    int asked_120;     // (the display service told 120 Hz is welcome: -1 never told)
+    int asked_hz;      // (what the display service was asked for: 120, 60, or 0 nothing)
+    int paced_for;     // (the choices paced_at is for)
+    u32 paced, waited; // (the pictures since a choice, and those that waited here)
     int vrr_sent;      // (the variable refresh told to the display service: 0 nothing told, as nx2_vrr)
     u64 recheck_at;    // (when the screen's refresh rate is asked again, after a wish: 0 none)
-} fps = {.interval_now = -1, .asked_120 = -1};
+} fps = {.interval_now = -1};
 int nx2_vrr;  // variable refresh: 0 as the game's compat code left it, 1 on, 2 off
 #ifdef __SWITCH2__
 extern u32 nx2_vi2_session;
@@ -581,6 +586,7 @@ static u64 ov_record_list(u64 tex, const s32 (*regions)[6], const u64 *offsets, 
 
 // What the screen shows of a window's texture: its crop, or all of it. (A texture's first row is the screen's bottom, or its top
 // when the game set the upper left as the origin.)
+#include "nvnforce.h"
 static void ov_game_visible(u64 window, u64 tex, s32 v[4]) {
     const s32 tw = (s32)fps.width(tex, 0, 0, 0, 0, 0), th = (s32)fps.height(tex, 0, 0, 0, 0, 0);
     s32 r[4] = {0, 0, 0, 0};
@@ -828,7 +834,10 @@ static int patches_waiting(void) {  // (those chosen that the game doesn't run w
     for (int k = 0; k < nx2_patch_count; k++) n += nx2_patches[k].want != nx2_patches[k].applied;
     return n;
 }
-static int restart_waiting(void) { return nx2_compat_mb_want != nx2_compat_mb_was || patches_waiting(); }
+extern int nx2_res_force;
+extern u8 *nx2_res_storage;
+static int res_waiting(void) { return nx2_res_force && !nx2_res_storage; }  // (its memory is taken as the game starts)
+static int restart_waiting(void) { return nx2_compat_mb_want != nx2_compat_mb_was || patches_waiting() || res_waiting(); }
 static int drawn_items(void) { return panel_items() | (restart_waiting() ? SHOW_RESTART : 0); }
 static const int mode_items[4] = {0, SHOW_CPU | SHOW_GPU | SHOW_RAM, SHOW_CPU | SHOW_GPU | SHOW_RAM | SHOW_RES | SHOW_MODE,
                                   SHOW_CPU | SHOW_GPU | SHOW_RAM | SHOW_RES | SHOW_MODE | SHOW_GRAPHS};
@@ -924,7 +933,7 @@ static u32 level(u32 pct) { return pct < 60 ? RGB(90, 220, 120) : pct < 85 ? RGB
 // at 30 by its own clock): that falls a quarter of a picture a second each half second, so a game at 30 for a minute counts as one.
 static u32 fps_target = 60, fps_peak16 = 60 << 4;
 static void fps_target_update(u32 f) {
-    const u32 most = (screen_hz == 120 ? 120u : 60u) / (!fps_unlock && game_interval > 1 ? (u32)game_interval : 1u);
+    const u32 most = pace_most(limit_now(), game_interval, screen_hz);
     fps_peak16 = f << 4 > fps_peak16 ? f << 4 : fps_peak16 > 4 ? fps_peak16 - 4 : 0;
     const u32 peak = fps_peak16 >> 4, seen = peak <= 33 ? 30 : peak <= 43 ? 40 : peak <= 65 ? 60 : 120;  // (40: a game, or a patch of one, held there)
     fps_target = seen < most ? seen : most;
@@ -1484,8 +1493,18 @@ static void *input_watch(const char *name) {
     return (void *)input_entries[k];
 }
 
-enum { PAGE_MAIN, PAGE_PANEL, PAGE_PATCHES };
-enum { ROWS_MAIN = 12, ROWS_PANEL = 11, ROW_HHBOOST = 4, ROW_CORES = 5, ROW_FSR = 6, ROW_COMPAT = 7, ROW_PANEL_ON = 8, ROW_PANEL_PAGE = 9, ROW_PATCHES = 10 };
+enum { PAGE_MAIN, PAGE_PANEL, PAGE_PATCHES, PAGE_TRIES, PAGE_RES, PAGE_FPS };
+enum { ROWS_TRIES = 3, TRY_RES = 0, TRY_FPS };
+// (the Experimental page's lists: A on a row shows its choices. The most experimental ones need A twice)
+static const s16 try_heights[9] = {0, 360, 480, 540, 720, 900, 1080, 1440, 2160}, try_rates[4] = {0, 60, 90, 120};
+enum { ROWS_RES = 10, ROWS_FPS = 5 };
+static int try_armed = -1;  // (the row of the list A was pressed on once: A again chooses it)
+static int res_risky(int h);
+static int res_twice(int h) { return h >= 1440 || res_risky(h); }
+static int fps_twice(int r) { return r >= 90; }
+// (red in the list: for a Switch 2 game, a height above 720p or above its own: the memory for it comes off the game's, which one needed all of)
+static int res_risky(int h) { return !nx2_compat && (h > 720 || (force.native > 0 && h > force.native)); }
+enum { ROWS_MAIN = 14, ROWS_PANEL = 11, ROW_LIMIT = 0, ROW_REFRESH, ROW_TRIES, ROW_MODE, ROW_VRR, ROW_BOOST, ROW_HHBOOST, ROW_CORES, ROW_FSR, ROW_COMPAT, ROW_PANEL_ON, ROW_PANEL_PAGE, ROW_PATCHES };
 static const int opacities[4] = {100, 75, 50, 25};
 static void mode_chosen(void);
 static struct {
@@ -1495,7 +1514,7 @@ static struct {
     float rows_x, rows_w, row_y0, row_h;
 } menu;
 // (the first page's rows: those for Switch games only are left out with a Switch 2 game. main_row: the nth that is there; main_pos: its place)
-static int main_there(int row) { return nx2_compat || (row != ROW_CORES && row != ROW_FSR && row != ROW_COMPAT); }
+static int main_there(int row) { return nx2_compat || (row != ROW_REFRESH && row != ROW_CORES && row != ROW_FSR && row != ROW_COMPAT); }
 static int main_row(int pos) {
     int row = 0;
     for (; row < ROWS_MAIN - 1; row++)
@@ -1507,7 +1526,10 @@ static int main_pos(int row) {
     for (int k = 0; k < row; k++) pos += main_there(k);
     return pos;
 }
-static int menu_rows(void) { return menu.page == PAGE_PATCHES ? nx2_patch_count + 1 : menu.page ? ROWS_PANEL : main_pos(ROWS_MAIN); }
+static int menu_rows(void) {
+    return menu.page == PAGE_PATCHES ? nx2_patch_count + 1 : menu.page == PAGE_TRIES ? ROWS_TRIES : menu.page == PAGE_RES ? ROWS_RES : menu.page == PAGE_FPS ? ROWS_FPS
+           : menu.page ? ROWS_PANEL : main_pos(ROWS_MAIN);
+}
 static void patch_chosen(Nx2Patch *p) {
     const int on = p->want != 1;
     if (on && *p->group)  // (one of its kind at a time, as nx2-flow's menu has it)
@@ -1626,7 +1648,7 @@ static void menu_draw(void) {
     const float W = c->w / c->s, H = 720;
     fill(c, 0, 0, W, H, C_BACK);
     // the heading
-    text(c, 64, 28, 32, menu.page == PAGE_PATCHES ? "Game settings  >  Patches" : menu.page ? "Game settings  >  Performance panel" : "Game settings", C_TEXT, C_BACK);
+    text(c, 64, 28, 32, menu.page == PAGE_PATCHES ? "Game settings  >  Patches" : menu.page == PAGE_TRIES ? "Game settings  >  Experimental" : menu.page == PAGE_RES ? "Game settings  >  Experimental  >  3D resolution" : menu.page == PAGE_FPS ? "Game settings  >  Experimental  >  Frame rate" : menu.page ? "Game settings  >  Performance panel" : "Game settings", C_TEXT, C_BACK);
     const float tw = text_w("nx2-flow loader", 22);
     text(c, W - 64 - tw, 36, 22, "nx2-flow loader", C_DIM, C_BACK);
     fill(c, 30, 88, W - 60, 1.5f, C_HEAD);
@@ -1638,12 +1660,12 @@ static void menu_draw(void) {
     if (menu.sel < menu.top) menu.top = menu.sel;
     if (menu.sel >= menu.top + MENU_SHOWN) menu.top = menu.sel - MENU_SHOWN + 1;
     if (menu.top > rows - MENU_SHOWN) menu.top = rows > MENU_SHOWN ? rows - MENU_SHOWN : 0;
-    static const char *const main_labels[ROWS_MAIN] = {"Frame rate", "Console mode", "Variable refresh (VRR)", "CPU boost",
+    static const char *const main_labels[ROWS_MAIN] = {"Frame rate limit", "Screen refresh rate", "Experimental (unstable)", "Console mode", "Variable refresh (VRR)", "CPU boost",
                                                        "Docked speeds in handheld", "More CPU cores", "FSR 1 (sharper picture)", "Compat memory", "Performance panel", "Panel settings", "Patches", "Back to the game"};
     static const char *const panel_labels[ROWS_PANEL] = {"Opacity", "Panel mode", "Show: frame rate", "Show: CPU", "Show: GPU", "Show: RAM", "Show: resolution",
                                                          "Show: console mode", "Show: graphs", "Background", "Back"};
     static const char *const panel_modes[5] = {"Frame rate", "Compact", "Full", "Graphs", "Custom"};
-    static const char *const rates[3] = {"Game's own", "Unlocked", "120 (experimental)"};
+    static const char *const refreshes[3] = {"Automatic", "60 Hz", "120 Hz"};
     static const char *const modes[3] = {"The console's", "Handheld", "Docked"};
     static const char *const vrrs[3] = {"Unchanged", "On", "Off"};
     static const char *const opac[4] = {"Solid", "75%", "50%", "25%"};
@@ -1652,9 +1674,14 @@ static void menu_draw(void) {
     // (a row that is on or off: a switch, -1 for none)
     int sw[MENU_ROWS];
     const char *values[MENU_ROWS];
-    const char *const *labels = menu.page ? panel_labels : main_labels;
+    static const char *const try_labels[ROWS_TRIES] = {"3D resolution", "Force frame rate", "Back"};
+    static const char *const res_labels[ROWS_RES] = {"Game's own", "360p", "480p", "540p", "720p", "900p", "1080p", "1440p", "2160p (4K)", "Back"};
+    static const char *const fps_labels[ROWS_FPS] = {"Off (the game's own)", "60 fps", "90 fps", "120 fps", "Back"};
+    const char *const *labels = menu.page == PAGE_TRIES ? try_labels : menu.page == PAGE_RES ? res_labels : menu.page == PAGE_FPS ? fps_labels : menu.page ? panel_labels : main_labels;
+    u32 label_colour[MENU_ROWS];  // (a choice that may not work with this game: red)
+    for (int k = 0; k < MENU_ROWS; k++) label_colour[k] = C_TEXT;
     static const char *patch_labels[MENU_ROWS];
-    static char patch_names[NX2_PATCHES][128], patches_on[32], compat_mb[32];
+    static char patch_names[NX2_PATCHES][128], patches_on[32], compat_mb[32], res_said[32];
     for (int k = 0; k < MENU_ROWS; k++) sw[k] = -1, values[k] = "";
     const int count = nx2_patch_count;
     if (menu.page == PAGE_PATCHES) {
@@ -1672,8 +1699,10 @@ static void menu_draw(void) {
         for (int k = 0; k < count; k++) on += nx2_patches[k].want != 0;
         if (count) cat(cat_u(cat(cat_u(patches_on, (u64)on), " of "), (u64)count), patches_waiting() ? " on (restart)  >" : " on  >");
         values[ROW_PATCHES] = count ? patches_on : "None";
-        values[0] = rates[fps_unlock % 3], values[1] = modes[nx2_mode_forced % 3], values[2] = vrrs[nx2_vrr % 3];
-        values[3] = !real_boost ? "Not available" : nx2_boost ? "Always on (slower GPU)" : "Game's own";
+        values[ROW_TRIES] = nx2_res_force || nx2_fps_force ? "On  >" : "Off  >";
+        values[ROW_LIMIT] = nx2_fps_force ? "Forced (experimental)" : !nx2_limit ? "Game's own" : nx2_limit == 1 ? "Unlocked" : nx2_limit == 30 ? "30 fps" : nx2_limit == 40 ? "40 fps" : nx2_limit == 60 ? "60 fps" : "120 fps";
+        values[ROW_REFRESH] = refreshes[nx2_refresh % 3], values[ROW_MODE] = modes[nx2_mode_forced % 3], values[ROW_VRR] = vrrs[nx2_vrr % 3];
+        values[ROW_BOOST] = !real_boost ? "Not available" : nx2_boost ? "Always on (slower GPU)" : "Game's own";
         static const char *const hhboosts[7] = {"On", "On", "On: for handheld only", "On: waiting for a charger", "Paused: hot", "Stopped: CPU slowed", "Not possible"};
         values[ROW_HHBOOST] = !nx2_hhboost ? "Off" : hhboosts[nx2_hhboost_state % 7];
         if (nx2_wide_ok) sw[ROW_CORES] = nx2_wide != 0;
@@ -1688,6 +1717,20 @@ static void menu_draw(void) {
         }
         sw[ROW_PANEL_ON] = panel_items() != 0;
         values[ROW_PANEL_PAGE] = ">";
+    } else if (menu.page == PAGE_TRIES) {
+        char *e = nx2_res_force ? cat(cat_u(res_said, (u64)nx2_res_force), nx2_res_force == 2160 ? "p (4K)" : "p") : cat(res_said, "Game's own");
+        if (res_waiting()) e = cat(e, " (restart)");
+        cat(e, "  >");
+        values[TRY_RES] = res_said;
+        values[TRY_FPS] = !nx2_fps_force ? "Off  >" : nx2_fps_force == 60 ? "60 fps  >" : nx2_fps_force == 90 ? "90 fps  >" : "120 fps  >";
+    } else if (menu.page == PAGE_RES || menu.page == PAGE_FPS) {
+        const int res = menu.page == PAGE_RES, n = res ? ROWS_RES - 1 : ROWS_FPS - 1;
+        for (int k = 0; k < n; k++) {
+            const int v = res ? try_heights[k] : try_rates[k];
+            if (res && res_risky(v)) label_colour[k] = C_WARN;
+            if (k == try_armed) values[k] = "A again to use it";
+            else if (v == (res ? nx2_res_force : nx2_fps_force)) values[k] = res && res_waiting() ? "Chosen (restart)" : "In use";
+        }
     } else {
         values[0] = !fps.rb_ok ? "Solid (not possible)" : opac[op];
         values[1] = panel_modes[nx2_hud_mode >= 0 && nx2_hud_mode < 5 ? nx2_hud_mode : 4];
@@ -1702,9 +1745,9 @@ static void menu_draw(void) {
         fill(c, menu.rows_x, y, menu.rows_w, menu.row_h, back);
         if (i == 0) fill(c, menu.rows_x, y, menu.rows_w, 1, C_LINE);
         fill(c, menu.rows_x, y + menu.row_h - 1, menu.rows_w, 1, C_LINE);
-        text(c, menu.rows_x + 24, y + 11, 28, labels[k], C_TEXT, back);
+        text(c, menu.rows_x + 24, y + 11, 28, labels[k], label_colour[k], back);
         if (sw[k] >= 0) toggle(c, menu.rows_x + menu.rows_w - 24, y + 11, sw[k], back);
-        else if (*values[k]) text(c, menu.rows_x + menu.rows_w - 24 - text_w(values[k], 28), y + 11, 28, values[k], C_ACCENT, back);
+        else if (*values[k]) text(c, menu.rows_x + menu.rows_w - 24 - text_w(values[k], 28), y + 11, 28, values[k], k == try_armed && (menu.page == PAGE_RES || menu.page == PAGE_FPS) ? C_WARN : C_ACCENT, back);
     }
     // (where the list is: a bar at its right, when it doesn't all fit)
     const float lh = MENU_SHOWN * menu.row_h, bx = menu.rows_x + menu.rows_w + 14;
@@ -1714,7 +1757,9 @@ static void menu_draw(void) {
     }
     // what the chosen row does
     static const char *const about_main[ROWS_MAIN][2] = {
-        {"Unlocked: no wait of the game's own, up to the screen's 60 Hz. 120: the", "screen is asked for 120 Hz too. Experimental: a game may run too fast."},
+        {"The most pictures a second: a game that can't make them stays below.", "Experimental: a game may run too fast or too slow. Set it back then."},
+        {"How often the screen refreshes, not the game's fps. Automatic: 120 Hz", "with a limit of 40 or 120 fps. A screen that can't stays at 60."},
+        {"COMPLETELY EXPERIMENTAL: the 3D's resolution (360p to 4K) and a", "forced frame rate. May crash the game, or break its picture or speed."},
         {"Changes only the picture the game makes (its size and detail), not the", "console's speeds. For those: Docked speeds in handheld."},
         {"Lets the screen follow the game's frame rate when it drops.", "The handheld screen has it; most TVs don't. Unchanged: as set."},
         {"Always on: a faster CPU, but the system slows the GPU down for it.", "Made for loading screens: most games lose frames while playing."},
@@ -1738,14 +1783,29 @@ static void menu_draw(void) {
         {"Graphs of the frame rate, the CPU and the GPU", "over the last 30 seconds, in the panel."},
         {"Behind each line: the box only as wide as each line, so the panel", "covers less of the game."},
         {"Back to the game's settings.", ""}};
+    static const char *const about_tries[ROWS_TRIES][2] = {
+        {"EXPERIMENTAL. The size the 3D is drawn at; the TV's stays. More:", "sharper, slower; less: faster. May crash the game or break its picture."},
+        {"EXPERIMENTAL. Past the game's own limit. A game that counts its time in", "pictures runs too fast, some can't be forced. Over 60: 120 Hz screens."},
+        {"Back to the game's settings.", ""}};
     // (a game that never asks for the load boost has nothing of it to keep on: said so where the row's help is)
     static const char *const no_boost[2] = {"Not available: this game never asks for the load boost (it has", "no call for it), so there is nothing to keep on."};
     static const char *const about_patch[3][2] = {
         {"On or off for the next start: the game goes on as it is until then.", "Only the patches made for this version of the game are listed."},
         {"Its files couldn't be renamed on the card: nothing was changed.", ""},
         {"Back to the game's settings. What was chosen stays,", "for the next time the game starts."}};
+    static const char *const about_res[4][2] = {
+        {"Chosen at once. The game's own: as it was made.", "Press A to use it."},
+        {"Much more of the GPU and of memory: the game may slow down or end.", "Press A twice to use it."},
+        {"MAY NOT WORK WITH THIS GAME: a Switch 2 game gives its memory for it,", "and above 720p it may lack some. Needs a restart. Press A twice."},
+        {"Back to the Experimental page. The choice stays", "for the next time the game starts."}};
+    static const char *const about_fps[3][2] = {
+        {"Off: the game keeps its own frame rate and its limit.", "60: past a limit of 30 or 40. Press A to use it."},
+        {"Over 60 fps: only a 120 Hz screen shows them (the handheld's).", "A game may run much too fast. Press A twice to use it."},
+        {"Back to the Experimental page. The choice stays", "for the next time the game starts."}};
     const int sel = main_row(menu.sel);
-    const char *const *ab = menu.page == PAGE_PATCHES ? about_patch[menu.sel >= count ? 2 : nx2_patches[menu.sel].failed ? 1 : 0] : menu.page ? about_panel[menu.sel] : !real_boost && sel == 3 ? no_boost : about_main[sel];
+    const char *const *ab = menu.page == PAGE_PATCHES ? about_patch[menu.sel >= count ? 2 : nx2_patches[menu.sel].failed ? 1 : 0] : menu.page == PAGE_TRIES ? about_tries[menu.sel]
+                            : menu.page == PAGE_RES ? about_res[menu.sel >= ROWS_RES - 1 ? 3 : res_risky(try_heights[menu.sel]) ? 2 : res_twice(try_heights[menu.sel]) ? 1 : 0]
+                            : menu.page == PAGE_FPS ? about_fps[menu.sel >= ROWS_FPS - 1 ? 2 : fps_twice(try_rates[menu.sel]) ? 1 : 0] : menu.page ? about_panel[menu.sel] : !real_boost && sel == ROW_BOOST ? no_boost : about_main[sel];
     const float ay = menu.row_y0 + MENU_SHOWN * menu.row_h + 18;
     text(c, menu.rows_x + 8, ay, 24, ab[0], C_DIM, C_BACK);
     text(c, menu.rows_x + 8, ay + 32, 24, ab[1], C_DIM, C_BACK);
@@ -1861,18 +1921,21 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
             if (!(b & ALL) && !mt.down) break;  // (and the ones that closed it: the game sees none of them)
         } else if (pressed || redraw) {
             int changed = 1;
-            const int rows = menu_rows(), page_row = menu.page == PAGE_PATCHES ? ROW_PATCHES : ROW_PANEL_PAGE;
+            const int rows = menu_rows(), page_row = menu.page == PAGE_PATCHES ? ROW_PATCHES : menu.page == PAGE_TRIES ? ROW_TRIES : ROW_PANEL_PAGE;
             if (!pressed) changed = 1;  // (the rows scrolled by a finger)
-            else if (pressed & UP) menu.sel = (menu.sel + rows - 1) % rows;
-            else if (pressed & DOWN) menu.sel = (menu.sel + 1) % rows;
+            else if (pressed & UP) menu.sel = (menu.sel + rows - 1) % rows, try_armed = -1;
+            else if (pressed & DOWN) menu.sel = (menu.sel + 1) % rows, try_armed = -1;
+            else if ((pressed & (B | PLUS)) && (menu.page == PAGE_RES || menu.page == PAGE_FPS))
+                menu.sel = menu.page == PAGE_RES ? TRY_RES : TRY_FPS, menu.page = PAGE_TRIES, menu.top = 0, try_armed = -1;
             else if ((pressed & (B | PLUS)) && menu.page) menu.page = 0, menu.sel = main_pos(page_row), menu.top = 0;
             else if (pressed & (B | PLUS)) closing = 1, changed = 0;
             else if ((pressed & (A | LEFT | RIGHT)) && !menu.page) {
                 const int back = (pressed & LEFT) != 0, row = main_row(menu.sel);
-                if (row == 0) fps_unlock = (fps_unlock + (back ? 2 : 1)) % 3;
-                else if (row == 1) nx2_mode_forced = (nx2_mode_forced + (back ? 2 : 1)) % 3, mode_chosen();
-                else if (row == 2) nx2_vrr = (nx2_vrr + (back ? 2 : 1)) % 3;
-                else if (row == 3) nx2_boost = real_boost ? !nx2_boost : 0;
+                if (row == ROW_LIMIT) nx2_limit = pace_limit_next(nx2_limit, back);
+                else if (row == ROW_REFRESH) nx2_refresh = (nx2_refresh + (back ? 2 : 1)) % 3;
+                else if (row == ROW_MODE) nx2_mode_forced = (nx2_mode_forced + (back ? 2 : 1)) % 3, mode_chosen();
+                else if (row == ROW_VRR) nx2_vrr = (nx2_vrr + (back ? 2 : 1)) % 3;
+                else if (row == ROW_BOOST) nx2_boost = real_boost ? !nx2_boost : 0;
                 else if (row == ROW_HHBOOST) nx2_hhboost = !nx2_hhboost;
                 else if (row == ROW_CORES) {
                     if (nx2_wide_ok) nx2_wide_switch(!nx2_wide);
@@ -1894,6 +1957,9 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 } else if (row == ROW_PANEL_PAGE) {
                     if (back) changed = 0;
                     else menu.page = PAGE_PANEL, menu.sel = 0, menu.top = 0;
+                } else if (row == ROW_TRIES) {
+                    if (back) changed = 0;
+                    else menu.page = PAGE_TRIES, menu.sel = 0, menu.top = 0;
                 } else if (row == ROW_PATCHES) {
                     if (back || !nx2_patch_count) changed = 0;
                     else menu.page = PAGE_PATCHES, menu.sel = 0, menu.top = 0;
@@ -1903,6 +1969,31 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 if (menu.sel < nx2_patch_count) patch_chosen(&nx2_patches[menu.sel]);
                 else if (menu.sel == nx2_patch_count && (pressed & A)) menu.page = 0, menu.sel = main_pos(ROW_PATCHES), menu.top = 0;
                 else changed = 0;
+            } else if ((pressed & A) && menu.page == PAGE_TRIES) {  // (a list of the choices: they are made there)
+                int k = 0;
+                try_armed = -1;
+                if (menu.sel == TRY_RES) {
+                    while (k < 8 && try_heights[k] != nx2_res_force) k++;
+                    menu.page = PAGE_RES, menu.sel = k < 8 ? k : 0, menu.top = 0;
+                } else if (menu.sel == TRY_FPS) {
+                    while (k < 3 && try_rates[k] != nx2_fps_force) k++;
+                    menu.page = PAGE_FPS, menu.sel = k < 3 ? k : 0, menu.top = 0;
+                } else menu.page = 0, menu.sel = main_pos(ROW_TRIES), menu.top = 0;
+            } else if ((pressed & A) && (menu.page == PAGE_RES || menu.page == PAGE_FPS)) {
+                const int res = menu.page == PAGE_RES, last = res ? ROWS_RES - 1 : ROWS_FPS - 1;
+                if (menu.sel >= last) menu.page = PAGE_TRIES, menu.sel = res ? TRY_RES : TRY_FPS, menu.top = 0, try_armed = -1;
+                else {
+                    const int v = res ? try_heights[menu.sel] : try_rates[menu.sel];
+                    if ((res ? res_twice(v) : fps_twice(v)) && try_armed != menu.sel && v != (res ? nx2_res_force : nx2_fps_force)) try_armed = menu.sel;
+                    else {
+                        try_armed = -1;
+                        if (res) nx2_res_force = v;
+                        else nx2_fps_force = v;
+                        nx2_log("[overlay] experimental: 3D resolution %u, frame rate forced %u\n", (u64)nx2_res_force, (u64)nx2_fps_force);
+                    }
+                }
+            } else if (menu.page == PAGE_TRIES || menu.page == PAGE_RES || menu.page == PAGE_FPS) {
+                changed = 0;
             } else if (pressed & (A | LEFT | RIGHT)) {  // (the panel's page: a choice there turns the panel on)
                 const int back = (pressed & LEFT) != 0;
                 if (menu.sel == 0) {
@@ -1920,9 +2011,9 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
                 // (the copy of the image before, done first: drawn over while the graphics processor still copied it, it flickered)
                 if (fps.fenced) fps.sync_wait((u64)fps.fsync, 100000000ull, 0, 0, 0, 0), fps.fenced = 0;
                 menu_draw();
-                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate %s, console mode %s, variable refresh %s, cores %s, FSR %u, docked speeds in handheld %u\n",
+                nx2_log("[overlay] menu: page %u row %u; boost %s, panel %s, shown %x (panel mode %u, background %u, opacity %u%%); counter %s, frame rate limit %s, refresh rate %s, console mode %s, variable refresh %s, cores %s, FSR %u, docked speeds in handheld %u\n",
                         (u64)menu.page, (u64)menu.sel, nx2_boost ? "always" : "the game's", nx2_panel ? "on" : "off", (u64)nx2_show, (u64)nx2_hud_mode, (u64)nx2_hud_back,
-                        (u64)nx2_hud_alpha, nx2_fps_view ? "on" : "off", fps_unlock == 2 ? "120 (the screen asked for 120 Hz)" : fps_unlock ? "unlocked" : "the game's own",
+                        (u64)nx2_hud_alpha, nx2_fps_view ? "on" : "off", nx2_limit ? pace_limit_said(nx2_limit) : "the game's own", nx2_refresh == 2 ? "120 Hz" : nx2_refresh ? "60 Hz" : "automatic",
                         nx2_mode_forced == 2 ? "docked" : nx2_mode_forced == 1 ? "handheld" : "the console's", nx2_vrr == 1 ? "on" : nx2_vrr == 2 ? "off" : "unchanged", nx2_wide ? "wide" : "the game's", (u64)nx2_fsr, (u64)nx2_hhboost);
             }
         }
@@ -2055,6 +2146,7 @@ static void hud_larger(u64 queue, u64 tex, const s32 v[4], int hb, float up) {
 static void fps_present(u64 queue, u64 window, u64 index) {
     if (!fps.state) fps_setup();
     if (fps.state != 1 || index >= 8) return;
+    force_tick(queue);
     const u64 now = armGetSystemTick(), freq = armGetSystemTickFreq();
     // the menu: any of its combinations, held for its time (none: at once)
     const u64 b = ov_buttons();
@@ -2073,22 +2165,27 @@ static void fps_present(u64 queue, u64 window, u64 index) {
             ov_combo[k].armed = 0, ov_combo[k].held_since = 0;
         }
     }
-    // the frame rate: the game's own present interval, or 0 (at most 120 a second, paced here)
-    if (fps.interval && fps.interval_now != (fps_unlock != 0)) {
-        fps.interval(window, fps_unlock ? 0 : (u64)game_interval, 0, 0, 0, 0);
-        nx2_log("[overlay] the present interval: %u%s\n", (u64)(fps_unlock ? 0 : game_interval), fps_unlock ? " (as fast as the screen shows)" : " (the game's own)");
-        fps.interval_now = fps_unlock != 0;
+    // the frame rate limit: the game's own present interval, or the limit's
+    const int limit = limit_now();
+    if (fps.interval && fps.interval_now != limit) {
+        const u64 interval = (u64)pace_interval(limit, game_interval);
+        fps.interval(window, interval, 0, 0, 0, 0);
+        nx2_log("[overlay] the present interval: %u (the limit: %s)\n", interval, limit ? limit_said(limit) : "the game's own");
+        fps.interval_now = limit;
     }
+    const int hz_wanted = pace_hz_wanted(limit, nx2_compat ? nx2_refresh : 0);
 #ifdef __SWITCH2__
-    // "120 (experimental)": the display service asked for 120 Hz as a Switch 2 game asks (svc.c), withdrawn with another mode. The
-    // screen changes where the system and the screen allow it (the handheld screen); a TV at 60 Hz stays so.
-    if (nx2_vi2_session && fps.asked_120 != (fps_unlock == 2) && (fps_unlock == 2 || fps.asked_120 == 1)) {
+    // The refresh rate: the display service asked for 120 Hz as a Switch 2 game asks (svc.c), told that it isn't wanted, or given back
+    // what the compat code left. The service knows 60 and 120 and no other (and variable refresh, below). The screen changes where the
+    // system and the screen allow it (the handheld screen); a TV at 60 Hz stays so.
+    if (nx2_vi2_session && fps.asked_hz != hz_wanted) {
         u32 hz;
         int vrr;
-        const u32 rc = nx2_vi2_set(fps_unlock == 2 ? 2 : nx2_vi2_compat_allowed, 2, &hz, &vrr);
-        fps.asked_120 = fps_unlock == 2;
+        const u32 rc = nx2_vi2_set(hz_wanted == 120 ? 2 : hz_wanted ? 0 : nx2_vi2_compat_allowed, 2, &hz, &vrr);
+        fps.asked_hz = hz_wanted;
         screen_hz = hz, screen_vrr = vrr;
-        nx2_log("[overlay] the display service %s 120 Hz: result %x; the screen now: %u Hz%s\n", fps.asked_120 ? "asked for" : "told no more of",
+        nx2_log("[overlay] the display service %s: result %x; the screen now: %u Hz%s\n",
+                hz_wanted == 120 ? "asked for 120 Hz" : hz_wanted ? "told that 120 Hz isn't wanted" : "left as the compat code had it",
                 (u64)rc, (u64)hz, vrr ? ", variable refresh" : "");
         fps.recheck_at = now + freq;
     }
@@ -2108,10 +2205,12 @@ static void fps_present(u64 queue, u64 window, u64 index) {
     }
     if (fps.recheck_at && now >= fps.recheck_at) {
         int vrr;
-        screen_hz = nx2_vi2_refresh(&vrr);
-        screen_vrr = vrr;
-        fps.recheck_at = 0;
-        nx2_log("[overlay] a second later, the screen: %u Hz%s\n", (u64)screen_hz, vrr ? ", variable refresh" : "");
+        const u32 hz = nx2_vi2_refresh(&vrr);
+        static u32 said = 1;
+        if (said != (hz | (u32)(vrr != 0) << 16)) nx2_log("[overlay] the screen: %u Hz%s\n", (u64)hz, vrr ? ", variable refresh" : "");
+        said = hz | (u32)(vrr != 0) << 16;
+        screen_hz = hz, screen_vrr = vrr;
+        fps.recheck_at = hz_wanted ? now + 2 * freq : 0;  // (docked or taken out of the dock since: the other screen's)
     }
 #endif
     // the load boost: always on, or as the game asks (its own calls, below; here a choice in the menu takes effect)
@@ -2120,11 +2219,15 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         real_boost(boost_sent);
         nx2_log("[overlay] the load boost: %u asked (%s)\n", (u64)boost_sent, nx2_boost ? "always on" : "the game's own");
     }
-    if (fps_unlock && fps.last_present) {
-        const u64 least = freq / 120, since = now - fps.last_present;
-        if (since < least) svcSleepThread((s64)armTicksToNs(least - since));
-    }
-    fps.last_present = armGetSystemTick();
+    const int choice = limit | hz_wanted << 8 | (game_interval & 15) << 16;
+    if (fps.paced_for != choice) fps.paced_for = choice, fps.paced_at = 0, fps.paced = fps.waited = 0;
+    const u64 wait = pace_wait(&fps.paced_at, limit, game_interval, hz_wanted, armGetSystemTick(), freq);
+    if (wait) svcSleepThread((s64)armTicksToNs(wait));
+    // (said once for each choice: whether the present interval alone holds the rate, or the pictures come faster and wait here)
+    fps.waited += wait != 0;
+    if (++fps.paced == 600 && choice & 0xFFFF)
+        nx2_log("[overlay] limit %s, %u Hz asked for, the game's interval %u: of 600 pictures %u waited here; %u a second on a screen at %u Hz\n",
+                limit ? limit_said(limit) : "the game's own", (u64)hz_wanted, (u64)game_interval, (u64)fps.waited, (u64)fps.last_figure, (u64)screen_hz);
     // the pictures a second
     fps.frames++;
     if (!fps.since) fps.since = now;
@@ -2214,9 +2317,10 @@ static void fps_after_present(u64 queue, u64 window, u64 index, Fn4 present) {
     menu_run(queue, window, index, present);
 }
 
-// ---- 120 (experimental): the game told of a screen that refreshes 120 times a second. A game paces itself on the display's vsync
+// ---- A limit of 120 (experimental): the game told of a screen that refreshes 120 times a second. A game paces itself on the display's vsync
 // event (a thread of one waits on it, counts, and wakes its loop of frames): of two waits on that event, one waits for the real
 // vsync, the next comes back half a period after it. A game that counts its time in vsyncs runs too fast with this.
+// And the other way round: a screen asked for 120 Hz whose game isn't to run faster (pace.h) is told of sixty a second.
 static void *vsync_events[4];
 static u32 (*real_get_vsync)(void *, void *);
 static void (*real_wait_event)(void *);
@@ -2228,20 +2332,52 @@ static u32 get_vsync_watched(void *event, void *display) {
         for (int k = 0; k < 4; k++)
             if (!vsync_events[k] || vsync_events[k] == event) {
                 vsync_events[k] = event;
-                nx2_log("[overlay] the game's vsync event: %p (frame rate 120 makes it come twice as often)\n", event);
+                nx2_log("[overlay] the game's vsync event: %p (a limit of 120 makes it come twice as often)\n", event);
                 break;
             }
     return r;
 }
 static void wait_event_watched(void *event) {
     int k = 0;
-    if (fps_unlock == 2 && event)
+    const int limit = limit_now(), hz_wanted = pace_hz_wanted(limit, nx2_compat ? nx2_refresh : 0);
+    const int ours = nx2_fps_force || limit == 120 || pace_vsync_held(limit, hz_wanted);
+    if (ours && event)
         while (k < 4 && vsync_events[k] != event) k++;
-    if (fps_unlock != 2 || !event || k == 4) {
+    if (!ours || !event || k == 4) {
         real_wait_event(event);
         return;
     }
     const u64 freq = armGetSystemTickFreq();
+    if (nx2_fps_force) {  // (forced: vsyncs of this loader's own, as often as the game needs them to make that many pictures)
+        static u32 shown_at, waits, each_for;
+        static u64 each, looked;
+        const u64 now = armGetSystemTick();
+        waits++;
+        if (!each || each_for != (u32)nx2_fps_force || now - looked > freq) {
+            const u32 shown = nx2_shown - shown_at;
+            if (!each || each_for != (u32)nx2_fps_force || now - looked < 3 * freq) {
+                const u64 was = each;
+                each = pace_vsync_each(nx2_fps_force, each_for == (u32)nx2_fps_force ? shown : 0, waits, freq);
+                static u32 says;
+                if (each != was && says++ < 24) nx2_log("[overlay] forced to %u a second: the game's vsyncs come %u times a second (%u waited for, %u pictures)\n", (u64)nx2_fps_force, freq / each, (u64)waits, (u64)shown);
+            }
+            each_for = (u32)nx2_fps_force, looked = now, waits = 0, shown_at = nx2_shown;
+        }
+        const u64 next = vsync_last[k] + each;
+        if (now < next) svcSleepThread((s64)armTicksToNs(next - now));
+        vsync_last[k] = now < next ? next : now - next > each ? now : next, vsync_half[k] = 0;
+        return;
+    }
+    if (limit != 120) {
+        real_wait_event(event);
+        for (int more = 0; more < 2 && pace_vsync_early(vsync_last[k], armGetSystemTick(), freq); more++) {
+            static int said_kept;
+            if (!said_kept++) nx2_log("[overlay] the screen's vsyncs come more than 60 times a second: the game is told of 60\n");
+            real_wait_event(event);
+        }
+        vsync_last[k] = pace_vsync_told(vsync_last[k], armGetSystemTick(), freq), vsync_half[k] = 0;
+        return;
+    }
     if (vsync_half[k]) {  // (the made-up vsync, half a period after the real one)
         vsync_half[k] = 0;
         const u64 at = vsync_last[k] + vsync_period[k] / 2, now = armGetSystemTick();
@@ -2256,8 +2392,8 @@ static void wait_event_watched(void *event) {
     const int real_120 = screen_hz == 120 || (vsync_last[k] && vsync_period[k] < freq / 90);
     vsync_half[k] = !real_120;
     static int said, said_real;
-    if (!real_120 && !said++) nx2_log("[overlay] frame rate 120: the vsync waits come twice as often\n");
-    if (real_120 && !said_real++) nx2_log("[overlay] frame rate 120: the screen's own vsyncs come 120 times a second; none made up\n");
+    if (!real_120 && !said++) nx2_log("[overlay] limit 120: the vsync waits come twice as often\n");
+    if (real_120 && !said_real++) nx2_log("[overlay] limit 120: the screen's own vsyncs come 120 times a second; none made up\n");
 }
 
 // ---- The console's mode, as the game is told: its own (the console's), handheld or docked. The game asks nn::oe::GetOperationMode

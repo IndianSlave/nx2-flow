@@ -13,23 +13,26 @@
 
 #include "hhboost.h"
 #include "keep.h"
+#include "pace.h"
 
 int nx2_compat_mb_was, nx2_compat_mb_want;
 const char *nx2_file(const char *name);  // (game.c)
 
-enum { FRAMERATE, MODE, VRR, BOOST, HANDHELD, CORES, FSR, COMPAT, FPS, SHOW, PANEL, SHOWN, BACK, OPACITY, KEYS };
-static const char *const keys[KEYS] = {"framerate", "mode", "vrr", "boost", "handheldboost", "cores", "fsr", "compat_memory",
-                                       "fps", "show", "panel", "panelshown", "panelback", "opacity"};
+enum { FRAMERATE, REFRESH, MODE, VRR, BOOST, HANDHELD, CORES, FSR, COMPAT, FPS, SHOW, PANEL, SHOWN, BACK, OPACITY, RESOLUTION, FORCEFPS, KEYS };
+static const char *const keys[KEYS] = {"framerate", "refresh", "mode", "vrr", "boost", "handheldboost", "cores", "fsr", "compat_memory",
+                                       "fps", "show", "panel", "panelshown", "panelback", "opacity", "resolution", "forcefps"};
 typedef char Values[KEYS][32];
 static Values kept, seen;
 static int started;
 
 static void values(Values v) {
-    extern int fps_unlock, nx2_mode_forced, nx2_vrr, nx2_boost, nx2_wide, nx2_fsr, nx2_fps_view, nx2_show, nx2_hud_mode, nx2_panel, nx2_hud_back, nx2_hud_alpha;
+    extern int nx2_res_force, nx2_fps_force;
+    extern int nx2_limit, nx2_refresh, nx2_mode_forced, nx2_vrr, nx2_boost, nx2_wide, nx2_fsr, nx2_fps_view, nx2_show, nx2_hud_mode, nx2_panel, nx2_hud_back, nx2_hud_alpha;
     static const char *const items[5] = {"cpu", "gpu", "ram", "res", "mode"};
     static const char *const modes[4] = {"fps", "compact", "full", "graphs"};
     memset(v, 0, sizeof(Values));
-    strcpy(v[FRAMERATE], fps_unlock == 2 ? "120" : fps_unlock ? "unlocked" : "");
+    strcpy(v[FRAMERATE], pace_limit_said(nx2_limit));
+    strcpy(v[REFRESH], nx2_refresh == 2 ? "120" : nx2_refresh ? "60" : "");
     strcpy(v[MODE], nx2_mode_forced == 2 ? "docked" : nx2_mode_forced ? "handheld" : "");
     strcpy(v[VRR], nx2_vrr == 1 ? "on" : nx2_vrr ? "off" : "");
     strcpy(v[BOOST], nx2_boost ? "always" : "");
@@ -37,6 +40,8 @@ static void values(Values v) {
     strcpy(v[CORES], nx2_wide ? "wide" : "");
     strcpy(v[FSR], nx2_fsr == 2 ? "sharper" : nx2_fsr ? "on" : "");
     if (nx2_compat_mb_want) snprintf(v[COMPAT], sizeof v[COMPAT], "%d", nx2_compat_mb_want);
+    if (nx2_res_force) snprintf(v[RESOLUTION], sizeof v[RESOLUTION], "%d", nx2_res_force);
+    if (nx2_fps_force) snprintf(v[FORCEFPS], sizeof v[FORCEFPS], "%d", nx2_fps_force);
     strcpy(v[FPS], nx2_fps_view ? "on" : "");
     for (int k = 0; k < 5; k++)
         if (nx2_show & 2 << k) strcat(strcat(v[SHOW], *v[SHOW] ? "," : ""), items[k]);

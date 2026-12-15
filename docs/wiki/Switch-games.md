@@ -66,7 +66,9 @@ puts them all back.
 
 | Option | Watch for |
 |---|---|
-| Frame rate: *Unlocked* or *120 Hz* | Many games count their time in frames and run too fast. *Unlocked* on a 60 Hz screen stays at 60. *120 Hz* is the screen's: it needs one that takes it, and it doesn't make a game run at 120 fps ([why](Using-the-menu.md#120-hz-isnt-120-fps)). |
+| Frame rate limit | Many games count their time in frames and run too fast or too slow. *Unlocked* on a 60 Hz screen stays at 60. |
+| Screen refresh rate: *120 Hz* | The screen's: it needs one that takes it (a TV without it stays at 60), and it doesn't make a game run at 120 fps ([why](Using-the-menu.md#120-hz-isnt-120-fps)). |
+| 3D resolution, Force frame rate | **Completely experimental**: they may crash the game or break its picture. Set them back if anything goes wrong. |
 | CPU boost: *Always* | The GPU slows down for it. Most games lose frames. |
 | CPU cores: *Six* | If the game doesn't start or crashes, set it back to *Three*. |
 | Console mode: *Docked* in handheld | Only the picture changes, not the console's speeds. The larger picture may cost frames. |

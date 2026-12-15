@@ -57,6 +57,8 @@ static void res_count(ResList *l) {  // (what was drawn with these targets and t
         return;
     }
 }
+static void force_shown(s32 *w, s32 *h);  // (nvnforce.h: the size the player chose for it, when it has one)
+static int res_window(u64 texture);       // (nvnwatch.c: whether it is one of the window's)
 static void res_look(s32 pw, s32 ph) {  // (twice a second, on the thread that shows the picture, pw by ph)
     if (!res_on) {
         rres.w = rres.h = 0;
@@ -76,6 +78,7 @@ static void res_look(s32 pw, s32 ph) {  // (twice a second, on the thread that s
     static u32 none;
     if (best) none = 0, rres.w = (s32)(best >> 16), rres.h = (s32)(best & 0xFFFF);
     else if (++none == 3) rres.w = rres.h = 0;
+    if (best) force_shown(&rres.w, &rres.h);
     static u32 said, says;
     if (best && best != said && says < 60) {
         said = best, says++;
@@ -83,7 +86,6 @@ static void res_look(s32 pw, s32 ph) {  // (twice a second, on the thread that s
     }
 }
 
-static int res_window(u64 texture);  // (nvnwatch.c: whether it is one of the window's)
 static FnN res_targets, res_viewport, res_viewports;
 static u64 res_set_targets(u64 cb, u64 n, u64 colours, u64 views, u64 depth, u64 view) {
     ResList *l = res_on ? res_list(cb) : NULL;

@@ -32,6 +32,7 @@
 #include "nup_toc.h"   // (the table of contents held to its own size, before anything is read through it)
 #include "nup_title.h"
 #include "keep.h"
+#include "pace.h"
 void nx2_log(const char *fmt, ...);
 void nx2_log_flush(void);
 s64 nx2_zbic_to_zstd(const u8 *data, u64 size, u8 *out, u64 room);  // zbic.c
@@ -2018,12 +2019,15 @@ int nx2_game_open(const char *path) {
         nx2_screen_full = !strcmp(said, "full");
         setting("fps", said, sizeof said);
         nx2_fps_view = !strcmp(said, "on");
-        {  // (game.cfg framerate=unlocked or 120: the menu's frame rate, from the start)
-            extern int fps_unlock;
+        {  // (game.cfg framerate= and refresh=: the frame rate limit and the screen's refresh rate, from the start; pace.h)
+            extern int nx2_limit, nx2_refresh;
             char rate[16];
             setting("framerate", rate, sizeof rate);
-            fps_unlock = !strcmp(rate, "120") ? 2 : !strcmp(rate, "unlocked") ? 1 : 0;
-            if (fps_unlock) nx2_log("[overlay] game.cfg says framerate=%s\n", rate);
+            nx2_limit = pace_limit(rate);
+            if (nx2_limit) nx2_log("[overlay] game.cfg says framerate=%s\n", rate);
+            setting("refresh", rate, sizeof rate);
+            nx2_refresh = !strcmp(rate, "120") ? 2 : !strcmp(rate, "60") ? 1 : 0;
+            if (nx2_refresh) nx2_log("[overlay] game.cfg says refresh=%s\n", rate);
             // (mode=handheld or docked: what the game is told of the console's mode; vrr=on or off: the screen's variable refresh)
             extern int nx2_mode_forced, nx2_vrr;
             setting("mode", rate, sizeof rate);
@@ -2081,6 +2085,30 @@ int nx2_game_open(const char *path) {
                 nx2_fsr = !strcmp(said, "on") ? 1 : !strcmp(said, "sharper") ? 2 : 0;
                 if (strcmp(said, "none")) nx2_fsr_storage = nx2_big_alloc(NX2_FSR_POOL, 1);
                 nx2_log("[fsr] %s%s\n", nx2_fsr_storage ? "its memory is taken" : "no memory for it: not available", nx2_fsr ? "; on from the start (game.cfg)" : "");
+            }
+            {  // (forcefps=60, 90 or 120: past the game's own limit)
+                extern int nx2_fps_force;
+                setting("forcefps", said, sizeof said);
+                nx2_fps_force = !strcmp(said, "60") ? 60 : !strcmp(said, "90") ? 90 : !strcmp(said, "120") ? 120 : 0;
+                if (nx2_fps_force) nx2_log("[overlay] game.cfg says forcefps=%s\n", said);
+            }
+            {  // (resolution=360 to 2160: the height the game's 3D is drawn at, nvnforce.h. Its memory is taken here, so a game started
+               // without it can only have it at its next start)
+                extern int nx2_res_force;
+                extern u8 *nx2_res_storage;
+                extern u64 nx2_res_storage_size;
+                setting("resolution", said, sizeof said);
+                nx2_res_force = atoi(said);
+                if (nx2_res_force < 240 || nx2_res_force > 2160) nx2_res_force = 0;
+                // (a Switch 2 game needs the loader's memory for itself: 704 MB taken, one ended at once. Its twins get less)
+                // (and what it is given comes off what the game is told of: as little as the size chosen needs, the most for 4K)
+                const u16 want2 = nx2_res_force <= 540 ? 24 : nx2_res_force <= 720 ? 48 : nx2_res_force <= 1080 ? 96 : 160;
+                static const u16 sizes[5] = {704, 512, 384, 256, 128};
+                const u16 sizes2[3] = {want2, (u16)(want2 * 3 / 4), (u16)(want2 / 2)};
+                for (int k = 0; nx2_res_force && nx2_compat && k < 5 && !nx2_res_storage; k++) nx2_res_storage = nx2_big_alloc(nx2_res_storage_size = (u64)sizes[k] << 20, 1);
+                for (int k = 0; nx2_res_force && !nx2_compat && k < 3 && !nx2_res_storage; k++) nx2_res_storage = nx2_big_alloc(nx2_res_storage_size = (u64)sizes2[k] << 20, 1);
+                if (nx2_res_force)
+                    nx2_log("[force] game.cfg says resolution=%s: %s\n", said, nx2_res_storage ? "the 3D's own targets are given another size (experimental)" : "NO MEMORY for it, left out");
             }
             extern int nx2_panel;  // (panelshown=off: the panel hidden, what it shows kept)
             setting("panelshown", said, sizeof said);

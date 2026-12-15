@@ -217,13 +217,17 @@ Rows that don't apply to the way the game starts are left out: change **Start wi
 
 ### Performance and Overlay
 
-Only for a game that starts with the game loader. Each row is a line of the game's `game.cfg`; the first choice of each is
+Only for a game that starts with the game loader: both categories say *Game loader* beside their name, and a game that starts
+through LayeredFS doesn't have them. Each row is a line of the game's `game.cfg`; the first choice of each is
 the default, which leaves the line out. [The overlay](Overlay.md)'s own menu (hold + and - for two seconds in the game) changes most
 of them while the game runs, and what is changed there is kept here too.
 
 | Row | What it does |
 |---|---|
-| Frame rate | *Game's own*, *Unlocked* (as fast as the screen shows frames: 60 on a 60 Hz screen), or *120 Hz (experimental)*: unlocked, and the screen is asked for 120 Hz too. [It doesn't make a game run at 120 fps](#120-hz-isnt-120-fps). **Warning:** many games count their time in frames and run too fast. |
+| Frame rate limit | The most frames a second: *Game's own*, *Unlocked* (as fast as the screen shows frames), *30*, *40*, *60* or *120 fps*. It is a most: a game that holds itself lower by its own clock, or that the console can't draw faster, stays below. *40* and *120* need a 120 Hz screen (see the next row). **Warning:** many games count their time in frames and run too fast or too slow. |
+| Screen refresh rate | (Switch games) How often the screen refreshes, not the game's fps: *Automatic* (120 Hz only with a limit of 40 or 120 fps), *60 Hz* or *120 Hz*. A screen that can't do 120 Hz, as most TVs, stays at 60, and the game goes on as before. [120 Hz isn't 120 fps](#120-hz-isnt-120-fps). |
+| 3D resolution (EXPERIMENTAL) | The size the game draws its 3D at, *Game's own* or from *360p* to *2160p (4K)*; the picture the TV gets keeps the game's size (1080p docked), so 4K makes the 3D sharper but isn't a 4K picture. More is sharper and slower; less is faster and blurrier. **Completely experimental:** it may crash the game or break its picture. A Switch 2 game gives its own memory for it, and above 720p it may not have enough. Set it back to *Game's own* if anything goes wrong. It is set when the game starts. |
+| Force frame rate (EXPERIMENTAL) | *Off*, *60*, *90* or *120 fps*: past the game's own limit, for a game that waits for the screen to hold itself to 30 or 60. Over 60 fps only a 120 Hz screen shows them. **Completely experimental:** a game that counts its time in frames runs much too fast, and a game that holds itself by its own clock isn't changed at all. |
 | CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
 | CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. If the game doesn't start or crashes, set it back to *Three*. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. **It changes only the picture** (the size and detail the game uses in that mode), **not the console's speeds**: the clocks stay as they are. *Docked* while in handheld gives a larger picture at the handheld speeds, so a heavy game may show fewer frames. For the speeds, see *Docked speeds in handheld*, the only option that changes them to the docked ones. |
@@ -232,7 +236,7 @@ of them while the game runs, and what is changed there is kept here too.
 | Compat memory | (Switch games) The memory kept for the Switch 2's own code that runs Switch games, mostly its graphics. *Automatic* keeps up to 3072 MB. *2048 MB* or *1536 MB* gives the rest to the game, which may help a heavy texture or model mod that runs out of memory; it doesn't raise the frame rate. **Warning:** with too little, graphics may break or the game may crash, even hours after the start. Save often, and go back to *Automatic* if it happens. It is set when the game starts: changed in the overlay, it waits for the next start. |
 | Variable refresh (VRR) | *Unchanged*, *On* or *Off*. Some screens flicker with it when the frame rate jumps. |
 | Restore defaults | Puts every performance option of this game back to its default. |
-| Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games: there it takes about 13 MB of the game's own memory, and one with little to spare may stutter or close. The rows below show only while it is on. |
+| Overlay | The in-game overlay as a whole. On by default for Switch games, off for Switch 2 games: there it takes about 13 MB of the game's own memory, and one with little to spare may stutter or close. A Switch 2 game can have it on all the same: the warning in red says what the game's last run tells of its memory. The rows below show only while it is on. |
 | Frame rate panel | The panel at the top left, shown from the start. |
 | Panel on the screen | *Hidden*: the panel stays off, and what it shows is kept. The overlay's *Performance panel* row is this one. |
 | Panel opacity | *Solid*, *75%*, *50%* or *25%*. |
@@ -248,14 +252,14 @@ which title the game runs in place of.
 
 #### 120 Hz isn't 120 fps
 
-**Hz** is how many times a second the screen refreshes. **fps** is how many pictures the game makes. *120 Hz (experimental)*, which
-the overlay calls *120 (experimental)*, asks the screen for the first and lifts the game's wait for the screen. It can't give the
-second:
+**Hz** is how many times a second the screen refreshes. **fps** is how many pictures the game makes. *Screen refresh rate: 120 Hz*
+asks the screen for the first; *Frame rate limit* lifts the game's wait for the screen up to the number chosen. Neither can give a
+game more fps than it makes:
 
 - A game that holds itself to 30, 40 or 60 fps by the clock, on its own or with a patch, stays there.
 - A game that counts the screen's refreshes instead is told of twice as many: it may make more frames, and run too fast.
 - A game without one goes as far as the console can draw it, which is often well under 120.
-- The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60.
+- The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60: that is normal, and the game goes on.
 - At a steady 60 fps it looks much the same as on a 60 Hz screen: each picture is shown twice.
 
 #### Changes that need a restart
