@@ -34,24 +34,57 @@ static int IsNro(const char* path) {
 }
 
 // The menu to go back to, from the mark nx2-flow left: "" when there is none (or it is stale, or names no program).
+// The mark is the menu's path, then on a line of its own the time it was left, as time() gave it: compared with time()
+// here, on the same clock. (The file's own date isn't: the card's dates are the local time, time() isn't.) A mark of an
+// older nx2-flow has no time: the file's date is taken then, with a day's leeway for the time zone.
 static void ReadMark(char* out, size_t size) {
     out[0] = '\0';
     struct stat st;
     if (stat(MARK, &st) != 0) {
         return;
     }
+    char text[640] = {0};
     FILE* f = fopen(MARK, "rb");
     if (f) {
-        const size_t n = fread(out, 1, size - 1, f);
+        const size_t n = fread(text, 1, sizeof text - 1, f);
         fclose(f);
-        out[n] = '\0';
-        out[strcspn(out, "\r\n")] = '\0';
+        text[n] = '\0';
     }
     remove(MARK);
-    const time_t now = time(NULL);
-    if (now > st.st_mtime + MARK_HOURS * 3600 || !IsNro(out)) {
+    const size_t line = strcspn(text, "\r\n");
+    snprintf(out, size, "%.*s", (int)line, text);
+    long long left = 0;
+    const char* rest = text + line;
+    while (*rest == '\r' || *rest == '\n') {
+        ++rest;
+    }
+    const int timed = sscanf(rest, "%lld", &left) == 1 && left > 0;
+    const long long now = (long long)time(NULL);
+    const long long age = now - (timed ? left : (long long)st.st_mtime);
+    const long long most = timed ? MARK_HOURS * 3600LL : (MARK_HOURS + 24) * 3600LL;
+    if (age > most || age < -most || !IsNro(out)) {
         out[0] = '\0';
     }
+}
+
+// Nothing to run: said on screen until a button is pressed (with no next program the loader would only run this again).
+static void SayNoMenu(void) {
+    consoleInit(NULL);
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    PadState pad;
+    padInitializeDefault(&pad);
+    printf("\n  nx2-flow's stand-in for the homebrew menu\n\n");
+    printf("  The homebrew menu isn't at " REAL_MENU ",\n  and nx2-flow isn't at " NX2_FLOW ".\n\n");
+    printf("  Put hbmenu.nro back at sdmc:/hbmenu.nro from a PC.\n\n  Press any button to close.\n");
+    consoleUpdate(NULL);
+    while (appletMainLoop()) {
+        padUpdate(&pad);
+        if (padGetButtonsDown(&pad)) {
+            break;
+        }
+        consoleUpdate(NULL);
+    }
+    consoleExit(NULL);
 }
 
 int main(int argc, char** argv) {
@@ -64,6 +97,8 @@ int main(int argc, char** argv) {
         char args[600];
         snprintf(args, sizeof args, "\"%s\"", next);
         envSetNextLoad(next, args);
+    } else {
+        SayNoMenu();
     }
     return 0;
 }

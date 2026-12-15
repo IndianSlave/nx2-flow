@@ -421,6 +421,26 @@ void ViewsManager(Run& run) {
     run.Shot("96f-view-reading");
     run.Press({}, 90);
     run.Shot("96g-view-own-folder");
+    if (std::getenv("PREVIEW_PLUGIN_VIEW")) {
+        // (a plugin's view: its plugin's layout when none is chosen; the layouts kept as zips or elsewhere listed too)
+        run.Act("settings");
+        run.ToRow("Test emu", 12);
+        run.Shot("96h-plugin-view-row");
+        run.Press(Key('a'), 20);
+        run.Shot("96i-plugin-view-page");
+        run.ToRow("Layout", 10);
+        run.Press(Key('a'), 20);
+        run.Press({}, 40);
+        run.Shot("96j-plugin-layouts");
+        run.Press(Key('D'), 12, 6);
+        run.Press({}, 40);
+        run.Shot("96k-layouts-end");
+        run.Press(Key('b'), 10);
+        run.ToRow("SHOW THIS VIEW", 10);
+        run.Press(Key('a'), 2);
+        run.Press({}, 90);
+        run.Shot("96l-plugin-view-shown");
+    }
 }
 
 int main(int argc, char** argv) {

@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -69,11 +70,19 @@ bool WriteFile(const std::string& to, const std::vector<unsigned char>& bytes, s
         why = "Couldn't write " + fresh + " (is the card full?)";
         return false;
     }
-    std::remove(OnCard(to).c_str()); // (renaming over a file isn't taken everywhere)
+    // (renaming over a file isn't taken everywhere: the old one is moved aside first, and put back if the new one won't go)
+    const std::string old = to + ".old";
+    std::remove(OnCard(old).c_str());
+    const bool had = std::rename(OnCard(to).c_str(), OnCard(old).c_str()) == 0;
     if (std::rename(OnCard(fresh).c_str(), OnCard(to).c_str()) != 0) {
+        if (had) {
+            std::rename(OnCard(old).c_str(), OnCard(to).c_str());
+        }
+        std::remove(OnCard(fresh).c_str());
         why = "Couldn't put " + fresh + " in place of " + to;
         return false;
     }
+    std::remove(OnCard(old).c_str());
     return true;
 }
 
@@ -173,7 +182,8 @@ void LeaveMark(const std::string& self) {
         return;
     }
     if (std::FILE* f = std::fopen(OnCard(kMark).c_str(), "wb")) {
-        std::fputs(self.c_str(), f);
+        // (the menu, then the time it was left, on the clock the stand-in reads it by: standin/source/main.c)
+        std::fputs((self + "\n" + std::to_string(static_cast<long long>(std::time(nullptr))) + "\n").c_str(), f);
         std::fclose(f);
     }
 }

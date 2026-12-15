@@ -950,6 +950,9 @@ void App::Rescan() {
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
     // (the games of the plugins' programs: their files, by what the plugins say)
     plugins = Plugins::Load();
+    if (!styles.empty()) {
+        AddPluginStyles();
+    }
     hbmenu_standin = !plugins.empty() && Flow::StandIn::Installed(); // (only asked with a plugin: it reads hbmenu.nro)
     std::vector<Game> plugged = Plugins::Scan(plugins);
     library.insert(library.end(), std::make_move_iterator(plugged.begin()), std::make_move_iterator(plugged.end()));
@@ -1082,6 +1085,22 @@ std::string g_scan_host;
 /// The games of a USB drive or a PC (open) under `roots` ("": its top) and a few folders down: folders with a romfs.bin
 /// into r.found (what the shelf shows of each copied to the card), NUP, NSP and XCI files into r.files. `step` is told each
 /// root as it is read.
+// The first line of a small file of the card, its end of line taken off ("" when it isn't there).
+std::string FirstLine(const std::string& card_path) {
+    char line[1024] = {0};
+    if (std::FILE* f = std::fopen(OnCard(card_path).c_str(), "rb")) {
+        if (!std::fgets(line, sizeof line, f)) {
+            line[0] = 0;
+        }
+        std::fclose(f);
+    }
+    std::string s = line;
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) {
+        s.pop_back();
+    }
+    return s;
+}
+
 void WalkRemote(bool pc, const std::vector<std::string>& roots, UsbScanResult& r, const std::atomic<bool>& cancel,
                 const std::function<void(const std::string&)>& step) {
     const auto list_of = [pc](const std::string& path) { return pc ? Platform::PcList(path) : Platform::UsbList(path); };
@@ -1144,9 +1163,31 @@ void WalkRemote(bool pc, const std::vector<std::string>& roots, UsbScanResult& r
             const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
             name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
         }
+        // (another scan, of other folders of the same drive, may have given that name to another folder of it: the card's
+        // folder says whose it is, in remote.txt; one of another folder gets the name with the folder above it, or a number)
+        const std::string base = std::string{pc ? kPcGames : kUsbGames} + "/";
+        const auto whose = [&](const std::string& n) {
+            const std::string kept = FirstLine(base + n + "/remote.txt");
+            return kept.empty() || kept == dir;
+        };
+        if (!whose(name)) {
+            const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
+            const std::string other = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
+            std::string pick = other;
+            for (int k = 2; !whose(pick) && k < 100; ++k) {
+                pick = other + " " + std::to_string(k);
+            }
+            name = pick;
+        }
         names.insert(name);
-        const std::string home = std::string{pc ? kPcGames : kUsbGames} + "/" + name;
+        const std::string home = base + name;
         MakeFolders(home + "/exefs");
+        if (FirstLine(home + "/remote.txt").empty()) {
+            if (std::FILE* f = std::fopen(OnCard(home + "/remote.txt").c_str(), "wb")) {
+                std::fputs((dir + "\n").c_str(), f);
+                std::fclose(f);
+            }
+        }
         // what the shelf shows of it, copied once: its program's header (its id and kind), its name, its icon
         std::string why;
         for (const char* file : {"/exefs/main.npdm", "/info.txt", "/control.nacp", "/icon.jpg", "/icon.png"}) {
@@ -1439,11 +1480,11 @@ void ScanViewFolders(ViewJob job) {
         }
         const std::string name = pc ? "PC" : "USB drive";
         if (!(pc ? job.pc_on : job.usb_on)) {
-            fail(part, name + ": turned off in Settings > USB drive and PC");
+            fail(part | 8, name + ": turned off in Settings > USB drive and PC");
             continue;
         }
         if (!games) {
-            fail(part, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
+            fail(part | 8, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
             continue;
         }
         tell(pc ? "Looking for the PC..." : "Opening the USB drive...");
@@ -1504,7 +1545,7 @@ void App::StartViewScan(int parts) {
         view_games.clear(); // (all of it read again)
         view_failed = 0;
     }
-    view_failed &= ~parts;
+    view_failed &= ~(parts | 8); // (8: a failure no retry mends, such as the PC turned off in Settings)
     view_games_for = ViewFromKey(v);
     int need = 0;
     for (const ViewDef::From& f : v.from) {
@@ -1564,12 +1605,13 @@ void App::PollViewScan(float dt) {
     }
     if (!view_scanning) {
         // (a PC that didn't answer, tried again now and then while its view is open; a USB drive put in is heard by usb:hs)
-        if ((view_failed & 4) && mode == Mode::Shelf && !usb_scanning && (view_retry -= dt) <= 0.0f) {
+        if ((view_failed & 4) && !(view_failed & 8) && mode == Mode::Shelf && !usb_scanning && (view_retry -= dt) <= 0.0f) {
             view_retry = 15.0f;
             StartViewScan(4);
         }
         return;
     }
+    const bool done = g_view_done; // (read first: whatever it gave before it ended is in the news below)
     ViewNews news;
     {
         std::lock_guard<std::mutex> hold(g_view_mutex);
@@ -1596,7 +1638,6 @@ void App::PollViewScan(float dt) {
             more = true;
         }
     }
-    const bool done = g_view_done;
     if (done) {
         g_view_thread.join();
         view_scanning = false;
@@ -1668,10 +1709,10 @@ void App::SetSource(int which, int step) {
     usb_speed = {};
     pc_found.clear();
     if (which != 0) {
-        Rescan(); // (nothing of the drive or the PC yet: what else the shelf shows)
         if (!usb_scanning && was_usb) {
-            Platform::UsbClose();
+            Platform::UsbClose(); // (before Rescan, whose view may start reading the drive again)
         }
+        Rescan(); // (nothing of the drive or the PC yet: what else the shelf shows)
         StartUsbScan(); // (its games: listed when the thread has read it; one running for another source ends first)
         return;
     }
@@ -1919,12 +1960,8 @@ void App::StepView(int dir) {
     view = next;
     open_group.clear();
     BuildView();
-    if (!views[view].style.empty()) {
-        for (std::size_t k = 0; k < styles.size(); ++k) {
-            if (styles[k].id == views[view].style) {
-                UseStyle(static_cast<int>(k));
-            }
-        }
+    if (const int s = ViewStyleIndex(views[view]); s >= 0) {
+        UseStyle(s);
     }
     settings_changed = true;
     Notice("View: " + views[view].name + " (" + Count(games.size(), "item", "items") + ")");
@@ -2908,7 +2945,7 @@ Request App::StartGame(Game& game) {
         }
         Finish();
         const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro)) + options;
-        return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args};
+        return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args, true};
     }
     if (game.form == Game::Form::Installed) {
         // (a title installed on the console: started as itself, with its mods laid over it. Never in place of another title)
@@ -4962,7 +4999,10 @@ void App::ChangeSheet(int row, int dir, bool press) {
             }
             now = typed;
         } else if (o.type != "text") {
-            now = Plugins::OptionNext(o, now, dir < 0 ? -1 : 1);
+            now = Plugins::OptionNext(o, Plugins::OptionValue(o, game_cfg), dir < 0 ? -1 : 1);
+            if (now.empty() && !o.fallback.empty()) {
+                now = Plugins::OptionNext(o, now, dir < 0 ? -1 : 1); // (empty would show the default again)
+            }
         } else {
             return;
         }
@@ -6382,6 +6422,7 @@ void App::ChangeSetting(int row, int dir, bool press) {
         if (press && (source_usb || source_pc)) {
             if (!usb_scanning) {
                 if (source_usb) {
+                    StopViewScan(); // (one reader of the drive at a time)
                     Platform::UsbClose(); // (the drive read again, on its thread: listed when that ends)
                 }
                 StartUsbScan();
@@ -6412,6 +6453,9 @@ void App::UpdateSettings(const Input& in) {
     if (in.minus || (in.b && settings_on_cats)) {
         mode = Mode::Shelf;
         Finish();
+        if (!views.empty() && view_games_for.empty() && !views[view].from.empty()) {
+            BuildView(Selected() ? Selected()->path : std::string{}); // (a view's folders cut short by Finish: read again)
+        }
         return;
     }
     if (in.b) {
@@ -6598,6 +6642,7 @@ void App::ChangeSources(int id, int dir, bool press) {
                                           : "Games from is not the PC: set it to the PC to measure it");
             } else if (!usb_scanning) {
                 if (source_usb) {
+                    StopViewScan(); // (one reader of the drive at a time)
                     Platform::UsbClose(); // (opened again: measured again)
                 }
                 StartUsbScan();
@@ -8373,8 +8418,14 @@ void App::ActOnViewRow(int k, const Input& in) {
             settings_changed = true;
             Notice("View: " + v.name + " (" + Count(games.size(), "item", "items") + ")");
         }
-        if (in.x && nv > 1) {
+        if (in.x && nv > 1 && !views[static_cast<std::size_t>(k)].hidden &&
+            std::count_if(views.begin(), views.end(), [](const ViewDef& o) { return !o.hidden; }) <= 1) {
+            Notice("One view at least stays shown", true);
+        } else if (in.x && nv > 1) {
             views.erase(views.begin() + k);
+            if (k < view) {
+                --view; // (the view in use stays the one in use)
+            }
             view = std::min(view, static_cast<int>(views.size()) - 1);
             views_cursor = std::min(views_cursor, static_cast<int>(views.size()) - 1);
             BuildView();
@@ -8434,12 +8485,7 @@ std::vector<App::Row> App::ViewsRows() {
                   (v.hidden ? " (hidden)" : "");
         r.arrows = true;
         r.check = static_cast<int>(k) == view;
-        std::string style_name = "the menu's";
-        for (const Style& st : styles) {
-            if (st.id == v.style) {
-                style_name = st.name;
-            }
-        }
+        const std::string style_name = ViewStyleName(v, false);
         r.help = "A: its page (what it shows, its folders, its layout: " + style_name + "). Y: shown now.";
         rows.push_back(std::move(r));
     }
@@ -8534,12 +8580,7 @@ std::vector<App::Row> App::ViewEditRows() const {
                    true});
     add(kVeHidden, {"In L-Stick's views", v.hidden ? "Hidden" : "Shown",
                     "Hidden: L-Stick passes it over; it stays here, to show again or to open from here.", true});
-    std::string style_name = "The menu's";
-    for (const Style& st : styles) {
-        if (st.id == v.style) {
-            style_name = st.name;
-        }
-    }
+    const std::string style_name = ViewStyleName(v, true);
     add(kVeLayout, {"Layout", style_name, "A: chosen from a miniature of each. The menu's: the one in use stays as it opens.", true});
     for (std::size_t k = 0; k < v.from.size(); ++k) {
         const ViewDef::From& f = v.from[k];
@@ -8669,12 +8710,8 @@ void App::UpdateViewEdit(const Input& in) {
         view = view_edit;
         open_group.clear();
         BuildView();
-        if (!v.style.empty()) {
-            for (std::size_t k = 0; k < styles.size(); ++k) {
-                if (styles[k].id == v.style) {
-                    UseStyle(static_cast<int>(k));
-                }
-            }
+        if (const int s = ViewStyleIndex(v); s >= 0) {
+            UseStyle(s);
         }
         settings_changed = true;
         mode = Mode::Shelf;
@@ -8714,6 +8751,59 @@ void App::DrawViewEdit(Canvas& c) {
     } else {
         DrawHints(c, {{"A", "Choose"}, {"< >", "Change"}, {"B", "Back"}});
     }
+}
+
+int App::ViewStyleIndex(const ViewDef& v) const {
+    if (!v.style.empty()) {
+        for (std::size_t k = 0; k < styles.size(); ++k) {
+            if (styles[k].id == v.style) {
+                return static_cast<int>(k);
+            }
+        }
+        return -1;
+    }
+    // (none chosen: its plugin's, when it names one. A full path not among the styles is read from there, once)
+    if (v.source.rfind("plugin:", 0) != 0) {
+        return -1;
+    }
+    const Plugins::Plugin* p = Plugins::Find(plugins, v.source.substr(7));
+    if (!p || p->layout.empty()) {
+        return -1;
+    }
+    const int at = FindStyle(styles, p->layout); // (one of a full path outside the styles' folder: read by AddPluginStyles)
+    return at >= 0 && styles[static_cast<std::size_t>(at)].problem.empty() ? at : -1;
+}
+
+void App::AddPluginStyles() {
+    // (a plugin's layout named by a full path, outside /nx2-flow/styles: read from there, and listed with the others)
+    for (const Plugins::Plugin& p : plugins) {
+        if (p.layout.empty() || FindStyle(styles, p.layout) >= 0) {
+            continue;
+        }
+        Style s;
+        std::string why;
+        if (!LoadStyleAt(p.layout, s, why)) {
+            if (p.layout.find('/') != std::string::npos) {
+                Notice(p.name + "'s layout: " + why, true);
+            }
+            continue;
+        }
+        for (const Style& other : styles) {
+            if (other.id == s.id) {
+                s.id += " (" + p.id + ")";
+            }
+        }
+        styles.push_back(std::move(s));
+    }
+}
+
+std::string App::ViewStyleName(const ViewDef& v, bool capital) const {
+    const int at = ViewStyleIndex(v);
+    if (at < 0) {
+        return capital ? "The menu's" : "the menu's";
+    }
+    const std::string& name = styles[static_cast<std::size_t>(at)].name;
+    return v.style.empty() ? (capital ? "Its plugin's: " : "its plugin's: ") + name : name;
 }
 
 void App::OpenLayouts() {
@@ -8888,7 +8978,11 @@ void App::DrawLayouts(Canvas& c) {
             const std::string wait = "...";
             font.Draw(c, cx + (kCellW - font.Measure(wait, 22)) / 2, cy + kCellH / 2 + 8, wait, 22, kColTextDim);
         }
-        std::string name = k == 0 ? "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")"
+        ViewDef bare = views[static_cast<std::size_t>(view_edit)];
+        bare.style.clear(); // (the first: what it is with none chosen, its plugin's or the menu's)
+        const int own = k == 0 ? ViewStyleIndex(bare) : -1;
+        std::string name = own >= 0 ? "Its plugin's (" + styles[static_cast<std::size_t>(own)].name + ")"
+                           : k == 0 ? "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")"
                                   : styles[static_cast<std::size_t>(k - 1)].name;
         if (k > 0 && !styles[static_cast<std::size_t>(k - 1)].problem.empty()) {
             name += " (error)";
@@ -9653,6 +9747,7 @@ Request App::UpdateArranged(const Input& in) {
 void App::LoadAllStyles() {
     layout_thumbs.clear(); // (made again from the styles as read now)
     styles = LoadStyles();
+    AddPluginStyles();
     style = 0;
     const std::string wanted = LowerCase(style_wanted);
     for (std::size_t k = 0; k < styles.size(); ++k) {
@@ -10108,6 +10203,7 @@ void App::UpdateStyles(const Input& in) {
             Notice("Exported to " + to + "/");
             const std::string keep = st.id;
             styles = LoadStyles();
+            AddPluginStyles();
             for (std::size_t k = 0; k < styles.size(); ++k) {
                 if (styles[k].id == keep) {
                     style = static_cast<int>(k);

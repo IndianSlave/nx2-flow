@@ -284,8 +284,12 @@ private:
         if (index >= groups_.size()) {
             return nullptr;
         }
-        if (cache_.size() > 8) {
-            cache_.clear();
+        std::size_t held = 0;
+        for (const auto& [i, kept] : cache_) {
+            held += kept.size();
+        }
+        if (cache_.size() > 8 || held > (96u << 20)) {
+            cache_.clear(); // (a few groups kept, never more than ~96 MiB)
         }
         const GroupEntry& g = groups_[index];
         const bool compressed = rvz_ ? (g.size & 0x80000000u) != 0 : compression_ != 0;
@@ -294,6 +298,9 @@ private:
         if (stored == 0) {
             out.assign(size, 0);
             return &out;
+        }
+        if (stored > size + (1u << 20)) {
+            return nullptr; // (stored bigger than what it unpacks to: a damaged table, not a 2 GiB read)
         }
         Bytes data(stored);
         if (!file_.Read(static_cast<u64>(g.off4) * 4, data.data(), data.size())) {
@@ -401,7 +408,7 @@ bool ReadU8(const Bytes& b, Archive& out) {
         return false;
     }
     const u32 root = Be32(b.data() + 4);
-    if (root + 12 > b.size()) {
+    if (static_cast<u64>(root) + 12 > b.size()) {
         return false;
     }
     const u32 n = Be32(b.data() + root + 8);
@@ -553,11 +560,11 @@ bool ReadTpl(const Bytes& b, Picture& out) {
         return false;
     }
     const u32 table = Be32(b.data() + 8);
-    if (table + 8 > b.size()) {
+    if (static_cast<u64>(table) + 8 > b.size()) {
         return false;
     }
     const u32 ih = Be32(b.data() + table), ph = Be32(b.data() + table + 4);
-    if (ih + 12 > b.size()) {
+    if (static_cast<u64>(ih) + 12 > b.size()) {
         return false;
     }
     const int h = Be16(b.data() + ih), w = Be16(b.data() + ih + 2);
@@ -574,7 +581,7 @@ bool ReadTpl(const Bytes& b, Picture& out) {
     // (a palette's: its colours, of the form its head says)
     std::vector<std::array<float, 4>> palette;
     if (fmt == 8 || fmt == 9 || fmt == 10) {
-        if (ph == 0 || ph + 12 > b.size()) {
+        if (ph == 0 || static_cast<u64>(ph) + 12 > b.size()) {
             return false;
         }
         const u32 count = Be16(b.data() + ph), pfmt = Be32(b.data() + ph + 4), pat = Be32(b.data() + ph + 8);
@@ -1207,7 +1214,7 @@ private:
                 for (u16 i = 0; i < n && 12 + 4u * i + 4 <= size; ++i) {
                     const u32 off = Be32(s + 12 + 4 * i);
                     Material m;
-                    if (off + 68 <= size) {
+                    if (static_cast<u64>(off) + 68 <= size) {
                         const u8* mp = s + off;
                         m.name.assign(reinterpret_cast<const char*>(mp), strnlen(reinterpret_cast<const char*>(mp), 20));
                         for (int c = 0; c < 4; ++c) {
@@ -1292,8 +1299,8 @@ private:
             }
             out.names.push_back(place);
         }
-        for (u16 e = 0; e < entries && in(entry_table + 4u * e, 4); ++e) {
-            const std::size_t entry = Be32(s + entry_table + 4 * e);
+        for (u16 e = 0; e < entries && in(static_cast<std::size_t>(entry_table) + 4u * e, 4); ++e) {
+            const std::size_t entry = Be32(s + static_cast<std::size_t>(entry_table) + 4u * e);
             if (!in(entry, 24)) {
                 continue;
             }

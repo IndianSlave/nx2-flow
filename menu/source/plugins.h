@@ -78,6 +78,7 @@ struct Plugin {
     std::string icon;       // banner, program or none
     std::string usb, pc;    // (how the program names a USB drive's root and a PC's; empty: it can't read them)
     bool direct{};          // (A starts a game at once, with no Start page)
+    std::string layout;     // its view's layout when the user chose none: a style's id or name, its folder or zip, or a full path
     struct Option {
         std::string key;    // (game.cfg's "o:<key>")
         std::string label, help, group;

@@ -215,6 +215,7 @@ std::vector<Plugin> Load() {
             }
         }
         p.icon = Lower(value("icon"));
+        p.layout = value("layout");
         if (p.icon != "banner" && p.icon != "program" && p.icon != "none") {
             p.icon = p.read == "disc" ? "banner" : "program";
         }
@@ -509,6 +510,13 @@ std::string WriteOptions(const Plugin& plugin, const Flow::Game& game, const Flo
         }
     }
     if (sets.empty() || plugin.options_file.empty()) {
+        if (!plugin.options_file.empty()) {
+            // (nothing chosen now: a file left by an earlier start is taken away, so nothing reads its old options)
+            std::string path = plugin.options_file;
+            Replace(path, "{id}", game.cover_code.empty() ? game.file.substr(0, game.file.rfind('.')) : game.cover_code);
+            Replace(path, "{name}", game.file.substr(0, game.file.rfind('.')));
+            std::remove(Flow::OnCard(CardPath(path)).c_str());
+        }
         return extra;
     }
     const auto fill = [&](std::string path) {

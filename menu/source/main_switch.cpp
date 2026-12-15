@@ -930,7 +930,7 @@ int main(int argc, char** argv) {
                 Say(fb, *canvas, pad, "This homebrew loader cannot chain-load another NRO (envSetNextLoad unavailable).");
                 continue;
             }
-            if (!request.args.empty()) { // (a plugin's program, the only ones with arguments of their own here: back here after it)
+            if (request.plugin) { // (a plugin's program: back here after it)
                 Flow::StandIn::LeaveMark(self);
             }
             break;

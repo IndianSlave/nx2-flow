@@ -98,6 +98,7 @@ struct Style {
     std::string name, author, description;
     bool builtin{};
     std::string folder;         // a user's: its folder on the card (as a path of the card); a built-in's: empty
+    std::string origin;         // a user's: where it was found (its folder, or its .zip); a built-in's: empty
     std::string native;         // a built-in's: the menu's own drawing of it, used when the menu draws in software
     std::string layout_source;  // layout.js
     std::string layout_name;    // (where it came from, for messages)
@@ -203,8 +204,16 @@ struct Style {
     std::string problem;        // what was wrong with it (it is listed, and not used)
 };
 
-/// Every style: the built-in ones first, then the card's (/nx2-flow/styles/*/style.json), each by its folder's name.
+/// Every style: the built-in ones first, then the card's (/nx2-flow/styles/*/style.json, or /nx2-flow/styles/*.zip, unpacked
+/// once into /nx2-flow/cache/styles/), each by its folder's (or zip's) name.
 std::vector<Style> LoadStyles();
+
+/// The style a name stands for (a plugin's "layout", say): a built-in's id or name, a style's folder or zip name in
+/// /nx2-flow/styles, or its full path. -1 when none is.
+int FindStyle(const std::vector<Style>& styles, const std::string& wanted);
+
+/// A style from anywhere on the card, by its full path: a folder with a style.json, or a style's .zip.
+bool LoadStyleAt(const std::string& path, Style& style, std::string& why);
 
 /// A built-in style written to /nx2-flow/styles/<id>-copy/ (or -copy2...), to start one's own from. `to`: the folder made.
 bool CopyStyle(const Style& style, std::string& to, std::string& error);

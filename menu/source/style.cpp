@@ -20,6 +20,14 @@
 
 extern "C" {
 #include "quickjs.h"
+
+#include <sys/stat.h>
+#if __has_include(<zlib.h>)
+#include <zlib.h>
+#define NX2_HAVE_ZLIB 1
+#else
+#define NX2_HAVE_ZLIB 0
+#endif
 }
 
 namespace Flow {
@@ -1351,6 +1359,219 @@ void DrawLayer(Canvas& c, const Style& style, StyleLayer& l, float time, float f
 
 // ---------------------------------------------------------------------------------------------- styles
 
+namespace {
+using u64 = std::uint64_t;
+
+std::string LowerAscii(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
+}
+
+// A style of the card read from its folder: its style.json and its layout (its own file, or a built-in's).
+void ReadStyleFolder(const std::string& folder, Style& s) {
+    s.folder = folder;
+    const std::string json = ReadText(folder + "/style.json");
+    if (json.empty()) {
+        s.problem = "no style.json in " + folder;
+        return;
+    }
+    if (ParseStyle(json, s)) {
+        if (s.layout_name.rfind("builtin:", 0) == 0) {
+            if (const BuiltinStyle* b = Builtin(s.layout_name.substr(8))) {
+                s.layout_source = b->layout;
+            } else {
+                s.problem = "unknown built-in layout: " + s.layout_name;
+            }
+        } else {
+            s.layout_source = ReadText(folder + "/" + s.layout_name);
+            if (s.layout_source.empty()) {
+                s.problem = "missing layout file: " + s.layout_name;
+            }
+        }
+    }
+}
+
+std::string CardForm(std::string path) {
+    if (path.rfind("sdmc:", 0) == 0) {
+        path.erase(0, 5);
+    }
+    while (path.size() > 1 && path.back() == '/') {
+        path.pop_back();
+    }
+    return path;
+}
+
+std::string Leaf(const std::string& path) {
+    const std::size_t at = path.rfind('/');
+    return at == std::string::npos ? path : path.substr(at + 1);
+}
+
+bool EndsZip(const std::string& name) {
+    return name.size() > 4 && LowerAscii(name.substr(name.size() - 4)) == ".zip";
+}
+
+u32 Le32(const unsigned char* p) {
+    return p[0] | p[1] << 8 | p[2] << 16 | static_cast<u32>(p[3]) << 24;
+}
+unsigned Le16(const unsigned char* p) {
+    return p[0] | p[1] << 8;
+}
+
+// A style kept as a .zip (as the companion makes and shares them): unpacked once into the card's cache, again when the zip
+// changes (its size and date). Its style.json at its root, or in the one folder it holds. "" when it can't be read.
+std::string UnpackStyleZip(const std::string& zip, std::string& why) {
+    struct stat st {};
+    if (stat(OnCard(zip).c_str(), &st) != 0 || st.st_size < 22 || st.st_size > (64 << 20)) {
+        why = "can't read " + zip;
+        return {};
+    }
+    std::string name = Leaf(zip);
+    name.resize(name.size() - 4);
+    for (char& ch : name) {
+        if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '-' && ch != '_' && ch != ' ' && ch != '.') {
+            ch = '_';
+        }
+    }
+    const std::string out = "/nx2-flow/cache/styles/" + name;
+    const std::string stamp = std::to_string(static_cast<long long>(st.st_size)) + " " + std::to_string(static_cast<long long>(st.st_mtime)) + " " + zip;
+    if (ReadText(out + "/.zip") == stamp) {
+        return out;
+    }
+    std::vector<unsigned char> z(static_cast<std::size_t>(st.st_size));
+    if (std::FILE* f = std::fopen(OnCard(zip).c_str(), "rb")) {
+        const bool read = std::fread(z.data(), 1, z.size(), f) == z.size();
+        std::fclose(f);
+        if (!read) {
+            why = "can't read " + zip;
+            return {};
+        }
+    }
+    // the central directory, from the record that ends the file
+    std::size_t end = std::string::npos;
+    for (std::size_t k = z.size() - 22 + 1; k-- > 0 && z.size() - k < 22 + 65536;) {
+        if (Le32(&z[k]) == 0x06054b50u) {
+            end = k;
+            break;
+        }
+    }
+    if (end == std::string::npos) {
+        why = zip + " isn't a zip";
+        return {};
+    }
+    const unsigned entries = Le16(&z[end + 10]);
+    std::size_t at = Le32(&z[end + 16]);
+    struct Entry {
+        std::string name;
+        std::vector<unsigned char> data;
+    };
+    std::vector<Entry> files;
+    std::size_t total = 0;
+    for (unsigned e = 0; e < entries; ++e) {
+        if (at + 46 > z.size() || Le32(&z[at]) != 0x02014b50u) {
+            why = zip + ": damaged";
+            return {};
+        }
+        const unsigned method = Le16(&z[at + 10]);
+        const u32 csize = Le32(&z[at + 20]), usize = Le32(&z[at + 24]);
+        const unsigned nlen = Le16(&z[at + 28]), xlen = Le16(&z[at + 30]), clen = Le16(&z[at + 32]);
+        const u32 local = Le32(&z[at + 42]);
+        if (at + 46 + nlen > z.size()) {
+            why = zip + ": damaged";
+            return {};
+        }
+        std::string fname(reinterpret_cast<const char*>(&z[at + 46]), nlen);
+        at += 46 + static_cast<std::size_t>(nlen) + xlen + clen;
+        if (fname.empty() || fname.back() == '/') {
+            continue; // (a folder)
+        }
+        std::replace(fname.begin(), fname.end(), '\\', '/');
+        if (fname[0] == '/' || fname.find("..") != std::string::npos || fname.find(':') != std::string::npos) {
+            continue; // (never written outside its folder)
+        }
+        total += usize;
+        if (usize > (32u << 20) || total > (128u << 20)) {
+            why = zip + ": too big for a style";
+            return {};
+        }
+        if (static_cast<u64>(local) + 30 > z.size() || Le32(&z[local]) != 0x04034b50u) {
+            why = zip + ": damaged";
+            return {};
+        }
+        const std::size_t from = local + 30 + Le16(&z[local + 26]) + Le16(&z[local + 28]);
+        if (static_cast<u64>(from) + csize > z.size()) {
+            why = zip + ": damaged";
+            return {};
+        }
+        Entry ent{fname, {}};
+        if (method == 0) {
+            ent.data.assign(z.begin() + static_cast<long>(from), z.begin() + static_cast<long>(from + csize));
+        } else if (method == 8) {
+#if NX2_HAVE_ZLIB
+            ent.data.resize(usize);
+            z_stream s{};
+            if (inflateInit2(&s, -MAX_WBITS) != Z_OK) {
+                why = zip + ": can't unpack";
+                return {};
+            }
+            s.next_in = &z[from];
+            s.avail_in = csize;
+            s.next_out = ent.data.data();
+            s.avail_out = usize;
+            const int rc = inflate(&s, Z_FINISH);
+            inflateEnd(&s);
+            if (rc != Z_STREAM_END || s.total_out != usize) {
+                why = zip + ": damaged (" + fname + ")";
+                return {};
+            }
+#else
+            why = zip + ": packed, and this build reads only stored zips";
+            return {};
+#endif
+        } else {
+            why = zip + ": packed in a way not read (" + std::to_string(method) + ")";
+            return {};
+        }
+        files.push_back(std::move(ent));
+    }
+    // its root: where its style.json is (at the top, or in the one folder that holds it)
+    std::string top;
+    std::size_t depth = std::string::npos;
+    for (const Entry& f : files) {
+        if (Leaf(f.name) == "style.json") {
+            const std::size_t d = static_cast<std::size_t>(std::count(f.name.begin(), f.name.end(), '/'));
+            if (d < depth) {
+                depth = d;
+                top = f.name.substr(0, f.name.size() - 10);
+            }
+        }
+    }
+    if (depth == std::string::npos) {
+        why = zip + ": no style.json in it";
+        return {};
+    }
+    for (const Entry& f : files) {
+        if (f.name.compare(0, top.size(), top) != 0) {
+            continue;
+        }
+        const std::string to = out + "/" + f.name.substr(top.size());
+        MakeFolders(to.substr(0, to.rfind('/')));
+        std::FILE* o = std::fopen(OnCard(to).c_str(), "wb");
+        const bool ok = o && std::fwrite(f.data.data(), 1, f.data.size(), o) == f.data.size();
+        if (o) {
+            std::fclose(o);
+        }
+        if (!ok) {
+            why = "can't write " + to;
+            return {};
+        }
+    }
+    WriteText(out + "/.zip", stamp);
+    return out;
+}
+} // namespace
+
 std::vector<Style> LoadStyles() {
     std::vector<Style> out;
     for (const BuiltinStyle& b : kBuiltinStyles) {
@@ -1361,31 +1582,32 @@ std::vector<Style> LoadStyles() {
         s.layout_source = b.layout;
         out.push_back(std::move(s));
     }
-    std::vector<std::string> folders = ListFolders(kStyles);
+    std::vector<std::string> files;
+    std::vector<std::string> folders = ListFolders(kStyles, &files);
+    for (const std::string& f : files) {
+        if (EndsZip(f)) {
+            folders.push_back(f); // (a style kept as a .zip: unpacked into the cache, then read as a folder)
+        }
+    }
     std::sort(folders.begin(), folders.end());
     for (const std::string& id : folders) {
-        const std::string folder = std::string{kStyles} + "/" + id;
-        const std::string json = ReadText(folder + "/style.json");
-        if (json.empty()) {
-            continue;
-        }
+        const std::string at = std::string{kStyles} + "/" + id;
         Style s;
         s.id = id;
-        s.folder = folder;
-        if (ParseStyle(json, s)) {
-            // its layout: its own file, or a built-in's ("builtin:<id>")
-            if (s.layout_name.rfind("builtin:", 0) == 0) {
-                if (const BuiltinStyle* b = Builtin(s.layout_name.substr(8))) {
-                    s.layout_source = b->layout;
-                } else {
-                    s.problem = "unknown built-in layout: " + s.layout_name;
-                }
-            } else {
-                s.layout_source = ReadText(folder + "/" + s.layout_name);
-                if (s.layout_source.empty()) {
-                    s.problem = "missing layout file: " + s.layout_name;
-                }
+        s.origin = at;
+        if (EndsZip(id)) {
+            s.id = id.substr(0, id.size() - 4);
+            std::string why;
+            const std::string folder = UnpackStyleZip(at, why);
+            if (folder.empty()) {
+                continue; // (a zip that isn't a style: not listed)
             }
+            ReadStyleFolder(folder, s);
+        } else {
+            if (!Exists(at + "/style.json")) {
+                continue;
+            }
+            ReadStyleFolder(at, s);
         }
         // (the same id as a built-in: the card's is a copy that stands beside it, under its folder's name)
         for (const Style& other : out) {
@@ -1396,6 +1618,54 @@ std::vector<Style> LoadStyles() {
         out.push_back(std::move(s));
     }
     return out;
+}
+
+int FindStyle(const std::vector<Style>& styles, const std::string& wanted) {
+    if (wanted.empty()) {
+        return -1;
+    }
+    const std::string want = LowerAscii(CardForm(wanted));
+    const std::string want_leaf = LowerAscii(Leaf(CardForm(wanted)));
+    const std::string bare = EndsZip(want_leaf) ? want_leaf.substr(0, want_leaf.size() - 4) : want_leaf;
+    for (int pass = 0; pass < 3; ++pass) {
+        for (std::size_t k = 0; k < styles.size(); ++k) {
+            const Style& s = styles[k];
+            const bool hit = pass == 0   ? LowerAscii(s.origin) == want || LowerAscii(s.id) == want
+                             : pass == 1 ? LowerAscii(s.name) == want || LowerAscii(s.id) == bare
+                                         : LowerAscii(Leaf(s.origin)) == want_leaf;
+            if (hit) {
+                return static_cast<int>(k);
+            }
+        }
+    }
+    return -1;
+}
+
+bool LoadStyleAt(const std::string& wanted, Style& s, std::string& why) {
+    const std::string path = CardForm(wanted);
+    if (path.empty() || path[0] != '/') {
+        why = "no style named " + wanted;
+        return false;
+    }
+    s.origin = path;
+    s.id = Leaf(path);
+    std::string folder = path;
+    if (EndsZip(path)) {
+        s.id.resize(s.id.size() - 4);
+        folder = UnpackStyleZip(path, why);
+        if (folder.empty()) {
+            return false;
+        }
+    } else if (IsFolder(path + "/style.json") || !Exists(path + "/style.json")) {
+        why = "no style.json in " + path;
+        return false;
+    }
+    ReadStyleFolder(folder, s);
+    if (!s.problem.empty()) {
+        why = s.problem;
+        return false;
+    }
+    return true;
 }
 
 bool CopyStyle(const Style& style, std::string& to, std::string& error) {
