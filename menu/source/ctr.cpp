@@ -48,6 +48,8 @@ std::string Lower(std::string s) {
 class File {
 public:
     explicit File(const std::string& card_path) : f_{std::fopen(Flow::OnCard(card_path).c_str(), "rb")} {}
+    // (a file that isn't the card's: read through what reads it)
+    explicit File(std::function<bool(u64, void*, std::size_t)> read) : f_{nullptr}, read_{std::move(read)} {}
     ~File() {
         if (f_) {
             std::fclose(f_);
@@ -56,14 +58,18 @@ public:
     File(const File&) = delete;
     File& operator=(const File&) = delete;
     bool Open() const {
-        return f_ != nullptr;
+        return f_ != nullptr || read_ != nullptr;
     }
     bool Read(u64 at, void* to, std::size_t n) {
+        if (read_) {
+            return read_(at, to, n);
+        }
         return f_ && fseeko(f_, static_cast<off_t>(at), SEEK_SET) == 0 && std::fread(to, 1, n, f_) == n;
     }
 
 private:
     std::FILE* f_;
+    std::function<bool(u64, void*, std::size_t)> read_;
 };
 
 // What is read of the game's file: its icon's file (SMDH), its banner (CBMD), and its header's facts.
@@ -125,8 +131,7 @@ bool ReadNcch(File& f, u64 at, Read& out, bool want_banner, std::string& why) {
     return true;
 }
 
-bool ReadGame(const std::string& card_path, Read& out, bool want_banner, std::string& why) {
-    File f{card_path};
+bool ReadGameIn(File& f, Read& out, bool want_banner, std::string& why) {
     u8 h[0x200];
     if (!f.Open() || !f.Read(0, h, sizeof h)) {
         why = "can't be read";
@@ -188,6 +193,11 @@ bool ReadGame(const std::string& card_path, Read& out, bool want_banner, std::st
     }
     why = "not a 3DS game";
     return false;
+}
+
+bool ReadGame(const std::string& card_path, Read& out, bool want_banner, std::string& why) {
+    File f{card_path};
+    return ReadGameIn(f, out, want_banner, why);
 }
 
 std::string Utf16Field(const u8* p, std::size_t chars) {
@@ -395,10 +405,11 @@ bool IsCtrFile(const std::string& card_path) {
     return ext == "3ds" || ext == "cci" || ext == "cxi" || ext == "cia" || ext == "3dsx" || ext == "app";
 }
 
-bool ReadFacts(const std::string& card_path, Facts& out) {
+namespace {
+bool FactsOf(File& f, Facts& out) {
     Read r;
     std::string why;
-    const bool read = ReadGame(card_path, r, false, why);
+    const bool read = ReadGameIn(f, r, false, why);
     out.code = r.code;
     out.title_id = r.title_id;
     if (!read) {
@@ -418,6 +429,20 @@ bool ReadFacts(const std::string& card_path, Facts& out) {
     out.title = title;
     out.publisher = Utf16Field(names + 0x180, 0x40);
     return true;
+}
+} // namespace
+
+bool ReadFacts(const std::string& card_path, Facts& out) {
+    File f{card_path};
+    return FactsOf(f, out);
+}
+
+bool ReadFactsBy(const std::function<bool(std::uint64_t, void*, std::size_t)>& read, Facts& out) {
+    if (!read) {
+        return false;
+    }
+    File f{read};
+    return FactsOf(f, out);
 }
 
 std::shared_ptr<Flow::AnimatedIcon> Icon(const std::string& card_path, const std::string& cache, std::string& why) {
