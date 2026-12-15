@@ -15,9 +15,9 @@ static Nx2BcatState bcat_state;
 
 static u8 *heap_base;
 static u64 heap_max, heap_now;
+int nx2_accok;  // (<folder>/accok: game.c reads it; 0 in a port, which has no game folder)
 #ifdef NX2_LOADER
 extern int nx2_compat;
-int nx2_accok;  // (<folder>/accok: game.c reads it)
 extern u64 nx2_compat_block;
 #ifdef NX2_LOADER
 u64 nx2_hid_shmem;  // (the game's controllers' shared memory, as its SDK mapped it: nvnwatch.c reads it)

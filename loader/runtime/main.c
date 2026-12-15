@@ -251,6 +251,11 @@ void __libnx_initheap(void) {
 // the heap as it was, so the part given back to the kernel is asked for again. If it can't be had, the process is ended here: a
 // program started on a heap with its top missing would end worse.
 static void heap_back(void) {
+#if defined(NX2_LOADER) && !defined(__SWITCH2__)
+    // (on a Switch 1 the game's modules were mapped by this program, from pages of its heap: given back first; whole.c)
+    void nx2_ro_unmap_all(void);
+    nx2_ro_unmap_all();
+#endif
     if (!heap_given) return;
     void *at = NULL;
     const Result rc = svcSetHeapSize(&at, heap_was);

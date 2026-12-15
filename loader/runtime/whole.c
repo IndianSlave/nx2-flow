@@ -61,6 +61,35 @@ Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
     return R_SUCCEEDED(rc) && !*at ? MAKERESULT(Module_Libnx, LibnxError_BadInput) : rc;
 }
 #else
+// What was mapped so, to be undone before this program goes back to the homebrew loader: the pages it came from are in the
+// heap, which the loader hands the next program as it is (nx2_ro_unmap_all, from main.c's heap_back).
+static struct {
+    u64 dst, nro, nro_size, bss, bss_size;
+    VirtmemReservation *rv;
+} mapped[16];
+static unsigned mapped_count;
+static void unmap_one(Handle self, u64 dst, u64 nro, u64 nro_size, u64 bss, u64 bss_size, VirtmemReservation *rv) {
+    Result rc = 0;
+    if (bss_size) rc = svcUnmapProcessCodeMemory(self, dst + nro_size, bss, bss_size);
+    const Result rn = svcUnmapProcessCodeMemory(self, dst, nro, nro_size);
+    if (R_FAILED(rc) || R_FAILED(rn)) nx2_log("[load] an image at %p taken out of memory: %x, its bss %x\n", dst, (u64)rn, (u64)rc);
+    if (rv) {
+        virtmemLock();
+        virtmemRemoveReservation(rv);
+        virtmemUnlock();
+    }
+}
+static Handle self_handle(void) {
+    const Handle given = envGetOwnProcessHandle();
+    return given != INVALID_HANDLE ? given : CUR_PROCESS_HANDLE;
+}
+void nx2_ro_unmap_all(void) {
+    const Handle self = self_handle();
+    while (mapped_count) {
+        const unsigned k = --mapped_count;
+        unmap_one(self, mapped[k].dst, mapped[k].nro, mapped[k].nro_size, mapped[k].bss, mapped[k].bss_size, mapped[k].rv);
+    }
+}
 // The same image mapped by this program itself: the image's pages, then the bss's, at a free place for code, each part with its
 // access. The memory it came from is the image's own after that (the kernel's: the program can't reach it there any more).
 Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
@@ -74,7 +103,7 @@ Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
                 nro_size);
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     }
-    const Handle given = envGetOwnProcessHandle(), self = given != INVALID_HANDLE ? given : CUR_PROCESS_HANDLE;
+    const Handle given = envGetOwnProcessHandle(), self = self_handle();
     static int said;
     if (!said++)
         nx2_log("[load] modules mapped by this program itself, with %s\n", given != INVALID_HANDLE ? "its own process handle (the homebrew loader's)" :
@@ -89,7 +118,7 @@ Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
         rc = svcMapProcessCodeMemory(self, (u64)dst + nro_size, (u64)bss, bss_size);
         if (R_FAILED(rc)) svcUnmapProcessCodeMemory(self, (u64)dst, (u64)nro, nro_size);
     }
-    if (R_SUCCEEDED(rc)) virtmemAddReservation(dst, nro_size + bss_size);
+    VirtmemReservation *rv = R_SUCCEEDED(rc) ? virtmemAddReservation(dst, nro_size + bss_size) : NULL;
     virtmemUnlock();
     if (R_FAILED(rc)) {
         nx2_log("[load] mapping an image of %u KB as code: %x (at %p)\n", (nro_size + bss_size) >> 10, (u64)rc, (u64)dst);
@@ -98,10 +127,14 @@ Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
     Result p = svcSetProcessMemoryPermission(self, (u64)dst, code_end, Perm_Rx);
     if (R_SUCCEEDED(p) && ro_size) p = svcSetProcessMemoryPermission(self, (u64)dst + ro_at, ro_size, Perm_R);
     if (R_SUCCEEDED(p) && nro_size - data_at + bss_size) p = svcSetProcessMemoryPermission(self, (u64)dst + data_at, nro_size - data_at + bss_size, Perm_Rw);
-    if (R_FAILED(p)) {
-        nx2_log("[load] the image's parts given their access: %x\n", (u64)p);
-        return p;
+    if (R_FAILED(p) || mapped_count >= sizeof mapped / sizeof mapped[0]) {
+        nx2_log("[load] the image's parts given their access: %x (%u mapped)\n", (u64)p, mapped_count);
+        unmap_one(self, (u64)dst, (u64)nro, nro_size, (u64)bss, bss_size, rv);
+        return R_FAILED(p) ? p : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
+    mapped[mapped_count].dst = (u64)dst, mapped[mapped_count].nro = (u64)nro, mapped[mapped_count].nro_size = nro_size;
+    mapped[mapped_count].bss = (u64)bss, mapped[mapped_count].bss_size = bss_size, mapped[mapped_count].rv = rv;
+    mapped_count++;
     armICacheInvalidate(dst, code_end);
     *at = (u64)dst;
     return 0;
