@@ -554,6 +554,7 @@ private:
     bool StyleFits(int k, int v) const;
     int OwnStyleFor(int v) const; // (the style made for that view's kind, or -1)
     void FitStyle(bool entering); // (a view opened: its layout; and never a style that isn't for it)
+    bool view_fitted = false; // (FitStyle(true) done once at the start, for the view it opens in)
     std::string menu_style; // (the last style in use that any view may have: back to it from the homebrew view)
     // An arranged style (style.json's "arrange"): the games in places of pages of a grid, some places empty, moved by hand.
     std::vector<int> slots;   // (each place's game, -1 empty)

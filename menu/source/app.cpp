@@ -1021,7 +1021,9 @@ void App::Rescan() {
         LoadViews();
     }
     AddPluginViews();
-    FitStyle(false);
+    // (the first time: the view the menu opens in takes its own layout, as when it is switched to; later, the one in use stays)
+    FitStyle(!view_fitted);
+    view_fitted = true;
     BuildView(keep);
 }
 
@@ -7457,11 +7459,15 @@ void App::DrawShelfScreen(Canvas& c) {
     if (count == 0) {
         const bool own_folders = !views.empty() && !views[view].from.empty() && views[view].source != "installed";
         const bool all_games = views.empty() || (views[view].source == "games" && open_group.empty() && !own_folders);
-        const char* heading = view_scanning ? "Reading this view's folders..."
+        // (a card folder opened in the homebrew view, with nothing in it: said so, and the way back)
+        const bool empty_folder = !views.empty() && views[view].source == "homebrew" && !open_group.empty();
+        const char* heading = empty_folder ? "This folder is empty"
+                              : view_scanning ? "Reading this view's folders..."
                               : usb_scanning ? (source_pc ? "Looking for the PC's games..." : "Reading the USB drive...")
                               : all_games  ? "No games found"
                                            : "Nothing in this view";
-        const std::string sub = view_scanning || usb_scanning ? std::string{}
+        const std::string sub = empty_folder ? std::string{"B: back to the folder it is in."}
+                                : view_scanning || usb_scanning ? std::string{}
                                 : own_folders && open_group.empty() ? std::string{"Nothing found in its folders (Settings > Views). L-Stick: another view."}
                                 : !all_games ? std::string{"Press L-Stick to switch views."}
                                 : source_pc  ? (!usb_why.empty() ? "PC: " + usb_why
