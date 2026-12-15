@@ -144,7 +144,11 @@ void TestHostClassification() {
         info.has_sysres = true;
         info.sysres_memory = 0;
         Check(Flow::ClassifyHost(info) == Flow::HostKind::Switch1Title, "0100 title is Switch1Title");
+#ifdef NX2FLOW_SWITCH1
+        Check(!Flow::HostNeedsWarning(info), "Switch 1 menu: a Switch 1 title is the host it needs, no warning");
+#else
         Check(Flow::HostNeedsWarning(info), "Switch 1 title triggers warning");
+#endif
         Check(Flow::HostWarningTitle(info).find("Switch 1") != std::string::npos, "Switch 1 warning title mentions Switch 1");
         Check(Flow::HostWarningBody(info).find("0400...") != std::string::npos, "Switch 1 warning body recommends 0400... host");
     }
@@ -159,7 +163,11 @@ void TestHostClassification() {
         Check(Flow::ClassifyHost(info) == Flow::HostKind::Applet, "applet flag classifies as Applet");
         Check(Flow::HostNeedsWarning(info), "applet host triggers warning");
         Check(Flow::FormatHostSummary(info).find("Applet") != std::string::npos, "applet summary says Applet");
+#ifdef NX2FLOW_SWITCH1
+        Check(Flow::HostWarningBody(info).find("Hold R") != std::string::npos, "Switch 1 menu: applet warning says to hold R");
+#else
         Check(Flow::HostWarningBody(info).find("0400...") != std::string::npos, "applet warning recommends 0400... host");
+#endif
     }
 
     // 6. Low-memory non-0100, non-applet host.
@@ -169,7 +177,11 @@ void TestHostClassification() {
         info.program_id = 0x0400999900001000ull;
         info.total_memory = 3200ull << 20;
         Check(Flow::ClassifyHost(info) == Flow::HostKind::LowMemory, "non-0100 host under 8000 MB is LowMemory");
+#ifdef NX2FLOW_SWITCH1
+        Check(!Flow::HostNeedsWarning(info), "Switch 1 menu: a Switch 1's memory is no warning");
+#else
         Check(Flow::HostNeedsWarning(info), "low-memory host triggers warning");
+#endif
         Check(Flow::HostWarningBody(info).find("3200 MB") != std::string::npos, "low-memory warning shows detected RAM");
     }
 }

@@ -711,6 +711,10 @@ void App::LoadSettings() {
     }
     start_layered = Value(cfg, "start") != "loader";
     start1_layered = Value(cfg, "start_switch") == "layered";
+#ifdef NX2FLOW_SWITCH1
+    // (the Switch 1's menu: games start with the game loader, for now; its LayeredFS goes through kaiHEN, a Switch 2's)
+    start_layered = start1_layered = false;
+#endif
     game_language = Value(cfg, "language");
     source_usb = Value(cfg, "source") == "usb";
     source_pc = Value(cfg, "source") == "pc";
@@ -946,6 +950,10 @@ static void CardGames(std::vector<Game>& games) {
     games = std::move(out);
 }
 
+namespace {
+bool IsSwitch2(const Game& g);
+} // namespace
+
 void App::Rescan() {
     const std::string keep = Selected() ? Selected()->path : std::string{};
     if (source_usb || source_pc) {
@@ -996,6 +1004,11 @@ void App::Rescan() {
         std::sort(installed.begin(), installed.end(), [](const Game& a, const Game& b) { return LowerCase(a.title) < LowerCase(b.title); });
     }
     library.insert(library.end(), installed.begin(), installed.end());
+#ifdef NX2FLOW_SWITCH1
+    // (the Switch 1's menu: no Switch 2 game listed, from the card, a USB drive or a PC; a Switch 1 one of theirs is)
+    library.erase(std::remove_if(library.begin(), library.end(), [](const Game& g) { return g.IsGame() && IsSwitch2(g); }),
+                  library.end());
+#endif
     Covers::Reset();
     made.clear();
     made_under.clear();
@@ -1808,9 +1821,18 @@ void App::LoadViews() {
         }
         std::fclose(f);
     }
+#ifdef NX2FLOW_SWITCH1
+    // (a card from a Switch 2: its view of Switch 2 games, which this menu doesn't list, left out)
+    views.erase(std::remove_if(views.begin(), views.end(), [](const ViewDef& v) { return v.source == "switch2"; }), views.end());
+#endif
     if (views.empty()) {
+#ifdef NX2FLOW_SWITCH1
+        views = {{"All games", "games", {}, {}, {}, false, {}}, {"Homebrew", "homebrew", {}, {}, {}, false, {}},
+                 {"Installed", "installed", {}, {}, {}, false, {}}, {"Everything", "all", {}, {}, {}, false, {}}};
+#else
         views = {{"All games", "games", {}, {}, {}, false, {}}, {"Switch 2", "switch2", {}, {}, {}, false, {}}, {"Switch 1", "switch1", {}, {}, {}, false, {}},
                  {"Homebrew", "homebrew", {}, {}, {}, false, {}}, {"Installed", "installed", {}, {}, {}, false, {}}, {"Everything", "all", {}, {}, {}, false, {}}};
+#endif
     }
     // (views kept from before installed titles were shown: theirs is added once, at the end)
     if (std::none_of(views.begin(), views.end(), [](const ViewDef& v) { return v.source == "installed"; }) &&
@@ -2890,6 +2912,9 @@ bool App::StartsLayered(const Game& game) const {
     if (game.form == Game::Form::Plugin) {
         return false; // (its own program starts it)
     }
+#ifdef NX2FLOW_SWITCH1
+    return false; // (the Switch 1's menu: the game loader only, for now)
+#endif
     if (game.Remote()) {
         return false; // (a file of a USB drive or a PC: read where it is)
     }
@@ -6125,11 +6150,19 @@ std::vector<App::Row> App::SettingsRows() {
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
+#ifdef NX2FLOW_SWITCH1
+    rows.push_back({"Switch 2 games", "-", "This is nx2-flow for the Switch 1: Switch 2 games aren't listed.", false});
+    rows.push_back({"Switch games", "Game loader",
+                    "Switch games start with the game loader, from the NSP, XCI or folder as it is, with the overlay and the performance "
+                    "options. Starting them through LayeredFS isn't there yet on the Switch 1.",
+                    false});
+#else
     rows.push_back({"Switch 2 games", start_layered ? "LayeredFS" : "Game loader", start_help, true});
     rows.push_back({"Switch games", start1_layered ? "LayeredFS" : "Game loader",
                     "How Switch games start unless their own options say otherwise. Game loader: from the NSP, XCI or folder as it is, with the "
                     "overlay and the performance options. 32-bit games always start through LayeredFS.",
                     true});
+#endif
     rows.push_back({"Game language", GameLanguageName(game_language),
                     "The language games are told the console has, with the game loader, unless a game's own options say another. System: what "
                     "the game nx2-flow is open over answers. The game must have the language.",
@@ -6287,12 +6320,18 @@ void App::ChangeSetting(int row, int dir, bool press) {
             OpenSources(false);
         }
         return;
+#ifdef NX2FLOW_SWITCH1
+    case kSetStart:
+    case kSetStart1:
+        return; // (the game loader only, on the Switch 1)
+#else
     case kSetStart:
         start_layered = !start_layered;
         break;
     case kSetStart1:
         start1_layered = !start1_layered;
         break;
+#endif
     case kSetLanguage: {
         // (the entries from System on: Default is for a game's own row)
         const int n = kGameLanguageCount - 1;
@@ -8462,7 +8501,11 @@ void App::DrawZoom(Canvas& c) {
 // The views screen (Settings > Views) and the place screen (a game's or program's views and folders)
 
 namespace {
+#ifdef NX2FLOW_SWITCH1
+const char* const kSources[] = {"games", "switch1", "homebrew", "installed", "all", "picks"}; // (no Switch 2 games here)
+#else
 const char* const kSources[] = {"games", "switch2", "switch1", "homebrew", "installed", "all", "picks"};
+#endif
 /// The sources a view can have: the menu's own, then every plugin's games together and each plugin's.
 std::vector<std::string> SourceList(const std::vector<Plugins::Plugin>& plugins) {
     std::vector<std::string> out(std::begin(kSources), std::end(kSources));

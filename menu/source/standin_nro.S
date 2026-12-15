@@ -7,6 +7,6 @@
     .global kStandInNro
     .global kStandInNroEnd
 kStandInNro:
-    .incbin "standin/out/hbmenu-standin.nro"
+    .incbin STANDIN_NRO /* (the Makefile names it: the Switch 2's, or the Switch 1's) */
 kStandInNroEnd:
     .byte 0

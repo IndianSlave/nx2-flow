@@ -1044,6 +1044,7 @@ static void name_of(u64 id, char *out, size_t size) {
     out[0] = 0;
     if (!control_of(id, NsApplicationControlSource_CacheOnly) && !control_of(id, NsApplicationControlSource_Storage)) return;
     static NacpLanguageEntry names[32];
+#ifdef __SWITCH2__
     const NacpLanguageEntry *list = ctl->nacp.lang_data.lang;
     int count = 16;
     if (ctl->nacp.titles_data_format == 1) {
@@ -1053,6 +1054,12 @@ static void name_of(u64 id, char *out, size_t size) {
         if (got < (int)sizeof(NacpLanguageEntry)) return;
         list = names, count = got / (int)sizeof(NacpLanguageEntry);
     }
+#else
+    // (the Switch 1's: its 16 names as they are, never packed)
+    const NacpLanguageEntry *list = ctl->nacp.lang;
+    const int count = 16;
+    (void)names;
+#endif
     for (int k = 0; k < count; k++)
         if (list[k].name[0]) {
             snprintf(out, size, "%.*s", (int)sizeof list[k].name, list[k].name);

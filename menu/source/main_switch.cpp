@@ -28,6 +28,44 @@
 #include "standin.h"
 #include "transfer.h"
 
+#ifndef __SWITCH2__
+// The Switch 1 has no Joy-Con 2 to slide on a table: its pointer is a USB mouse's, if one is plugged in (HID's own mouse), with
+// the calls libounce gives the Switch 2's (PadPointer), so the loop below is the same for both.
+namespace {
+struct PadPointer {
+    bool engaged{};
+    int x{}, y{};
+    int wheel_delta_y{};
+    u32 down{}, held{};
+    int w{}, h{};
+};
+Result padPointerInitialize(PadPointer* p, int w, int h) {
+    hidInitializeMouse();
+    p->w = w, p->h = h;
+    return 0;
+}
+void padPointerUpdate(PadPointer* p, PadState*) {
+    HidMouseState s{};
+    if (hidGetMouseStates(&s, 1) == 0 || !(s.attributes & HidMouseAttribute_IsConnected)) {
+        p->engaged = false, p->down = p->held = 0, p->wheel_delta_y = 0;
+        return;
+    }
+    // (HID gives the mouse's place on a 1280 by 720 screen)
+    p->x = std::clamp(static_cast<int>(s.x) * p->w / 1280, 0, p->w - 1);
+    p->y = std::clamp(static_cast<int>(s.y) * p->h / 720, 0, p->h - 1);
+    p->wheel_delta_y = s.wheel_delta_y;
+    p->down = s.buttons & ~p->held;
+    p->held = s.buttons;
+    // (shown once it has been moved, clicked or turned: a mouse left plugged in and untouched doesn't take the pad's buttons)
+    p->engaged = p->engaged || s.delta_x != 0 || s.delta_y != 0 || s.buttons != 0 || s.wheel_delta_y != 0;
+}
+u32 padPointerGetButtonsDown(const PadPointer* p) {
+    return p->down;
+}
+void padPointerExit(PadPointer*) {}
+} // namespace
+#endif
+
 // ---------------------------------------------------------------------------------------------
 // The network: only when asked (covers downloaded or received, files from a computer)
 

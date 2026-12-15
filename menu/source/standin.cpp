@@ -189,7 +189,10 @@ void LeaveMark(const std::string& self) {
 }
 
 void ClearMark() {
-    std::remove(OnCard(kMark).c_str());
+    // (only when it is there: yuzu, where the Switch 1 build is tried, ends the program on a remove whose folder isn't there)
+    if (Exists(kMark)) {
+        std::remove(OnCard(kMark).c_str());
+    }
 }
 
 } // namespace Flow::StandIn

@@ -8,13 +8,22 @@
 ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
 endif
+ifeq ($(CONSOLE),switch1)
+# (make CONSOLE=switch1: the Switch 1's, with libnx)
+include $(DEVKITPRO)/libnx/switch_rules
+OUT     := out/switch1
+ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+CONSOLE_DEFINES := -D__SWITCH__
+else
 include $(DEVKITPRO)/libounce/switch2_rules
+OUT     := out
+ARCH    := $(SWITCH2_CPU) -mtp=soft -fPIE
+CONSOLE_DEFINES := -D__SWITCH__ -D__SWITCH2__
+endif
 
 TARGET  := hbmenu-standin
 VERSION := 0.1.0
-OUT     := out
-ARCH    := $(SWITCH2_CPU) -mtp=soft -fPIE
-CFLAGS  := -g -O2 -Wall -Wextra -ffunction-sections $(ARCH) -D__SWITCH__ -D__SWITCH2__ -I$(LIBNX)/include -std=gnu11
+CFLAGS  := -g -O2 -Wall -Wextra -ffunction-sections $(ARCH) $(CONSOLE_DEFINES) -I$(LIBNX)/include -std=gnu11
 LDFLAGS := -specs=$(LIBNX)/switch.specs -g $(ARCH)
 TOOLS   := $(DEVKITPRO)/tools/bin
 

@@ -187,7 +187,12 @@ HostKind ClassifyHost(const HostInfo& info) {
 
 bool HostNeedsWarning(const HostInfo& info) {
     const HostKind kind = ClassifyHost(info);
+#ifdef NX2FLOW_SWITCH1
+    // (on a Switch 1 a Switch 1 title is the host a game needs, and its memory is all a Switch 1 has: only the applet warned of)
+    return kind == HostKind::Applet;
+#else
     return kind == HostKind::Applet || kind == HostKind::Switch1Title || kind == HostKind::LowMemory;
+#endif
 }
 
 std::string FormatProgramId(std::uint64_t program_id) {
@@ -244,8 +249,12 @@ std::string HostWarningBody(const HostInfo& info) {
     const std::string id = FormatProgramId(info.program_id);
     switch (ClassifyHost(info)) {
     case HostKind::Applet:
+#ifdef NX2FLOW_SWITCH1
+        return "Applet hosts only provide " + ram + " of memory. Hold R while starting a game to open the homebrew menu over it.";
+#else
         return "Applet hosts only provide " + ram +
                " of memory. Hold R while starting a Switch 2 game (0400...) to launch over a full title.";
+#endif
     case HostKind::Switch1Title:
         return "Host " + (id.empty() ? std::string{"0100..."} : id) + " has " + ram +
                " of memory. Switch 2 games need a Switch 2 title (0400...) as host for full RAM, GPU memory and system resources.";

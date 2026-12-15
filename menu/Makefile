@@ -3,6 +3,7 @@
 # nx2-flow, the menu: a shelf of the games found as NUP files on the card.
 #
 #   make                 the program for the console (ounce-devkit): out/nx2-flow.nro
+#   make CONSOLE=switch1 the program for the Switch 1 (libnx, deko3d): out/switch1/nx2-flow.nro
 #   make preview         a PC program that renders the menu's screens from a pretend card, and
 #                        the pictures themselves in out/preview/ (needs a PC g++ and Python + Pillow)
 #   make nettest         a PC program that runs the file receiver with a folder for a card, to
@@ -21,6 +22,8 @@ ifeq ($(strip $(DEVKITPRO)),)
 ifneq ($(filter-out $(HOST_GOALS),$(or $(MAKECMDGOALS),all)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
 endif
+else ifeq ($(CONSOLE),switch1)
+include $(DEVKITPRO)/libnx/switch_rules
 else
 include $(DEVKITPRO)/libounce/switch2_rules
 endif
@@ -33,14 +36,26 @@ SOURCES  := app covers diagnostics images library nup transfer nup_health extrac
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
 
+# (movies, Media: FFmpeg's own decoders on the CPU, from the Switch portlibs: built --enable-gpl, GPL-2.0-or-later as this menu)
+FFMPEG   := -lavformat -lavcodec -lswscale -lswresample -lavutil -ldav1d -lbz2 -lz
+ifeq ($(CONSOLE),switch1)
+# The Switch 1 (CONSOLE=switch1): libnx, the menu drawn with deko3d (gpu_dk.cpp, its shaders compiled here by uam), USB drives
+# through libusbhsfs (usb_switch1.cpp); the same menu otherwise, with no Switch 2 games.
+OUT      := out/switch1
+ARCH     := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+DEFINES  := -D__SWITCH__ -DNX2FLOW_SWITCH1 -DNX2FLOW_VERSION=\"$(VERSION)\"
+LIBDIRS  := $(PORTLIBS) $(LIBNX)
+GL       := $(PORTLIBS)
+LIBS     := $(FFMPEG) -ldeko3d -lnx
+SOURCES  := $(subst usb_switch,usb_switch1,$(subst gpu,gpu_dk,$(SOURCES)))
+else
 ARCH     := $(SWITCH2_CPU) -mtp=soft -fPIE
 DEFINES  := -D__SWITCH__ -D__SWITCH2__ -DNX2FLOW_VERSION=\"$(VERSION)\"
 LIBDIRS  := $(PORTLIBS) $(LIBNX) $(DEVKITPRO)/portlibs/switch
 # (the GPU: OpenGL ES through EGL, linked in from the Switch 2 portlibs: Mesa over OunceVK. gpu.cpp)
 GL       := $(DEVKITPRO)/portlibs/switch2
-# (movies, Media: FFmpeg's own decoders on the CPU, from the Switch portlibs: built --enable-gpl, GPL-2.0-or-later as this menu)
-FFMPEG   := -lavformat -lavcodec -lswscale -lswresample -lavutil -ldav1d -lbz2 -lz
 LIBS     := $(FFMPEG) -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx
+endif
 
 INCLUDES := -I$(GL)/include $(foreach dir,$(LIBDIRS),-I$(dir)/include) -Isource -I$(PARTS)
 # (the Switch 2 portlibs first: the Switch 1 ones have an EGL of their own, switch-mesa, which goes through nvdrv)
@@ -63,7 +78,16 @@ QJS      := third_party/quickjs
 QJS_C    := quickjs libregexp libunicode dtoa
 # A USB drive (experimental): usb/, its reader, with FatFs (BSD-style, usb/fatfs/LICENSE.txt), read-only.
 USB_C    := usbms usbms_hs fatfs/ff fatfs/ffunicode
-OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/standin_nro.o $(OUT)/lfs_run.o $(OUT)/compat_core.o $(foreach u,$(USB_C),$(OUT)/usb/$(u).o) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
+USB_O    := $(foreach u,$(USB_C),$(OUT)/usb/$(u).o)
+ifeq ($(CONSOLE),switch1)
+# (the Switch 1: libusbhsfs's ISC part, third_party/libusbhsfs, in place of usb/; and the deko3d shaders, built in)
+UHS      := third_party/libusbhsfs
+UHS_C    := $(patsubst $(UHS)/source/%.c,%,$(wildcard $(UHS)/source/*.c $(UHS)/source/fatfs/*.c $(UHS)/source/sxos/*.c))
+USB_O    := $(foreach u,$(UHS_C),$(OUT)/uhs/$(u).o)
+SHADERS  := vsh color_fsh layer_fsh picture_fsh piece_fsh quad_fsh box_fsh
+USB_O    += $(foreach s,$(SHADERS),$(OUT)/shaders/$(s)_dksh.o)
+endif
+OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/standin_nro.o $(OUT)/lfs_run.o $(OUT)/compat_core.o $(USB_O) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
 HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
 .DEFAULT_GOAL := all
 
@@ -77,12 +101,12 @@ source/styles_builtin.h: tools/embed_styles.py $(wildcard styles/*/*)
 	$(PYTHON) tools/embed_styles.py
 
 # The stand-in for the homebrew menu (standin/, its own program), built in: Settings > Starting games installs it (standin.h).
-STANDIN_NRO := standin/out/hbmenu-standin.nro
+STANDIN_NRO := standin/$(OUT)/hbmenu-standin.nro
 $(STANDIN_NRO): standin/source/main.c standin/Makefile
-	$(MAKE) -C standin
+	$(MAKE) -C standin CONSOLE=$(CONSOLE)
 
 $(OUT)/standin_nro.o: source/standin_nro.S $(STANDIN_NRO) | $(OUT)
-	$(CC) $(ARCH) -c $< -o $@
+	$(CC) $(ARCH) -DSTANDIN_NRO='"$(STANDIN_NRO)"' -c $< -o $@
 
 $(OUT)/lfs_run.o: source/lfs/lfs_run.c $(wildcard source/lfs/*.h) | $(OUT)
 	$(CC) $(CFLAGS) -Wno-format-truncation -c $< -o $@
@@ -97,6 +121,25 @@ $(OUT)/usb/fatfs/%.o: source/usb/fatfs/%.c source/usb/ffconf.h
 $(OUT)/usb/%.o: source/usb/%.c $(wildcard source/usb/*.h)
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Isource/usb -Wextra -c $< -o $@
+
+# The Switch 1's: libusbhsfs as its own Makefile builds it (BUILD_TYPE=ISC), and the shaders of gpu_dk.cpp, compiled by uam.
+$(OUT)/uhs/%.o: $(UHS)/source/%.c $(wildcard $(UHS)/source/*.h $(UHS)/source/fatfs/*.h $(UHS)/source/sxos/*.h $(UHS)/include/*.h)
+	mkdir -p $(dir $@)
+	$(CC) -g -O2 -Wall -Wextra -Wno-implicit-fallthrough -Wno-unused-function -Wno-unused-but-set-variable -ffunction-sections -fdata-sections $(ARCH) \
+		-I$(UHS)/include -I$(LIBNX)/include -I$(PORTLIBS)/include -DLIB_TITLE=\"libusbhsfs\" -DBUILD_TIMESTAMP=\"nx2-flow\" -D_GNU_SOURCE \
+		-std=c23 -c $< -o $@
+
+$(OUT)/shaders/%.dksh: source/shaders_dk/%.glsl
+	mkdir -p $(dir $@)
+	$(DEVKITPRO)/tools/bin/uam -s $(if $(filter vsh,$*),vert,frag) -o $@ $<
+
+$(OUT)/shaders/%_dksh.o $(OUT)/shaders/%_dksh.h: $(OUT)/shaders/%.dksh
+	cd $(OUT)/shaders && $(DEVKITPRO)/tools/bin/bin2s -a 256 -H $*_dksh.h $*.dksh > $*_dksh.s
+	$(CC) $(ARCH) -c $(OUT)/shaders/$*_dksh.s -o $(OUT)/shaders/$*_dksh.o
+
+$(OUT)/gpu_dk.o: CXXFLAGS += -I$(OUT)/shaders
+$(OUT)/gpu_dk.o: $(foreach s,$(SHADERS),$(OUT)/shaders/$(s)_dksh.h)
+$(OUT)/usb_switch1.o: CXXFLAGS += -I$(UHS)/include
 
 $(OUT)/qjs/%.o: $(QJS)/%.c
 	mkdir -p $(dir $@)
