@@ -49,7 +49,7 @@ typedef struct {
 static ForceList force_lists[FORCE_LISTS];
 static struct {
     FnN targets, viewport, viewports, scissor, scissors, reg, reg_image, begin, buf_to_tex, tex_to_buf, clear, cleari, clearui, down, down_view, tiled_down;
-    FnN tex_init, tex_final, save_z, restore_z, dispatch, read_texels, write_texels;
+    FnN tex_init, tex_final, save_z, restore_z, read_texels, write_texels;
     Fn8 copy;
     FnN get_w, get_h, get_format, get_flags, get_target, get_levels, get_samples, get_pool, get_offset, get_swizzle, get_dsmode;
     FnN t_final, get_size;
@@ -549,12 +549,6 @@ static u64 force_tex_final(u64 tex, u64 b, u64 c, u64 d, u64 e, u64 f) {
 // (the depth's quick refusals saved for later: the room the game keeps for them is for its own size)
 static u64 force_save_z(u64 cb, u64 a, u64 b, u64 d, u64 e, u64 f) { return force_list(cb)->r[0] != 1 ? 0 : force.save_z(cb, a, b, d, e, f); }
 static u64 force_restore_z(u64 cb, u64 a, u64 b, u64 d, u64 e, u64 f) { return force_list(cb)->r[0] != 1 ? 0 : force.restore_z(cb, a, b, d, e, f); }
-static u64 force_dispatch(u64 cb, u64 x, u64 y, u64 z, u64 e, u64 f) {
-    static u32 n, last;
-    const u32 now = (u32)(x << 16 | (y & 0xFFFF));
-    if (n < 40 && last != now) n++, last = now, nx2_log("[force] compute: %ux%ux%u groups\n", x & 0xFFFFFFFF, y & 0xFFFFFFFF, z & 0xFFFFFFFF);
-    return force.dispatch(cb, x, y, z, e, f);
-}
 static u64 force_read_texels(u64 tex, u64 view, u64 region, u64 p, u64 e, u64 f) {
     force_kept(tex, "the processor reads it");
     return force.read_texels(tex, view, region, p, e, f);
@@ -640,7 +634,6 @@ static void *force_watched(const char *name, void *p) {
         {"nvnCommandBufferTiledDownsampleTextureView", force_tiled_down, &force.tiled_down},
         {"nvnCommandBufferSaveZCullData", force_save_z, &force.save_z},
         {"nvnCommandBufferRestoreZCullData", force_restore_z, &force.restore_z},
-        {"nvnCommandBufferDispatchCompute", force_dispatch, &force.dispatch},
         {"nvnTextureReadTexels", force_read_texels, &force.read_texels},
         {"nvnTextureWriteTexels", force_write_texels, &force.write_texels},
         {"nvnTextureInitialize", force_tex_init, &force.tex_init},
