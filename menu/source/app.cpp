@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "app.h"
+#include "standin.h"
 #include "sound.h"
 
 #include <algorithm>
@@ -342,7 +343,7 @@ enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
 enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
-                  kSetOverlayKeys, kSetRowCount };
+                  kSetOverlayKeys, kSetReturn, kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
 // The settings' categories, and where each row is
 enum SetCat { kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatLook, kSetCatSound, kSetCatTransfer, kSetCatCount };
@@ -375,6 +376,7 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatLook,     // kSetLabels
     kSetCatStart,    // kSetProgress
     kSetCatStart,    // kSetOverlayKeys
+    kSetCatStart,    // kSetReturn
 };
 
 // The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
@@ -938,6 +940,7 @@ void App::Rescan() {
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
     // (the games of the plugins' programs: their files, by what the plugins say)
     plugins = Plugins::Load();
+    hbmenu_standin = !plugins.empty() && Flow::StandIn::Installed(); // (only asked with a plugin: it reads hbmenu.nro)
     std::vector<Game> plugged = Plugins::Scan(plugins);
     library.insert(library.end(), std::make_move_iterator(plugged.begin()), std::make_move_iterator(plugged.end()));
     // (the titles installed on the console: read once per run, since reading every one's name takes a moment)
@@ -3923,6 +3926,18 @@ Request App::UpdateAsk(const Input& in) {
         progress_screens = false;
         settings_changed = true;
         break;
+    case Ask::StandInOn:
+    case Ask::StandInOff: {
+        std::string why;
+        const bool on = what == Ask::StandInOn;
+        if (on ? Flow::StandIn::Install(why) : Flow::StandIn::Remove(why)) {
+            Notice(on ? "nx2-flow comes back here after plugins" : "The homebrew menu is back as sdmc:/hbmenu.nro");
+        } else {
+            Notice(why, true);
+        }
+        hbmenu_standin = Flow::StandIn::Installed();
+        break;
+    }
     case Ask::SmallSave:
         layered_start.warned = true;
         layered_pending = true;
@@ -5642,13 +5657,18 @@ std::vector<App::Row> App::SettingsRows() {
                     "The buttons that open the game loader's overlay menu while a game runs, each held for a time of its own "
                     "(none, or up to 10 seconds). For games started with the game loader. A to change them.",
                     false});
+    rows.push_back({"Back here after plugins", hbmenu_standin ? "On" : "Off",
+                    "Programs started by a plugin (an emulator) end in the homebrew menu. On: nx2-flow puts a small program of its "
+                    "own in place of sdmc:/hbmenu.nro, which comes back here after them and opens the homebrew menu (kept as "
+                    "/nx2-flow/hbmenu.nro) the rest of the time. Off puts the homebrew menu back.",
+                    false});
     // (pushed in SettingRow's order: each its id and its category; Games from and USB drive and PC give way to the rows of
     // the sources, in their own category)
     std::vector<Row> out;
     for (std::size_t k = 0; k < rows.size() && k < static_cast<std::size_t>(kSetRowCount); ++k) {
         const int id = static_cast<int>(k);
-        if (id == kSetSource || id == kSetSources) {
-            continue;
+        if (id == kSetSource || id == kSetSources || (id == kSetReturn && plugins.empty())) {
+            continue; // (the way back after plugins: only with a plugin on the card)
         }
         rows[k].id = id;
         rows[k].cat = kSetCatOf[id];
@@ -5858,6 +5878,21 @@ void App::ChangeSetting(int row, int dir, bool press) {
     case kSetOverlayKeys:
         if (press) {
             OpenOverlayKeys();
+        }
+        return;
+    case kSetReturn:
+        if (hbmenu_standin) {
+            PutQuestion(Ask::StandInOff, "Stop coming back here after plugins?",
+                        "The homebrew menu goes back to sdmc:/hbmenu.nro, and programs started by a plugin end there again.", "Turn off",
+                        "Back");
+        } else if (!Flow::StandIn::Available()) {
+            Notice("This build of nx2-flow doesn't have the stand-in in it", true);
+        } else {
+            PutQuestion(Ask::StandInOn, "Come back here after plugins?",
+                        "sdmc:/hbmenu.nro is copied to /nx2-flow/hbmenu.nro, and a small program of nx2-flow's takes its place: after "
+                        "a plugin's program it starts nx2-flow, otherwise the homebrew menu as before. A homebrew menu copied over it "
+                        "later undoes it. Turn it off here to put things back.",
+                        "Turn on", "Back", true);
         }
         return;
     case kSetRescan:

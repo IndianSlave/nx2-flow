@@ -28,7 +28,7 @@ endif
 TARGET   := nx2-flow
 VERSION  := 0.8.1
 OUT      := out
-SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media plugins
+SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media plugins standin
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
@@ -63,7 +63,7 @@ QJS      := third_party/quickjs
 QJS_C    := quickjs libregexp libunicode dtoa
 # A USB drive (experimental): usb/, its reader, with FatFs (BSD-style, usb/fatfs/LICENSE.txt), read-only.
 USB_C    := usbms usbms_hs fatfs/ff fatfs/ffunicode
-OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/lfs_run.o $(OUT)/compat_core.o $(foreach u,$(USB_C),$(OUT)/usb/$(u).o) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
+OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/standin_nro.o $(OUT)/lfs_run.o $(OUT)/compat_core.o $(foreach u,$(USB_C),$(OUT)/usb/$(u).o) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
 HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
 .DEFAULT_GOAL := all
 
@@ -74,6 +74,14 @@ $(OUT)/style.o: source/styles_builtin.h
 # The menu's own styles, built in from styles/ (each folder's style.json and layout.js).
 source/styles_builtin.h: tools/embed_styles.py $(wildcard styles/*/*)
 	$(PYTHON) tools/embed_styles.py
+
+# The stand-in for the homebrew menu (standin/, its own program), built in: Settings > Starting games installs it (standin.h).
+STANDIN_NRO := standin/out/hbmenu-standin.nro
+$(STANDIN_NRO): standin/source/main.c standin/Makefile
+	$(MAKE) -C standin
+
+$(OUT)/standin_nro.o: source/standin_nro.S $(STANDIN_NRO) | $(OUT)
+	$(CC) $(ARCH) -c $< -o $@
 
 $(OUT)/lfs_run.o: source/lfs/lfs_run.c $(wildcard source/lfs/*.h) | $(OUT)
 	$(CC) $(CFLAGS) -Wno-format-truncation -c $< -o $@
@@ -124,7 +132,7 @@ $(OUT)/$(TARGET).nacp: Makefile | $(OUT)
 $(OUT)/$(TARGET).nro: $(OUT)/$(TARGET).elf $(OUT)/$(TARGET).nacp icon.jpg
 	$(TOOLS)/elf2nro $< $@ --nacp=$(OUT)/$(TARGET).nacp --icon=icon.jpg
 
-PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp source/media.cpp source/plugins.cpp
+PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp source/media.cpp source/plugins.cpp source/standin.cpp
 HOSTCC   ?= gcc
 PREVIEW_QJS := $(foreach q,$(QJS_C),$(OUT)/preview/qjs/$(q).o)
 
@@ -224,4 +232,4 @@ stylecheck:
 	$(PYTHON) tools/embed_styles.py --check
 
 clean:
-	rm -rf $(OUT)
+	rm -rf $(OUT) standin/out

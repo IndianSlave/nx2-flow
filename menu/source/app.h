@@ -102,7 +102,7 @@ private:
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
-                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat };
+                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff };
 
     struct Row {
         std::string label;
@@ -497,6 +497,7 @@ private:
     bool DrawStyleShelf(SwitchFrontend::Ui::Canvas& c, const SwitchFrontend::Ui::ShelfView& shelf,
                         const std::function<SwitchFrontend::Ui::ShelfItem(int)>& get);
     bool covers_shown{true};
+    bool hbmenu_standin{false}; // (the stand-in for the homebrew menu installed: standin.h; read as the library is)
     bool cases{true};
     bool light{};
     int transfer_kbps{};
