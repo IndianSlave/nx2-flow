@@ -349,9 +349,10 @@ enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kS
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
                   kSetOverlayKeys, kSetReturn, kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
+constexpr int kSetViewRow = 1000;  // (a row of Views: kSetViewRow + its row in ViewsRows)
 // The settings' categories, and where each row is
-enum SetCat { kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatLook, kSetCatSound, kSetCatTransfer, kSetCatCount };
-constexpr const char* kSetCatNames[kSetCatCount] = {"Library", "USB drive and PC", "Starting games", "Look", "Sound", "Transfer"};
+enum SetCat { kSetCatViews, kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatLook, kSetCatSound, kSetCatTransfer, kSetCatCount };
+constexpr const char* kSetCatNames[kSetCatCount] = {"Views", "Library", "USB drive and PC", "Starting games", "Look", "Sound", "Transfer"};
 constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatLibrary,  // kSetFolder
     kSetCatSources,  // kSetSource
@@ -373,7 +374,7 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatLook,     // kSetRenderer
     kSetCatLook,     // kSetFps
     kSetCatLook,     // kSetEndless
-    kSetCatLibrary,  // kSetViews
+    kSetCatViews,    // kSetViews (not listed: the views' own rows are)
     kSetCatLibrary,  // kSetDump
     kSetCatSound,    // kSetSounds
     kSetCatSound,    // kSetMusic
@@ -1401,7 +1402,7 @@ void ScanViewFolders(ViewJob job) {
             }
             std::vector<Game> found;
             if (games) {
-                found = ScanGames(path);
+                found = ScanGames(path, true);
                 CardGames(found);
                 NspFacts(found);
             }
@@ -6143,7 +6144,7 @@ std::vector<App::Row> App::SettingsRows() {
     std::vector<Row> out;
     for (std::size_t k = 0; k < rows.size() && k < static_cast<std::size_t>(kSetRowCount); ++k) {
         const int id = static_cast<int>(k);
-        if (id == kSetSource || id == kSetSources || (id == kSetReturn && plugins.empty())) {
+        if (id == kSetSource || id == kSetSources || id == kSetViews || (id == kSetReturn && plugins.empty())) {
             continue; // (the way back after plugins: only with a plugin on the card)
         }
         rows[k].id = id;
@@ -6158,6 +6159,11 @@ std::vector<App::Row> App::SettingsRows() {
         out.push_back(std::move(row));
     }
     sources_welcome = welcome;
+    for (Row& row : ViewsRows()) {
+        row.id += kSetViewRow;
+        row.cat = kSetCatViews;
+        out.push_back(std::move(row));
+    }
     return out;
 }
 
@@ -6410,6 +6416,22 @@ void App::UpdateSettings(const Input& in) {
     }
     if (in.b) {
         settings_on_cats = true; // (from the rows, B goes to the categories first)
+        return;
+    }
+    if (!settings_on_cats && settings_cat == kSetCatViews && count > 0 && (in.a || in.x || in.y || in.left || in.right)) {
+        // (a view's row, or a folder's: as on the views' screen; left on a row that has no arrows: the categories)
+        const int k = rows[settings_cursor].id - kSetViewRow;
+        if (in.left && !rows[settings_cursor].arrows) {
+            settings_on_cats = true;
+            return;
+        }
+        Input act;
+        act.a = in.a, act.x = in.x, act.y = in.y, act.left = in.left, act.right = in.right;
+        ActOnViewRow(k, act);
+        SaveViews();
+        if (mode == Mode::Settings) {
+            settings_cursor = std::clamp(settings_cursor, 0, std::max(0, static_cast<int>(SettingsPage().size()) - 1));
+        }
         return;
     }
     if (in.y) {
@@ -7218,12 +7240,14 @@ void App::DrawShelfScreen(Canvas& c) {
     const int radius = 30;
     const int bar_y = H - 22 - radius;
     if (count == 0) {
-        const bool all_games = views.empty() || (views[view].source == "games" && open_group.empty());
+        const bool own_folders = !views.empty() && !views[view].from.empty() && views[view].source != "installed";
+        const bool all_games = views.empty() || (views[view].source == "games" && open_group.empty() && !own_folders);
         const char* heading = view_scanning ? "Reading this view's folders..."
                               : usb_scanning ? (source_pc ? "Looking for the PC's games..." : "Reading the USB drive...")
                               : all_games  ? "No games found"
                                            : "Nothing in this view";
         const std::string sub = view_scanning || usb_scanning ? std::string{}
+                                : own_folders && open_group.empty() ? std::string{"Nothing found in its folders (Settings > Views). L-Stick: another view."}
                                 : !all_games ? std::string{"Press L-Stick to switch views."}
                                 : source_pc  ? (!usb_why.empty() ? "PC: " + usb_why
                                                                  : std::string{"Serve NSP, XCI or NUP files, or unpacked game folders, from the Companion App, or change Settings > Games from."})
@@ -8263,7 +8287,7 @@ void App::DrawZoom(Canvas& c) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The views screen (Settings > Views and folders) and the place screen (a game's or program's views and folders)
+// The views screen (Settings > Views) and the place screen (a game's or program's views and folders)
 
 namespace {
 const char* const kSources[] = {"games", "switch2", "switch1", "homebrew", "installed", "all", "picks"};
@@ -8315,7 +8339,12 @@ void App::UpdateViews(const Input& in) {
     if (in.down && views_cursor < count - 1) {
         ++views_cursor;
     }
-    const int k = views_cursor;
+    ActOnViewRow(views_cursor, in);
+}
+
+void App::ActOnViewRow(int k, const Input& in) {
+    const int nv = static_cast<int>(views.size());
+    const int nf = views.empty() ? 0 : static_cast<int>(views[view].folders.size());
     if (k < nv) {
         ViewDef& v = views[k];
         if (in.left || in.right) {
@@ -8395,13 +8424,7 @@ void App::UpdateViews(const Input& in) {
     }
 }
 
-void App::DrawViews(Canvas& c) {
-    Dim(c);
-    const int W = c.Width();
-    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
-    c.FillRoundRect(x, y, w, h, 16, kColBg);
-    font.Draw(c, x + 28, y + 46, "Views and folders", 26, kColText);
-    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+std::vector<App::Row> App::ViewsRows() {
     std::vector<Row> rows;
     for (std::size_t k = 0; k < views.size(); ++k) {
         Row r;
@@ -8435,6 +8458,29 @@ void App::DrawViews(Canvas& c) {
         }
         rows.push_back({"New folder in " + views[view].name, "A", "Create a folder for grid styles."});
     }
+    for (std::size_t k = 0; k < rows.size(); ++k) {
+        rows[k].id = static_cast<int>(k);
+    }
+    return rows;
+}
+
+void App::BackToViews(int k) {
+    // (the Views section of the settings, on that row)
+    mode = Mode::Settings;
+    settings_cat = kSetCatViews;
+    settings_on_cats = false;
+    settings_cursor = std::max(0, k);
+    views_cursor = std::max(0, k);
+}
+
+void App::DrawViews(Canvas& c) {
+    Dim(c);
+    const int W = c.Width();
+    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    font.Draw(c, x + 28, y + 46, "Views and folders", 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    const std::vector<Row> rows = ViewsRows();
     constexpr int kVisible = 7;
     DrawRows(c, x + 28, y + 76, w - 56, rows, views_cursor, kVisible);
     if (views_cursor < static_cast<int>(rows.size())) {
@@ -8530,7 +8576,7 @@ std::vector<App::Row> App::ViewEditRows() const {
 
 void App::UpdateViewEdit(const Input& in) {
     if (view_edit < 0 || view_edit >= static_cast<int>(views.size())) {
-        mode = Mode::Views;
+        BackToViews(0);
         return;
     }
     ViewDef& v = views[static_cast<std::size_t>(view_edit)];
@@ -8544,8 +8590,7 @@ void App::UpdateViewEdit(const Input& in) {
     };
     if (in.b) {
         SaveViews();
-        views_cursor = view_edit;
-        mode = Mode::Views;
+        BackToViews(view_edit);
         return;
     }
     if (in.up && view_edit_cursor > 0) {
@@ -8640,10 +8685,9 @@ void App::UpdateViewEdit(const Input& in) {
             --view;
         }
         view = std::min(view, static_cast<int>(views.size()) - 1);
-        views_cursor = std::min(view_edit, static_cast<int>(views.size()) - 1);
         SaveViews();
         BuildView();
-        mode = Mode::Views;
+        BackToViews(std::min(view_edit, static_cast<int>(views.size()) - 1));
         Notice("View deleted");
     }
 }
@@ -8837,8 +8881,8 @@ void App::DrawLayouts(Canvas& c) {
             c.FillRoundRect(cx - 6, cy - 6, kCellW + 12, kCellH + 12, 12, kColAccent);
         }
         if (const Image* thumb = LayoutThumb(st, budget)) {
-            DrawFitted(c, *thumb, static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(cx + kCellW),
-                       static_cast<float>(cy + kCellH), 1.0f, true);
+            // (copied here, not given to the GPU: the GPU draws under this canvas, and so under the panel drawn on it)
+            c.BlitOpaque(thumb->px, thumb->w, thumb->h, cx + (kCellW - thumb->w) / 2, cy + (kCellH - thumb->h) / 2);
         } else {
             c.FillRoundRect(cx, cy, kCellW, kCellH, 8, kColRail);
             const std::string wait = "...";
@@ -8857,7 +8901,7 @@ void App::DrawLayouts(Canvas& c) {
 
 void App::OpenPlace() {
     if (!Selected() || Selected()->form == Game::Form::Group) {
-        Notice("Manage folders in Settings > Views and folders");
+        Notice("Manage folders in Settings > Views");
         return;
     }
     place_cursor = 0;
@@ -8933,7 +8977,7 @@ void App::DrawPlace(Canvas& c) {
         }
     }
     if (rows.empty()) {
-        font.Draw(c, x + 28, y + 130, "No custom views or folders yet. Create them in Settings > Views and folders.", 17, kColTextDim);
+        font.Draw(c, x + 28, y + 130, "No custom views or folders yet. Create them in Settings > Views.", 17, kColTextDim);
     } else {
         DrawRows(c, x + 28, y + 96, w - 56, rows, place_cursor, 6);
     }
@@ -10847,6 +10891,14 @@ void App::DrawSettings(Canvas& c) {
         }
         const Row& row = rows[cursor];
         std::vector<std::pair<const char*, const char*>> hints;
+        if (row.id >= kSetViewRow && row.id - kSetViewRow < static_cast<int>(views.size())) {
+            DrawHints(c, {{"A", "Edit"}, {"< >", "Shows"}, {"Y", "Show now"}, {"X", "Delete"}, {"B", "Categories"}});
+            return;
+        }
+        if (row.id >= kSetViewRow && row.arrows) {
+            DrawHints(c, {{"A", "Open"}, {"< >", "Colour"}, {"X", "Delete"}, {"B", "Categories"}});
+            return;
+        }
         if (row.id == kSetShelf) {
             hints = {{"< >", "Change"}, {"A", "Manage"}};
         } else if (row.arrows) {

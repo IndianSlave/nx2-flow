@@ -253,6 +253,25 @@ public:
         }
     }
 
+    /// A picture as it is, pixel for pixel, opaque (drawn here even where the GPU draws the rest: over this canvas's panels).
+    void BlitOpaque(const std::vector<u32>& src, int w, int h, int dx, int dy) {
+        if (src.size() < static_cast<std::size_t>(w) * h) {
+            return;
+        }
+        for (int y = 0; y < h; ++y) {
+            const int py = dy + y;
+            if (py < 0 || py >= height) {
+                continue;
+            }
+            for (int x = 0; x < w; ++x) {
+                const int px = dx + x;
+                if (px >= 0 && px < width) {
+                    pixels[static_cast<std::size_t>(py) * width + px] = src[static_cast<std::size_t>(y) * w + x] | 0xFF000000u;
+                }
+            }
+        }
+    }
+
     /// A see-through layer (the GPU draws what is under it): what is drawn is kept premultiplied by its alpha.
     bool layer = false;
 

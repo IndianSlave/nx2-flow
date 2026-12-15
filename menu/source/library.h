@@ -163,7 +163,9 @@ Game FolderGame(const std::string& card_path);
 /// The games of a folder and of the folders in it (a few levels down), by title. What was read
 /// of each container is kept in a small file under kCache, by the container's name, size and
 /// time: a library opens without reading the containers again.
-std::vector<Game> ScanGames(const std::string& games_folder);
+/// only_there: what that folder holds and nothing else (a view's folder, read on a thread): not nx2-layered's game folders,
+/// and the cache of what was read before is used but not written (it is the library's).
+std::vector<Game> ScanGames(const std::string& games_folder, bool only_there = false);
 /// How many games are in a folder itself, not looking into the folders in it that aren't one.
 int CountGames(const std::string& card_path);
 

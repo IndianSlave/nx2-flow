@@ -401,14 +401,12 @@ Flow::Input Key(char which) {
 void ViewsManager(Run& run) {
     run.app.UseStyleNamed("coverflow");
     run.Act("settings");
-    run.ToRow("Views: games", 10);
+    run.ToRow("All games", 10);
     run.Shot("96a-settings-views");
-    run.Press(Key('a'), 20);
-    run.Shot("96b-views");
     run.Press(Key('a'), 20);
     run.Shot("96c-view-page");
     run.ToRow("Add a folder", 10);
-    g_typed = "/nx2-flow/games";
+    g_typed = std::getenv("PREVIEW_VIEW_FOLDER") ? std::getenv("PREVIEW_VIEW_FOLDER") : "/nx2-flow/games";
     run.Press(Key('a'), 20);
     g_typed.clear();
     run.Shot("96d-view-folder");

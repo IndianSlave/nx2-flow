@@ -34,12 +34,10 @@ own two files are left out. Each shows its own icon and name.
 
 **A** on a program starts it, as the homebrew menu would. nx2-flow closes.
 
-## The views screen
+## The Views section of Settings
 
-Open it from **Settings > Views: games, folders and layouts** (the highlighted button in Settings).
-
-The screen has one row for each view, then **New view**, then one row for each folder of the view in use, then
-**New folder**.
+**Views** is the first section of Settings, at the top on the left. It has one row for each view, then **New view**,
+then one row for each folder of the view in use, then **New folder**.
 
 | On a row | Button | What it does |
 |---|---|---|
@@ -173,4 +171,4 @@ folder	Racing
 in	/nx2-flow/games/Fast Game
 ```
 
-Edit it with nx2-flow closed: the menu writes the file again when you leave the views screen.
+Edit it with nx2-flow closed: the menu writes the file again when you change a view in Settings.

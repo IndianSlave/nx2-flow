@@ -500,6 +500,9 @@ private:
     std::string ViewKey() const;
     void OpenViews();
     void UpdateViews(const Input& in);
+    void ActOnViewRow(int k, const Input& in); // (a row of ViewsRows: A, the arrows, X, Y)
+    std::vector<Row> ViewsRows();
+    void BackToViews(int k);
     void DrawViews(SwitchFrontend::Ui::Canvas& c);
     void OpenPlace();
     void UpdatePlace(const Input& in);

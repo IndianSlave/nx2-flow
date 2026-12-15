@@ -782,7 +782,7 @@ std::vector<Game> RemoteFiles(const std::vector<std::pair<std::string, std::uint
     return games;
 }
 
-std::vector<Game> ScanGames(const std::string& games_folder) {
+std::vector<Game> ScanGames(const std::string& games_folder, bool only_there) {
     std::vector<Game> games;
     std::vector<Find> finds;
     std::set<std::string> taken;
@@ -894,7 +894,7 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
         }
     }
     // nx2-layered's game folders (/nx2/<name>/: exefs/ and romfs.bin, direct.txt), read where they are
-    if (games_folder != "/nx2") {
+    if (games_folder != "/nx2" && !only_there) {
         for (const std::string& name : ListFolders("/nx2")) {
             const std::string at = "/nx2/" + name;
             if (name[0] != '.' && IsGameFolder(at)) {
@@ -903,7 +903,7 @@ std::vector<Game> ScanGames(const std::string& games_folder) {
         }
     }
     TakeNsps(nsps, games);
-    if (changed || lines.size() != known.size()) {
+    if ((changed || lines.size() != known.size()) && !only_there) {
         MakeFolders(kCache);
         if (std::FILE* f = std::fopen(OnCard(cache_path).c_str(), "wb")) {
             for (const auto& fields : lines) {
