@@ -7,7 +7,7 @@ groups games inside a view, in the grid styles made for it.
 
 ## Changing the view on the shelf
 
-- Press **L** or **R**: the previous or next view.
+- Press **L** or **R**: the previous or next view. Hidden views are passed over.
 - Or focus the **Views** button and press **A**.
 
 A note shows the view's name and how many things it has. The top left of the shelf shows the view in use. The view is
@@ -21,7 +21,11 @@ remembered the next time nx2-flow opens.
 | Switch 2 | Switch 2 games and Switch 2 Editions. |
 | Switch 1 | Switch games. |
 | Homebrew | Homebrew programs (`.nro` files). |
+| Installed | Titles installed on the console. |
 | Everything | Games and homebrew. |
+
+Each can be hidden, or given folders of games and a layout of its own (below). A plugin adds a view for its program's
+games (see [plugins](../plugins.md)).
 
 ### Homebrew programs
 
@@ -32,24 +36,54 @@ own two files are left out. Each shows its own icon and name.
 
 ## The views screen
 
-Open it from **Settings > Views and folders**.
+Open it from **Settings > Views: games, folders and layouts** (the highlighted button in Settings).
 
 The screen has one row for each view, then **New view**, then one row for each folder of the view in use, then
 **New folder**.
 
 | On a row | Button | What it does |
 |---|---|---|
-| A view | **A** | Use this view. |
-| A view | Left / Right | Change what it shows: *All games*, *This console's games*, *The earlier console's games*, *Homebrew programs*, *Games and homebrew*, *The ones you pick*. |
-| A view | **Y** | The view keeps its own style (the one in use now), or not. Switching to the view then switches the style too. |
+| A view | **A** | Open its page (below). |
+| A view | **Y** | Use this view now. |
+| A view | Left / Right | Change what it shows: *All games*, *Switch 2*, *Switch 1*, *Homebrew*, *Installed*, *All + Homebrew*, *Plugins*, one plugin's games, *Custom picks*. |
 | A view | **X** | Delete the view. The games and programs stay. The last view can't be deleted. |
-| New view | **A** | Asks for a name. The new view shows *The ones you pick*. |
+| New view | **A** | Asks for a name, and opens the new view's page. |
 | A folder | **A** | Open the folder on the shelf. |
 | A folder | **X** | Delete the folder. What was in it goes back to the view's top. |
 | New folder | **A** | Asks for a name, and makes a folder in the view in use. |
 | Any | **B** | Save and go back to Settings. |
 
 The views are kept in `/nx2-flow/views.txt`.
+
+## A view's page
+
+| Row | What it does |
+|---|---|
+| Name | **A** renames it. |
+| Shows | Left / Right: what of its games it shows. |
+| In L-Stick's views | *Shown* or *Hidden*. A hidden view is passed over on the shelf; it stays here, to show again or open from here. One view at least stays shown. |
+| Layout | Its own style, used when the view opens. **A** shows a miniature of each style's layout with its name, to choose from; left / right go through them. *The menu's*: the style in use stays. |
+| Folder of games 1, 2... | Where its games are read from (below). Left / Right: the **SD card**, a **USB drive** or a **PC**. **A**: the folder. **X**: takes it off. |
+| Add a folder of games | Up to 10. |
+| SHOW THIS VIEW | Back to the shelf, with this view. |
+| Delete this view | The games stay where they are. |
+
+### Folders of games
+
+A view with no folders of its own shows the menu's games (from **Settings > Games from**). With folders of its own, it
+shows only theirs:
+
+- They are read when the view is opened, on a thread of their own. Games are listed as they are found, while a line runs
+  along the top of the screen and says what is being read. The menu keeps answering meanwhile.
+- Only what the view names is read: a view of SD card folders alone never waits for a USB drive or the network.
+- Each folder is read with the folders inside it, a few levels down.
+- A folder that can't be reached (the drive taken out, the PC not answering, USB drives or the PC turned off in
+  **Settings > USB drive and PC**) is said in a note; the rest are listed. Nothing stops.
+- A USB drive put in again is heard at once, and the view reads its folders again. A PC that didn't answer is asked again
+  every 15 seconds while its view is open.
+- Only the view that is open is read; another view's folders are read when it opens.
+- From a USB drive or a PC, only the menu's own games are read for now (NSP, XCI, NUP files and unpacked game folders):
+  plugin games and homebrew programs, from the SD card.
 
 ## Folders
 
@@ -112,13 +146,17 @@ You can also edit `/nx2-flow/views.txt` by hand (below).
 One line per entry, the fields separated by a **tab**:
 
 ```
-view	<name>	<what it shows>	[<style id>]
+view	<name>	<what it shows>	[<style id>	[hidden]]
+from	sd|usb|pc	<folder>
 pick	<path of a game or program>
 folder	<name>
 in	<path of a game or program>
 ```
 
-- `<what it shows>` is one of `games`, `switch2`, `switch1`, `homebrew`, `all`, `picks`.
+- `<what it shows>` is one of `games`, `switch2`, `switch1`, `homebrew`, `installed`, `all`, `picks`, `plugins`,
+  `plugin:<id>`.
+- `<style id>` may be empty (`view	Name	games		hidden`: no style of its own, hidden).
+- `from` lines follow their `view` line: its folders of games, up to 10 (`from	usb	/games`).
 - `pick` lines follow their `view` line (for a view that shows `picks`).
 - `in` lines follow their `folder` line.
 - A path is the path on the card, as the menu lists it. For example `/nx2-flow/games/My Game.nup`,

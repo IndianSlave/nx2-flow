@@ -396,6 +396,35 @@ Flow::Input Key(char which) {
 
 } // namespace
 
+/// The views' manager: a view's own page, a folder of games of its own, its layout from the styles' miniatures, and the
+/// view shown with what its folder has (read by its thread).
+void ViewsManager(Run& run) {
+    run.app.UseStyleNamed("coverflow");
+    run.Act("settings");
+    run.ToRow("Views: games", 10);
+    run.Shot("96a-settings-views");
+    run.Press(Key('a'), 20);
+    run.Shot("96b-views");
+    run.Press(Key('a'), 20);
+    run.Shot("96c-view-page");
+    run.ToRow("Add a folder", 10);
+    g_typed = "/nx2-flow/games";
+    run.Press(Key('a'), 20);
+    g_typed.clear();
+    run.Shot("96d-view-folder");
+    run.ToRow("Layout", 10);
+    run.Press(Key('a'), 20);
+    run.Press({}, 40); // (a miniature made a frame)
+    run.Shot("96e-layouts");
+    run.Press(Key('R'), 3, 10);
+    run.Press(Key('a'), 20);
+    run.ToRow("SHOW THIS VIEW", 10);
+    run.Press(Key('a'), 2);
+    run.Shot("96f-view-reading");
+    run.Press({}, 90);
+    run.Shot("96g-view-own-folder");
+}
+
 int main(int argc, char** argv) {
     if (argc != 3) {
         std::printf("preview <card folder> <output folder>\n");
@@ -408,6 +437,10 @@ int main(int argc, char** argv) {
     run.Press({}, 240);
     run.Press(Key('R'), 2, 90);
     run.Shot("01-shelf");
+    if (std::getenv("PREVIEW_VIEWS")) {
+        ViewsManager(run); // (that part alone)
+        return 0;
+    }
     // A on a game: brought forward, as WiiFlow does, with its Start and Options buttons; halfway there, then there
     run.Press(Key('a'), 6);
     run.Shot("01a-zoom-moving");
@@ -1057,5 +1090,6 @@ int main(int argc, char** argv) {
     scripts.Act("exit", 30);
     scripts.Shot("62-exit-question");
     scripts.Press(Key('b'), 30);
+    ViewsManager(scripts);
     return 0;
 }

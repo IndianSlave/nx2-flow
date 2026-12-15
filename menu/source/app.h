@@ -98,7 +98,8 @@ public:
 
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
-                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player, Backups };
+                      Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player, Backups,
+                      ViewEdit, Layouts };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
@@ -417,12 +418,45 @@ private:
         };
         std::vector<Folder> folders;
         std::string style; // (its own style's id; empty: the menu's)
+        bool hidden{};     // (not among the views L-Stick goes through)
+        struct From {
+            std::string where{"sd"}; // sd, usb or pc
+            std::string path;        // (a folder there: "/games")
+        };
+        std::vector<From> from; // (its own folders of games, at most kMaxViewFrom; none: the menu's own, Settings > Games from)
     };
     std::vector<Game> library; // (every game and homebrew program found)
     std::vector<ViewDef> views;
     int view{};
     std::string open_group;   // (the folder open; empty: the view's top)
     int views_cursor{}, place_cursor{};
+    // The views' manager (Settings > Views): a view's own page, and its layout chosen from miniatures of the styles'
+    static constexpr int kMaxViewFrom = 10;
+    int view_edit{}, view_edit_cursor{}, layouts_cursor{};
+    std::unordered_map<std::string, SwitchFrontend::Ui::Image> layout_thumbs; // (a style's id: a miniature of its layout)
+    void OpenViewEdit(int k);
+    void UpdateViewEdit(const Input& in);
+    void DrawViewEdit(Canvas& c);
+    std::vector<Row> ViewEditRows() const;
+    void OpenLayouts();
+    void UpdateLayouts(const Input& in);
+    void DrawLayouts(Canvas& c);
+    const SwitchFrontend::Ui::Image* LayoutThumb(int k, int& budget);
+    // The open view's own folders (ViewDef::from), read by a thread of their own as it opens: their games so far, shown as
+    // they are found; what it is reading; what it couldn't reach, tried again (a drive put in, a PC that answers again)
+    std::vector<Game> view_games;
+    std::string view_games_for; // (whose they are: ViewFromKey's; empty: none read)
+    bool view_scanning{}, view_pending{};
+    int view_job_parts{}, view_pending_parts{}; // (1 the SD card's folders, 2 the USB drive's, 4 the PC's)
+    int view_failed{};
+    float view_retry{};
+    std::string view_line;
+    std::string ViewFromKey(const ViewDef& v) const;
+    bool ViewUses(const char* where) const;
+    void StartViewScan(int parts);
+    void PollViewScan(float dt);
+    void StopViewScan();
+    void DrawLoadingLine(Canvas& c);
     // The pointer (a Joy-Con 2 as a mouse): what was drawn where on the last frame, to be pointed at.
     struct Hit {
         float x0, y0, x1, y1;

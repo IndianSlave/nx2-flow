@@ -12,7 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -786,6 +788,7 @@ void App::Finish() {
     Media::Close();
     Media::StopPictures();
     StopUsbScan();
+    StopViewScan();
     if (settings_changed) {
         SaveSettings();
     }
@@ -991,7 +994,7 @@ void App::AddPluginViews() {
             std::any_of(views.begin(), views.end(), [&](const ViewDef& v) { return v.source == source; })) {
             continue;
         }
-        views.push_back({p.name, source, {}, {}, {}});
+        views.push_back({p.name, source, {}, {}, {}, false, {}});
         cfg[mark] = "added";
         added = true;
     }
@@ -1075,12 +1078,112 @@ UsbScanResult g_usb_result; // (the thread's; the menu reads it once g_usb_done 
 bool g_scan_pc = false;
 std::string g_scan_host;
 
+/// The games of a USB drive or a PC (open) under `roots` ("": its top) and a few folders down: folders with a romfs.bin
+/// into r.found (what the shelf shows of each copied to the card), NUP, NSP and XCI files into r.files. `step` is told each
+/// root as it is read.
+void WalkRemote(bool pc, const std::vector<std::string>& roots, UsbScanResult& r, const std::atomic<bool>& cancel,
+                const std::function<void(const std::string&)>& step) {
+    const auto list_of = [pc](const std::string& path) { return pc ? Platform::PcList(path) : Platform::UsbList(path); };
+    // the game folders: a romfs.bin (a file, or a folder of parts), with its exefs/ beside it or in its folder on the card
+    // (copied there by hand), at the drive's root and a few folders down
+    std::vector<std::pair<std::string, bool>> found; // (the folder, and whether its exefs/ is there)
+    std::vector<std::pair<std::string, std::uint64_t>> files;
+    const auto is_container = [](const std::string& name) {
+        const std::string end = name.size() > 4 ? LowerCase(name.substr(name.size() - 4)) : std::string{};
+        return name[0] != '.' && (end == ".nup" || end == ".nsp" || end == ".xci");
+    };
+    for (const std::string& root : roots) {
+    if (step) {
+        step(root);
+    }
+    std::vector<std::pair<std::string, int>> todo{{root, 0}};
+    while (!todo.empty() && found.size() < 300 && !cancel) {
+        const auto [dir, depth] = todo.back();
+        todo.pop_back();
+        const std::vector<Platform::UsbEntry> list = list_of(dir.empty() ? "/" : dir);
+        bool exefs = false, romfs = false;
+        for (const Platform::UsbEntry& e : list) {
+            exefs = exefs || (e.folder && e.name == "exefs");
+            romfs = romfs || e.name == "romfs.bin";
+        }
+        if (romfs && !dir.empty()) {
+            found.push_back({dir, exefs});
+            continue;
+        }
+        for (const Platform::UsbEntry& e : list) {
+            // (one in parts is a folder of its name, with 00, 01... in it: read as one file, as a romfs.bin in parts is)
+            if (files.size() < 300 && !e.name.empty() && is_container(e.name)) {
+                const std::string at = dir + "/" + e.name;
+                const std::uint64_t size = !e.folder ? e.size : pc ? Platform::PcImageSize(at) : Platform::UsbImageSize(at);
+                if (size) {
+                    files.push_back({(pc ? "net:" : "usb:") + at, size});
+                }
+            }
+        }
+        if (depth < 4) {
+            for (const Platform::UsbEntry& e : list) {
+                if (e.folder && is_container(e.name.empty() ? std::string{"."} : e.name)) {
+                    continue;
+                }
+                if (e.folder && !e.name.empty() && e.name[0] != '.' && e.name != "System Volume Information") {
+                    todo.push_back({dir + "/" + e.name, depth + 1});
+                }
+            }
+        }
+    }
+    }
+    std::set<std::string> names;
+    for (const auto& [dir, code_there] : found) {
+        if (cancel) {
+            break;
+        }
+        // its folder on the card: the drive's folder's name (another of the same name gets the one above it too)
+        std::string name = FolderNameFor(dir.substr(dir.rfind('/') + 1), "game");
+        if (names.count(name)) {
+            const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
+            name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
+        }
+        names.insert(name);
+        const std::string home = std::string{pc ? kPcGames : kUsbGames} + "/" + name;
+        MakeFolders(home + "/exefs");
+        // what the shelf shows of it, copied once: its program's header (its id and kind), its name, its icon
+        std::string why;
+        for (const char* file : {"/exefs/main.npdm", "/info.txt", "/control.nacp", "/icon.jpg", "/icon.png"}) {
+            const std::string at = dir + file;
+            const std::string folder = at.substr(0, at.rfind('/'));
+            bool there = false;
+            std::uint64_t size = 0;
+            for (const Platform::UsbEntry& e : list_of(folder)) {
+                if (!e.folder && "/" + e.name == at.substr(at.rfind('/'))) {
+                    there = true, size = e.size;
+                }
+            }
+            struct stat st;
+            const bool have = stat(OnCard(home + file).c_str(), &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size;
+            if (there && !have) {
+                if (pc) {
+                    Platform::PcCopy(at, home + file, why);
+                } else {
+                    Platform::UsbCopy(at, home + file, why);
+                }
+            }
+        }
+        r.found.push_back({dir, home, code_there,
+                           pc ? Platform::PcImageSize(dir + "/romfs.bin") : Platform::UsbImageSize(dir + "/romfs.bin")});
+    }
+    if (!files.empty() && !cancel) {
+        std::vector<Game> listed = RemoteFiles(files);
+        CardGames(listed);
+        NspFacts(listed);
+        r.files.insert(r.files.end(), std::make_move_iterator(listed.begin()), std::make_move_iterator(listed.end()));
+    }
+}
+
 /// The thread: the drive opened and measured, its game folders found, and what the shelf shows of each copied to the card.
 void ScanUsbDrive() {
     UsbScanResult r;
     const bool pc = g_scan_pc;
     r.host = g_scan_host;
-    const auto list_of = [pc](const std::string& path) { return pc ? Platform::PcList(path) : Platform::UsbList(path); };
     const bool open = pc ? (!r.host.empty() || Platform::PcFind(r.host, r.why)) && Platform::PcOpen(r.host, r.why)
                          : Platform::UsbOpen(r.why);
     if (open) {
@@ -1089,100 +1192,14 @@ void ScanUsbDrive() {
         } else {
             r.speed = Platform::UsbMeasured();
         }
-        // the game folders: a romfs.bin (a file, or a folder of parts), with its exefs/ beside it or in its folder on the card
-        // (copied there by hand), at the drive's root and a few folders down
-        std::vector<std::pair<std::string, int>> todo{{"", 0}};
-        std::vector<std::pair<std::string, bool>> found; // (the folder, and whether its exefs/ is there)
-        std::vector<std::pair<std::string, std::uint64_t>> files;
-        const auto is_container = [](const std::string& name) {
-            const std::string end = name.size() > 4 ? LowerCase(name.substr(name.size() - 4)) : std::string{};
-            return name[0] != '.' && (end == ".nup" || end == ".nsp" || end == ".xci");
-        };
-        while (!todo.empty() && found.size() < 300 && !g_usb_cancel) {
-            const auto [dir, depth] = todo.back();
-            todo.pop_back();
-            const std::vector<Platform::UsbEntry> list = list_of(dir.empty() ? "/" : dir);
-            bool exefs = false, romfs = false;
-            for (const Platform::UsbEntry& e : list) {
-                exefs = exefs || (e.folder && e.name == "exefs");
-                romfs = romfs || e.name == "romfs.bin";
-            }
-            if (romfs && !dir.empty()) {
-                found.push_back({dir, exefs});
-                continue;
-            }
-            for (const Platform::UsbEntry& e : list) {
-                // (one in parts is a folder of its name, with 00, 01... in it: read as one file, as a romfs.bin in parts is)
-                if (files.size() < 300 && !e.name.empty() && is_container(e.name)) {
-                    const std::string at = dir + "/" + e.name;
-                    const std::uint64_t size = !e.folder ? e.size : pc ? Platform::PcImageSize(at) : Platform::UsbImageSize(at);
-                    if (size) {
-                        files.push_back({(pc ? "net:" : "usb:") + at, size});
-                    }
-                }
-            }
-            if (depth < 4) {
-                for (const Platform::UsbEntry& e : list) {
-                    if (e.folder && is_container(e.name.empty() ? std::string{"."} : e.name)) {
-                        continue;
-                    }
-                    if (e.folder && !e.name.empty() && e.name[0] != '.' && e.name != "System Volume Information") {
-                        todo.push_back({dir + "/" + e.name, depth + 1});
-                    }
-                }
-            }
-        }
-        std::set<std::string> names;
-        for (const auto& [dir, code_there] : found) {
-            if (g_usb_cancel) {
-                break;
-            }
-            // its folder on the card: the drive's folder's name (another of the same name gets the one above it too)
-            std::string name = FolderNameFor(dir.substr(dir.rfind('/') + 1), "game");
-            if (names.count(name)) {
-                const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
-                name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
-            }
-            names.insert(name);
-            const std::string home = std::string{pc ? kPcGames : kUsbGames} + "/" + name;
-            MakeFolders(home + "/exefs");
-            // what the shelf shows of it, copied once: its program's header (its id and kind), its name, its icon
-            std::string why;
-            for (const char* file : {"/exefs/main.npdm", "/info.txt", "/control.nacp", "/icon.jpg", "/icon.png"}) {
-                const std::string at = dir + file;
-                const std::string folder = at.substr(0, at.rfind('/'));
-                bool there = false;
-                std::uint64_t size = 0;
-                for (const Platform::UsbEntry& e : list_of(folder)) {
-                    if (!e.folder && "/" + e.name == at.substr(at.rfind('/'))) {
-                        there = true, size = e.size;
-                    }
-                }
-                struct stat st;
-                const bool have = stat(OnCard(home + file).c_str(), &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size;
-                if (there && !have) {
-                    if (pc) {
-                        Platform::PcCopy(at, home + file, why);
-                    } else {
-                        Platform::UsbCopy(at, home + file, why);
-                    }
-                }
-            }
-            r.found.push_back({dir, home, code_there,
-                               pc ? Platform::PcImageSize(dir + "/romfs.bin") : Platform::UsbImageSize(dir + "/romfs.bin")});
-        }
-        if (!files.empty() && !g_usb_cancel) {
-            r.files = RemoteFiles(files);
-            CardGames(r.files);
-            NspFacts(r.files);
-        }
+        WalkRemote(pc, {std::string{}}, r, g_usb_cancel, {});
         if (r.found.empty() && r.files.empty() && !g_usb_cancel) {
             r.why = "no games on it (.nup, .nsp and .xci files, or folders with a romfs.bin and its exefs/)";
         }
         if (pc) {
             // how fast the PC serves, read as a game reads: of the first game's image
-            if (!g_usb_cancel && (!r.found.empty() || !files.empty())) {
-                r.speed.row = Platform::PcMeasure(!r.found.empty() ? r.found.front().dir + "/romfs.bin" : files.front().first.substr(4));
+            if (!g_usb_cancel && (!r.found.empty() || !r.files.empty())) {
+                r.speed.row = Platform::PcMeasure(!r.found.empty() ? r.found.front().dir + "/romfs.bin" : r.files.front().File().substr(4));
             }
             Platform::PcClose(); // (a start connects again for the game's code; HEN makes its own connection for the image)
         }
@@ -1193,6 +1210,9 @@ void ScanUsbDrive() {
 } // namespace
 
 void App::StartUsbScan() {
+    if (view_scanning && (view_job_parts & 6)) {
+        StopViewScan(); // (one reader of the drive or the PC at a time: the view's own folders are read again after)
+    }
     if (usb_scanning) {
         // (the one running is of a drive or a choice that changed: once more as it ends)
         usb_stale = true;
@@ -1272,17 +1292,18 @@ void App::PollUsbScan() {
     }
 }
 
-/// The drive's games as its thread found them, each read again from its small folder on the card.
-std::vector<Game> App::UsbGames() const {
+namespace {
+/// A drive's or a PC's games as a thread found them, each read again from its small folder on the card.
+std::vector<Game> RemoteGames(const std::vector<UsbFound>& found, const std::vector<Game>& files, bool pc, const std::string& host) {
     std::vector<Game> out;
-    for (const UsbFound& f : usb_found) {
+    for (const UsbFound& f : found) {
         Game game = FolderGame(f.home);
         game.usb_image = "usb:" + f.dir + "/romfs.bin";
         game.usb_code = f.code ? f.dir + "/exefs" : std::string{};
         game.size = f.size;
-        const std::string where = source_pc ? "the PC" : "the USB drive";
-        if (source_pc) {
-            game.net_host = pc_found;
+        const std::string where = pc ? "the PC" : "the USB drive";
+        if (pc) {
+            game.net_host = host;
         }
         game.note = "On " + where + " (" + f.dir + ")";
         if (!game.size && game.error.empty()) {
@@ -1295,11 +1316,11 @@ std::vector<Game> App::UsbGames() const {
         game.loader_folder = game.size != 0 && (f.code || Exists(f.home + "/exefs/main"));
         out.push_back(std::move(game));
     }
-    for (Game game : usb_files) {
-        if (source_pc) {
-            game.net_host = pc_found;
+    for (Game game : files) {
+        if (pc) {
+            game.net_host = host;
         }
-        game.note += (game.note.empty() ? "On " : ", on ") + std::string{source_pc ? "the PC" : "the USB drive"} + " (" +
+        game.note += (game.note.empty() ? "On " : ", on ") + std::string{pc ? "the PC" : "the USB drive"} + " (" +
                      game.File().substr(4) + ")";
         if (game.kind == 4 && game.error.empty()) {
             game.error = "a 32-bit game: only LayeredFS runs it, from the SD card";
@@ -1308,6 +1329,314 @@ std::vector<Game> App::UsbGames() const {
     }
     std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) { return LowerCase(a.title) < LowerCase(b.title); });
     return out;
+}
+} // namespace
+
+std::vector<Game> App::UsbGames() const {
+    return RemoteGames(usb_found, usb_files, source_pc, pc_found);
+}
+
+// ---------------------------------------------------------------------------------------------
+// A view's own folders (Settings > Views: a view's "Folders of games"), read as the view opens
+//
+// On a thread of their own, as the drive's: the SD card's first, then the USB drive's, then the PC's; what each gives is
+// listed as it comes (PollViewScan). One reader of the drive or the PC at a time: this thread doesn't start while the
+// menu's own source is being read (usb_scanning), and that reading stops this one first.
+
+namespace {
+struct ViewJob {
+    std::vector<std::pair<std::string, std::string>> from; // (where, folder)
+    int parts{};
+    std::string source;
+    std::vector<Plugins::Plugin> plugins;
+    std::string pc_host;
+    bool usb_on{}, pc_on{};
+};
+struct ViewNews {
+    std::vector<Game> found;
+    std::string line;
+    std::vector<std::string> why;
+    int failed{};
+};
+std::thread g_view_thread;
+std::atomic<bool> g_view_done{false}, g_view_cancel{false};
+std::mutex g_view_mutex;
+ViewNews g_view_news; // (the thread's, under g_view_mutex)
+
+void ScanViewFolders(ViewJob job) {
+    const auto tell = [](const std::string& line) {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        g_view_news.line = line;
+    };
+    const auto give = [](std::vector<Game>& found) {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        g_view_news.found.insert(g_view_news.found.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
+    };
+    const auto fail = [](int part, const std::string& why) {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        g_view_news.failed |= part;
+        g_view_news.why.push_back(why);
+    };
+    const std::string& s = job.source;
+    const bool any = s == "all" || s == "picks";
+    const bool games = any || s == "games" || s == "switch2" || s == "switch1";
+    const bool homebrew = any || s == "homebrew";
+    const bool plugged = any || s == "plugins" || s.rfind("plugin:", 0) == 0;
+    int total = 0, n = 0;
+    for (const auto& [where, path] : job.from) {
+        total += (job.parts & (where == "pc" ? 4 : where == "usb" ? 2 : 1)) != 0;
+    }
+    const auto count = [&] { return "  (" + std::to_string(++n) + " of " + std::to_string(total) + ")"; };
+    // the SD card's
+    if (job.parts & 1) {
+        for (const auto& [where, path] : job.from) {
+            if (where != "sd" || g_view_cancel) {
+                continue;
+            }
+            tell("Reading the SD card: " + path + count());
+            struct stat st {};
+            if (stat(OnCard(path).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+                fail(1, "SD card: " + path + " isn't there");
+                continue;
+            }
+            std::vector<Game> found;
+            if (games) {
+                found = ScanGames(path);
+                CardGames(found);
+                NspFacts(found);
+            }
+            if (homebrew) {
+                std::vector<Game> nros = ScanHomebrewIn(path);
+                found.insert(found.end(), std::make_move_iterator(nros.begin()), std::make_move_iterator(nros.end()));
+            }
+            if (plugged) {
+                for (const Plugins::Plugin& p : job.plugins) {
+                    if (s.rfind("plugin:", 0) == 0 && s.substr(7) != p.id) {
+                        continue;
+                    }
+                    std::vector<Game> theirs = Plugins::ScanFolders(p, {path}, p.depth);
+                    found.insert(found.end(), std::make_move_iterator(theirs.begin()), std::make_move_iterator(theirs.end()));
+                }
+            }
+            give(found);
+        }
+    }
+    // a USB drive's, then a PC's
+    for (const bool pc : {false, true}) {
+        const int part = pc ? 4 : 2;
+        if (!(job.parts & part) || g_view_cancel) {
+            continue;
+        }
+        std::vector<std::string> roots;
+        for (const auto& [where, path] : job.from) {
+            if (where == (pc ? "pc" : "usb")) {
+                roots.push_back(path == "/" ? std::string{} : path);
+            }
+        }
+        if (roots.empty()) {
+            continue;
+        }
+        const std::string name = pc ? "PC" : "USB drive";
+        if (!(pc ? job.pc_on : job.usb_on)) {
+            fail(part, name + ": turned off in Settings > USB drive and PC");
+            continue;
+        }
+        if (!games) {
+            fail(part, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
+            continue;
+        }
+        tell(pc ? "Looking for the PC..." : "Opening the USB drive...");
+        UsbScanResult r;
+        r.host = job.pc_host;
+        std::string why;
+        const bool open = pc ? (!r.host.empty() || Platform::PcFind(r.host, why)) && Platform::PcOpen(r.host, why) : Platform::UsbOpen(why);
+        if (!open) {
+            fail(part, name + ": " + (why.empty() ? std::string{"not found"} : why));
+            continue;
+        }
+        WalkRemote(pc, roots, r, g_view_cancel, [&](const std::string& root) {
+            tell((pc ? "Reading the PC: " : "Reading the USB drive: ") + (root.empty() ? std::string{"/"} : root) + count());
+        });
+        std::vector<Game> found = RemoteGames(r.found, r.files, pc, r.host);
+        give(found);
+        if (pc) {
+            Platform::PcClose(); // (as the menu's own reading does: a start connects again)
+        }
+    }
+    g_view_done = true;
+}
+
+void SetRemoteReader() {
+    Nup::SetRemote([](const std::string& path, std::uint64_t& size) {
+        return path[0] == 'n' ? Platform::PcReader(path.substr(4), size) : Platform::UsbReader(path.substr(4), size);
+    });
+}
+} // namespace
+
+std::string App::ViewFromKey(const ViewDef& v) const {
+    std::string key = v.source;
+    for (const ViewDef::From& f : v.from) {
+        key += "|" + f.where + ":" + f.path;
+    }
+    return key;
+}
+
+bool App::ViewUses(const char* where) const {
+    if (views.empty() || view >= static_cast<int>(views.size()) || views[view].source == "installed") {
+        return false;
+    }
+    for (const ViewDef::From& f : views[view].from) {
+        if (f.where == where) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::StartViewScan(int parts) {
+    if (views.empty()) {
+        return;
+    }
+    const ViewDef& v = views[view];
+    StopViewScan();
+    if (parts == 7) {
+        view_games.clear(); // (all of it read again)
+        view_failed = 0;
+    }
+    view_failed &= ~parts;
+    view_games_for = ViewFromKey(v);
+    int need = 0;
+    for (const ViewDef::From& f : v.from) {
+        need |= f.where == "pc" ? 4 : f.where == "usb" ? 2 : 1;
+    }
+    parts &= need;
+    if (parts == 0) {
+        return;
+    }
+    if ((parts & 6) && usb_scanning) {
+        view_pending = true; // (after the menu's own source is read: one reader of the drive or the PC at a time)
+        view_pending_parts = parts;
+        return;
+    }
+    ViewJob job;
+    for (const ViewDef::From& f : v.from) {
+        job.from.push_back({f.where, f.path});
+    }
+    job.parts = parts;
+    job.source = v.source;
+    job.plugins = plugins;
+    job.pc_host = !pc_found.empty() ? pc_found : pc_host;
+    job.usb_on = use_usb;
+    job.pc_on = use_net;
+    {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        g_view_news = {};
+    }
+    if (parts & 6) {
+        SetRemoteReader();
+    }
+    g_view_done = false;
+    g_view_cancel = false;
+    view_scanning = true;
+    view_job_parts = parts;
+    view_line = "Reading this view's folders...";
+    g_view_thread = std::thread{ScanViewFolders, std::move(job)};
+}
+
+void App::StopViewScan() {
+    view_pending = false;
+    if (!view_scanning) {
+        return;
+    }
+    g_view_cancel = true;
+    g_view_thread.join(); // (it ends at its next step)
+    view_scanning = false;
+    view_line.clear();
+    view_games_for.clear(); // (read in part: read again when the view is built)
+}
+
+void App::PollViewScan(float dt) {
+    if (view_pending && !usb_scanning && !view_scanning) {
+        view_pending = false;
+        StartViewScan(view_pending_parts);
+        return;
+    }
+    if (!view_scanning) {
+        // (a PC that didn't answer, tried again now and then while its view is open; a USB drive put in is heard by usb:hs)
+        if ((view_failed & 4) && mode == Mode::Shelf && !usb_scanning && (view_retry -= dt) <= 0.0f) {
+            view_retry = 15.0f;
+            StartViewScan(4);
+        }
+        return;
+    }
+    ViewNews news;
+    {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        news.found.swap(g_view_news.found);
+        news.why.swap(g_view_news.why);
+        news.line = g_view_news.line;
+        news.failed = g_view_news.failed;
+        g_view_news.failed = 0;
+    }
+    if (!news.line.empty()) {
+        view_line = news.line;
+    }
+    view_failed |= news.failed;
+    if (!news.why.empty()) {
+        Notice(news.why.back(), true);
+    }
+    bool more = false;
+    for (Game& g : news.found) {
+        if (std::none_of(view_games.begin(), view_games.end(), [&](const Game& h) { return h.path == g.path; })) {
+            if (!g.id.empty()) {
+                g.slot = Value(ReadSettings(g.Folder() + "/game.cfg"), "save");
+            }
+            view_games.push_back(std::move(g));
+            more = true;
+        }
+    }
+    const bool done = g_view_done;
+    if (done) {
+        g_view_thread.join();
+        view_scanning = false;
+        view_line.clear();
+        view_retry = 15.0f;
+    }
+    if (more) {
+        std::stable_sort(view_games.begin(), view_games.end(), [](const Game& a, const Game& b) {
+            const std::string x = LowerCase(a.title), y = LowerCase(b.title);
+            return x != y ? x < y : a.path < b.path;
+        });
+        // (the shelf of the view whose they are: listed as they come, the game selected kept)
+        if (!views.empty() && view_games_for == ViewFromKey(views[view]) && !media_on) {
+            BuildView(Selected() ? Selected()->path : std::string{});
+        }
+    }
+    if (done && !views.empty() && view_games_for == ViewFromKey(views[view]) && view_failed == 0 && mode == Mode::Shelf) {
+        Notice(views[view].name + ": " + Count(games.size(), "item", "items"));
+    }
+}
+
+void App::DrawLoadingLine(Canvas& c) {
+    const std::string text = view_scanning ? view_line
+                             : usb_scanning ? std::string{source_pc ? "Looking for the PC's games..." : "Reading the USB drive..."}
+                                            : std::string{};
+    if (text.empty()) {
+        return;
+    }
+    // (a line along the top that runs while it reads, and what it is reading)
+    const int W = c.Width();
+    const float t = std::fmod(time * 0.7f, 1.0f);
+    const int bw = W / 4, bx = static_cast<int>((W + bw) * t) - bw;
+    c.FillRect(0, 0, W, 4, WithAlpha(kColAccent, 0x50));
+    const int x0 = std::max(0, bx), x1 = std::min(W, bx + bw);
+    if (x1 > x0) {
+        c.FillRect(x0, 0, x1 - x0, 4, kColAccent);
+    }
+    const std::string shown = font.Truncate(text, 16, W / 2);
+    const int tw = font.Measure(shown, 16);
+    c.FillRoundRect(12, 10, tw + 28, 28, 14, WithAlpha(kColBg, 0xE0));
+    font.Draw(c, 26, 30, shown, 16, kColTextDim);
 }
 
 bool App::SourceLayered(int which) const {
@@ -1325,6 +1654,9 @@ void App::SetSource(int which, int step) {
     }
     if (which == Source()) {
         return;
+    }
+    if (view_scanning && (view_job_parts & 6)) {
+        StopViewScan(); // (the drive may be let go below)
     }
     const bool was_usb = source_usb;
     source_usb = which == 1;
@@ -1399,6 +1731,7 @@ void App::LoadViews() {
                 v.name = field[1];
                 v.source = field[2];
                 v.style = field.size() >= 4 ? field[3] : std::string{};
+                v.hidden = field.size() >= 5 && field[4] == "hidden";
                 views.push_back(std::move(v));
             } else if (views.empty()) {
                 continue;
@@ -1406,6 +1739,9 @@ void App::LoadViews() {
                 views.back().picks.push_back(field[1]);
             } else if (field[0] == "folder" && field.size() >= 2) {
                 views.back().folders.push_back({field[1], {}, field.size() >= 3 ? field[2] : std::string{}});
+            } else if (field[0] == "from" && field.size() >= 3 && views.back().from.size() < kMaxViewFrom && !field[2].empty()) {
+                const std::string where = field[1] == "usb" || field[1] == "pc" ? field[1] : std::string{"sd"};
+                views.back().from.push_back({where, field[2]});
             } else if (field[0] == "in" && field.size() >= 2 && !views.back().folders.empty()) {
                 views.back().folders.back().members.push_back(field[1]);
             }
@@ -1413,13 +1749,13 @@ void App::LoadViews() {
         std::fclose(f);
     }
     if (views.empty()) {
-        views = {{"All games", "games", {}, {}, {}}, {"Switch 2", "switch2", {}, {}, {}}, {"Switch 1", "switch1", {}, {}, {}},
-                 {"Homebrew", "homebrew", {}, {}, {}}, {"Installed", "installed", {}, {}, {}}, {"Everything", "all", {}, {}, {}}};
+        views = {{"All games", "games", {}, {}, {}, false, {}}, {"Switch 2", "switch2", {}, {}, {}, false, {}}, {"Switch 1", "switch1", {}, {}, {}, false, {}},
+                 {"Homebrew", "homebrew", {}, {}, {}, false, {}}, {"Installed", "installed", {}, {}, {}, false, {}}, {"Everything", "all", {}, {}, {}, false, {}}};
     }
     // (views kept from before installed titles were shown: theirs is added once, at the end)
     if (std::none_of(views.begin(), views.end(), [](const ViewDef& v) { return v.source == "installed"; }) &&
         Value(ReadSettings(kMenuCfg), "installed_view") != "added") {
-        views.push_back({"Installed", "installed", {}, {}, {}});
+        views.push_back({"Installed", "installed", {}, {}, {}, false, {}});
         Settings cfg = ReadSettings(kMenuCfg);
         cfg["installed_view"] = "added";
         WriteSettings(kMenuCfg, cfg);
@@ -1435,10 +1771,18 @@ void App::SaveViews() {
         Notice("Could not write views to the SD card", true);
         return;
     }
-    std::fprintf(f, "# nx2-flow's views: view<tab>name<tab>source (games, switch2, switch1, homebrew, all, picks, plugins, plugin:<id>)[<tab>style],\n"
-                    "# then pick<tab>path lines (picks), and folder<tab>name[<tab>colour] lines each followed by in<tab>path lines.\n");
+    std::fprintf(f, "# nx2-flow's views: view<tab>name<tab>source (games, switch2, switch1, homebrew, all, picks, plugins, plugin:<id>)[<tab>style[<tab>hidden]],\n"
+                    "# then from<tab>sd|usb|pc<tab>folder lines (its own folders of games, up to 10), pick<tab>path lines (picks), and\n"
+                    "# folder<tab>name[<tab>colour] lines each followed by in<tab>path lines.\n");
     for (const ViewDef& v : views) {
-        std::fprintf(f, "view\t%s\t%s%s%s\n", v.name.c_str(), v.source.c_str(), v.style.empty() ? "" : "\t", v.style.c_str());
+        std::fprintf(f, "view\t%s\t%s", v.name.c_str(), v.source.c_str());
+        if (!v.style.empty() || v.hidden) {
+            std::fprintf(f, "\t%s", v.style.c_str());
+        }
+        std::fprintf(f, "%s\n", v.hidden ? "\thidden" : "");
+        for (const ViewDef::From& fr : v.from) {
+            std::fprintf(f, "from\t%s\t%s\n", fr.where.c_str(), fr.path.c_str());
+        }
         for (const std::string& p : v.picks) {
             std::fprintf(f, "pick\t%s\n", p.c_str());
         }
@@ -1473,6 +1817,12 @@ void App::BuildView(const std::string& keep) {
         games = library;
     } else {
         const ViewDef& v = views[view];
+        // (a view with folders of its own: their games, read by a thread as it opens and listed as they are found)
+        const bool own = !v.from.empty() && v.source != "installed";
+        if (own && view_games_for != ViewFromKey(v)) {
+            StartViewScan(7);
+        }
+        const std::vector<Game>& pool = own ? view_games : library;
         const auto shown = [&](const Game& g) {
             if (v.source == "games") {
                 return g.IsGame();
@@ -1507,7 +1857,7 @@ void App::BuildView(const std::string& keep) {
         if (folders && !open_group.empty()) {
             for (const ViewDef::Folder& fo : v.folders) {
                 if (fo.name == open_group) {
-                    for (const Game& g : library) {
+                    for (const Game& g : pool) {
                         if (std::find(fo.members.begin(), fo.members.end(), g.path) != fo.members.end()) {
                             games.push_back(g);
                         }
@@ -1530,7 +1880,7 @@ void App::BuildView(const std::string& keep) {
                     inside.insert(fo.members.begin(), fo.members.end());
                 }
             }
-            for (const Game& g : library) {
+            for (const Game& g : pool) {
                 if (shown(g) && !inside.count(g.path)) {
                     games.push_back(g);
                 }
@@ -1555,7 +1905,17 @@ void App::StepView(int dir) {
         return;
     }
     const int n = static_cast<int>(views.size());
-    view = ((view + dir) % n + n) % n;
+    int next = view;
+    for (int k = 0; k < n; ++k) {
+        next = ((next + dir) % n + n) % n;
+        if (!views[next].hidden) {
+            break; // (a hidden one is passed over)
+        }
+    }
+    if (next == view || views[next].hidden) {
+        return;
+    }
+    view = next;
     open_group.clear();
     BuildView();
     if (!views[view].style.empty()) {
@@ -1759,6 +2119,7 @@ Request App::UpdateInner(const Input& in, float dt) {
         Notice(Covers::Status());
     }
     PollUsbScan();
+    PollViewScan(dt);
     if (!copy_to.empty()) {
         FinishCopy(); // (the frame that says "copying" has been shown)
         return {};
@@ -1798,14 +2159,19 @@ Request App::UpdateInner(const Input& in, float dt) {
         }
         return UpdateAsk(in);
     }
-    if (source_usb && !usb_scanning && mode == Mode::Shelf && (usb_watch -= dt) <= 0.0f) {
+    if ((source_usb || ViewUses("usb")) && !usb_scanning && !view_scanning && mode == Mode::Shelf && (usb_watch -= dt) <= 0.0f) {
         usb_watch = 0.5f;
         if (Platform::UsbChanged()) {
             Platform::UsbClose();
-            usb_found.clear();
-            usb_speed = {};
-            Rescan();
-            StartUsbScan();
+            view_games_for.clear(); // (the open view's own folders read again too)
+            if (source_usb) {
+                usb_found.clear();
+                usb_speed = {};
+                Rescan();
+                StartUsbScan();
+            } else {
+                BuildView(Selected() ? Selected()->path : std::string{});
+            }
             return {};
         }
     }
@@ -1874,6 +2240,12 @@ Request App::UpdateInner(const Input& in, float dt) {
         break;
     case Mode::Views:
         UpdateViews(in);
+        break;
+    case Mode::ViewEdit:
+        UpdateViewEdit(in);
+        break;
+    case Mode::Layouts:
+        UpdateLayouts(in);
         break;
     case Mode::Place:
         UpdatePlace(in);
@@ -2886,6 +3258,7 @@ void App::DoLayeredStart() {
     layered_pending = false;
     if (!layered_start.usb_image.empty()) {
         StopUsbScan(); // (the start itself opens the drive, on this thread)
+        StopViewScan();
     }
     std::string said;
     if (enlarge_pending) {
@@ -5738,8 +6111,14 @@ std::vector<App::Row> App::SettingsRows() {
     rows.push_back({"Renderer", renderer_name + (gpu_now ? " (GPU)" : " (Software)"), renderer_help, true});
     rows.push_back({"Show frame rate", show_fps ? "On" : "Off", "", true});
     rows.push_back({"Endless shelf", endless ? "On" : "Off", "Wrap around when scrolling past the end of horizontal shelves.", true});
-    rows.push_back({"Views and folders", views.empty() ? std::string{"-"} : views[view].name,
-                    "Manage library filters and grid folders.", false});
+    {
+        Row manage{"Views: games, folders and layouts", "",
+                   "Which views L-Stick goes through, what each shows, the folders of the SD card, a USB drive or a PC its games are "
+                   "read from, and its layout. Now: " + (views.empty() ? std::string{"-"} : views[view].name) + ".",
+                   false};
+        manage.primary = true;
+        rows.push_back(std::move(manage));
+    }
     rows.push_back({"Back up a game card", "A", "Dump the inserted game card to .xci or an unpacked LayeredFS folder. Only for the console that owns the card.", false});
     static const char* const kLevelNames[] = {"Off", "Low", "Medium", "High"};
     const std::string sound_help = sound_why.empty() ? std::string{} : " " + sound_why;
@@ -6652,12 +7031,21 @@ void App::Draw(Canvas& c) {
         case Mode::Views:
             DrawViews(c);
             break;
+        case Mode::ViewEdit:
+            DrawViewEdit(c);
+            break;
+        case Mode::Layouts:
+            DrawLayouts(c);
+            break;
         case Mode::Place:
             DrawPlace(c);
             break;
         default:
             break;
         }
+    }
+    if (mode == Mode::Shelf && (view_scanning || usb_scanning)) {
+        DrawLoadingLine(c);
     }
     if (ask != Ask::None) {
         DrawAsk(c);
@@ -6831,10 +7219,11 @@ void App::DrawShelfScreen(Canvas& c) {
     const int bar_y = H - 22 - radius;
     if (count == 0) {
         const bool all_games = views.empty() || (views[view].source == "games" && open_group.empty());
-        const char* heading = usb_scanning ? (source_pc ? "Looking for the PC's games..." : "Reading the USB drive...")
+        const char* heading = view_scanning ? "Reading this view's folders..."
+                              : usb_scanning ? (source_pc ? "Looking for the PC's games..." : "Reading the USB drive...")
                               : all_games  ? "No games found"
                                            : "Nothing in this view";
-        const std::string sub = usb_scanning ? std::string{}
+        const std::string sub = view_scanning || usb_scanning ? std::string{}
                                 : !all_games ? std::string{"Press L-Stick to switch views."}
                                 : source_pc  ? (!usb_why.empty() ? "PC: " + usb_why
                                                                  : std::string{"Serve NSP, XCI or NUP files, or unpacked game folders, from the Companion App, or change Settings > Games from."})
@@ -7944,16 +8333,16 @@ void App::UpdateViews(const Input& in) {
             }
         }
         if (in.a) {
+            OpenViewEdit(k);
+            return;
+        }
+        if (in.y) {
+            // (shown now, as before the manager: the view in use)
             view = k;
             open_group.clear();
             BuildView();
             settings_changed = true;
             Notice("View: " + v.name + " (" + Count(games.size(), "item", "items") + ")");
-        }
-        if (in.y) {
-            // (this view's own style: the one in use now, or none again)
-            v.style = v.style.empty() && !styles.empty() ? CurStyle().id : std::string{};
-            Notice(v.style.empty() ? "Pinned style cleared" : "Pinned style: " + CurStyle().name);
         }
         if (in.x && nv > 1) {
             views.erase(views.begin() + k);
@@ -7964,9 +8353,10 @@ void App::UpdateViews(const Input& in) {
         }
     } else if (k == nv && in.a) {
         std::string name;
-        if (Platform::AskText("New view name", "", name)) {
-            views.push_back({name, "picks", {}, {}, {}});
-            Notice("View \"" + name + "\" created");
+        if (Platform::AskText("New view name", "", name) && !name.empty()) {
+            views.push_back({name, "games", {}, {}, {}, false, {}});
+            OpenViewEdit(static_cast<int>(views.size()) - 1);
+            return;
         }
     } else if (k > nv && k <= nv + nf && !views.empty()) {
         if (in.left || in.right) {
@@ -8015,14 +8405,22 @@ void App::DrawViews(Canvas& c) {
     std::vector<Row> rows;
     for (std::size_t k = 0; k < views.size(); ++k) {
         Row r;
-        r.label = views[k].name;
-        r.value = SourceName(views[k].source, plugins);
+        const ViewDef& v = views[k];
+        r.label = v.name;
+        r.value = SourceName(v.source, plugins) + (v.from.empty() ? "" : ", " + Count(v.from.size(), "folder", "folders")) +
+                  (v.hidden ? " (hidden)" : "");
         r.arrows = true;
         r.check = static_cast<int>(k) == view;
-        r.help = views[k].style.empty() ? std::string{} : "Pinned style: " + views[k].style;
+        std::string style_name = "the menu's";
+        for (const Style& st : styles) {
+            if (st.id == v.style) {
+                style_name = st.name;
+            }
+        }
+        r.help = "A: its page (what it shows, its folders, its layout: " + style_name + "). Y: shown now.";
         rows.push_back(std::move(r));
     }
-    rows.push_back({"New view", "A", "Create a custom view and add items from their Options menu."});
+    rows.push_back({"New view", "A", "A view of its own: what it shows, from folders of its own (the SD card, a USB drive, a PC), in its own layout."});
     if (!views.empty()) {
         for (const ViewDef::Folder& fo : views[view].folders) {
             std::string color_name = fo.color.empty() ? kFolderColors[0].name : fo.color;
@@ -8042,7 +8440,419 @@ void App::DrawViews(Canvas& c) {
     if (views_cursor < static_cast<int>(rows.size())) {
         DrawHelp(c, x + 34, y + 76 + kVisible * (kRowH + kRowGap) + 14, w - 68, rows[views_cursor].help);
     }
-    DrawHints(c, {{"A", "Open"}, {"< >", "Filter"}, {"Y", "Pin style"}, {"X", "Delete"}, {"B", "Back"}});
+    DrawHints(c, {{"A", "Edit"}, {"< >", "Shows"}, {"Y", "Show now"}, {"X", "Delete"}, {"B", "Back"}});
+}
+
+namespace {
+constexpr int kVeName = 0, kVeShows = 1, kVeHidden = 2, kVeLayout = 3, kVeFrom = 100, kVeAddFrom = 200, kVeOpen = 201, kVeDelete = 202;
+
+std::string WhereName(const std::string& where) {
+    return where == "usb" ? "USB drive" : where == "pc" ? "PC" : "SD card";
+}
+
+std::string CleanFolder(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    if (path.rfind("sdmc:", 0) == 0) {
+        path = path.substr(5);
+    }
+    if (path.empty() || path[0] != '/') {
+        path = "/" + path;
+    }
+    while (path.size() > 1 && path.back() == '/') {
+        path.pop_back();
+    }
+    return path;
+}
+} // namespace
+
+void App::OpenViewEdit(int k) {
+    if (k < 0 || k >= static_cast<int>(views.size())) {
+        return;
+    }
+    view_edit = k;
+    view_edit_cursor = 0;
+    mode = Mode::ViewEdit;
+}
+
+std::vector<App::Row> App::ViewEditRows() const {
+    std::vector<Row> rows;
+    const ViewDef& v = views[static_cast<std::size_t>(view_edit)];
+    const auto add = [&](int id, Row r) {
+        r.id = id;
+        rows.push_back(std::move(r));
+    };
+    add(kVeName, {"Name", v.name, "A: renamed.", false});
+    add(kVeShows, {"Shows", SourceName(v.source, plugins),
+                   "What of its games it shows: all games, Switch 2's, Switch 1's, homebrew programs, a plugin's games, picks of yours "
+                   "(a game's options, Views and folders)...",
+                   true});
+    add(kVeHidden, {"In L-Stick's views", v.hidden ? "Hidden" : "Shown",
+                    "Hidden: L-Stick passes it over; it stays here, to show again or to open from here.", true});
+    std::string style_name = "The menu's";
+    for (const Style& st : styles) {
+        if (st.id == v.style) {
+            style_name = st.name;
+        }
+    }
+    add(kVeLayout, {"Layout", style_name, "A: chosen from a miniature of each. The menu's: the one in use stays as it opens.", true});
+    for (std::size_t k = 0; k < v.from.size(); ++k) {
+        const ViewDef::From& f = v.from[k];
+        std::string help = "Left and right: the SD card, a USB drive or a PC (the companion app serves its folders). A: its folder. X: "
+                           "taken off.";
+        if (f.where == "usb" && !use_usb) {
+            help += " USB drives are turned off: Settings > USB drive and PC.";
+        } else if (f.where == "pc" && !use_net) {
+            help += " The PC is turned off: Settings > USB drive and PC.";
+        }
+        if (v.source != "games" && v.source != "switch2" && v.source != "switch1" && v.source != "all" && v.source != "picks" &&
+            f.where != "sd") {
+            help += " Only the menu's own games are read from a USB drive or a PC for now.";
+        }
+        add(kVeFrom + static_cast<int>(k), {"Folder of games " + std::to_string(k + 1), WhereName(f.where) + ": " + f.path, help, true});
+    }
+    if (v.from.size() < static_cast<std::size_t>(kMaxViewFrom)) {
+        add(kVeAddFrom, {"Add a folder of games", "A",
+                         v.from.empty() ? std::string{"None yet: it shows the menu's own games (Settings > Games from). With folders "
+                                                      "of its own, it reads those as it opens: up to 10, of the SD card, a USB drive "
+                                                      "or a PC. Only what it reads is searched: a view of SD folders alone never "
+                                                      "waits for a drive or the network."}
+                                        : "Up to 10.",
+                         false});
+    }
+    Row open{"SHOW THIS VIEW", "", "Back to the shelf, with this view.", false};
+    open.primary = true;
+    add(kVeOpen, std::move(open));
+    if (views.size() > 1) {
+        add(kVeDelete, {"Delete this view", "A", "Its games stay where they are: only the view goes.", false});
+    }
+    return rows;
+}
+
+void App::UpdateViewEdit(const Input& in) {
+    if (view_edit < 0 || view_edit >= static_cast<int>(views.size())) {
+        mode = Mode::Views;
+        return;
+    }
+    ViewDef& v = views[static_cast<std::size_t>(view_edit)];
+    const std::vector<Row> rows = ViewEditRows();
+    const int count = static_cast<int>(rows.size());
+    const auto changed = [&] {
+        SaveViews();
+        if (view_edit == view) {
+            BuildView(Selected() ? Selected()->path : std::string{}); // (its own folders read again if they changed)
+        }
+    };
+    if (in.b) {
+        SaveViews();
+        views_cursor = view_edit;
+        mode = Mode::Views;
+        return;
+    }
+    if (in.up && view_edit_cursor > 0) {
+        --view_edit_cursor;
+    }
+    if (in.down && view_edit_cursor < count - 1) {
+        ++view_edit_cursor;
+    }
+    view_edit_cursor = std::clamp(view_edit_cursor, 0, count - 1);
+    const int id = rows[static_cast<std::size_t>(view_edit_cursor)].id;
+    const int dir = in.left ? -1 : in.right ? 1 : 0;
+    if (id == kVeName && in.a) {
+        std::string name;
+        if (Platform::AskText("View name", v.name, name) && !name.empty()) {
+            v.name = name;
+            SaveViews();
+        }
+    } else if (id == kVeShows && (dir || in.a)) {
+        const std::vector<std::string> sources = SourceList(plugins);
+        const int n = static_cast<int>(sources.size());
+        int at = 0;
+        for (int s = 0; s < n; ++s) {
+            if (v.source == sources[static_cast<std::size_t>(s)]) {
+                at = s;
+            }
+        }
+        v.source = sources[static_cast<std::size_t>((at + (dir < 0 ? n - 1 : 1)) % n)];
+        changed();
+    } else if (id == kVeHidden && (dir || in.a)) {
+        if (!v.hidden && std::count_if(views.begin(), views.end(), [](const ViewDef& o) { return !o.hidden; }) <= 1) {
+            Notice("One view at least stays shown", true);
+        } else {
+            v.hidden = !v.hidden;
+            SaveViews();
+        }
+    } else if (id == kVeLayout && in.a) {
+        OpenLayouts();
+    } else if (id == kVeLayout && dir) {
+        // (the menu's, then each style, round)
+        const int n = static_cast<int>(styles.size()) + 1;
+        int at = 0;
+        for (std::size_t k = 0; k < styles.size(); ++k) {
+            if (styles[k].id == v.style) {
+                at = static_cast<int>(k) + 1;
+            }
+        }
+        at = (at + (dir < 0 ? n - 1 : 1)) % n;
+        v.style = at == 0 ? std::string{} : styles[static_cast<std::size_t>(at - 1)].id;
+        SaveViews();
+    } else if (id >= kVeFrom && id < kVeFrom + kMaxViewFrom) {
+        ViewDef::From& f = v.from[static_cast<std::size_t>(id - kVeFrom)];
+        if (dir) {
+            static const char* const kWhere[] = {"sd", "usb", "pc"};
+            int at = f.where == "usb" ? 1 : f.where == "pc" ? 2 : 0;
+            f.where = kWhere[(at + (dir < 0 ? 2 : 1)) % 3];
+            changed();
+        } else if (in.a) {
+            std::string path;
+            if (Platform::AskText("Folder of games (" + WhereName(f.where) + ")", f.path, path) && !path.empty()) {
+                f.path = CleanFolder(path);
+                changed();
+            }
+        } else if (in.x) {
+            v.from.erase(v.from.begin() + (id - kVeFrom));
+            changed();
+        }
+    } else if (id == kVeAddFrom && in.a) {
+        std::string path;
+        if (Platform::AskText("Folder of games (SD card; left and right change it to a USB drive or a PC)", "/", path) && !path.empty()) {
+            v.from.push_back({"sd", CleanFolder(path)});
+            view_edit_cursor = std::min(view_edit_cursor, static_cast<int>(ViewEditRows().size()) - 1);
+            changed();
+        }
+    } else if (id == kVeOpen && in.a) {
+        SaveViews();
+        view = view_edit;
+        open_group.clear();
+        BuildView();
+        if (!v.style.empty()) {
+            for (std::size_t k = 0; k < styles.size(); ++k) {
+                if (styles[k].id == v.style) {
+                    UseStyle(static_cast<int>(k));
+                }
+            }
+        }
+        settings_changed = true;
+        mode = Mode::Shelf;
+        Notice("View: " + v.name + (view_scanning ? std::string{} : " (" + Count(games.size(), "item", "items") + ")"));
+    } else if (id == kVeDelete && in.a && views.size() > 1) {
+        views.erase(views.begin() + view_edit);
+        if (view >= view_edit && view > 0) {
+            --view;
+        }
+        view = std::min(view, static_cast<int>(views.size()) - 1);
+        views_cursor = std::min(view_edit, static_cast<int>(views.size()) - 1);
+        SaveViews();
+        BuildView();
+        mode = Mode::Views;
+        Notice("View deleted");
+    }
+}
+
+void App::DrawViewEdit(Canvas& c) {
+    if (view_edit < 0 || view_edit >= static_cast<int>(views.size())) {
+        return;
+    }
+    Dim(c);
+    const int W = c.Width();
+    const int w = 860, x = (W - w) / 2, y = 30, h = 598;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    font.Draw(c, x + 28, y + 46, font.Truncate("View: " + views[static_cast<std::size_t>(view_edit)].name, 26, w - 56), 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    const std::vector<Row> rows = ViewEditRows();
+    constexpr int kVisible = 7;
+    DrawRows(c, x + 28, y + 76, w - 56, rows, view_edit_cursor, kVisible);
+    if (view_edit_cursor < static_cast<int>(rows.size())) {
+        DrawHelp(c, x + 34, y + 76 + kVisible * (kRowH + kRowGap) + 14, w - 68, rows[static_cast<std::size_t>(view_edit_cursor)].help);
+    }
+    const int id = view_edit_cursor < static_cast<int>(rows.size()) ? rows[static_cast<std::size_t>(view_edit_cursor)].id : -1;
+    if (id >= kVeFrom && id < kVeFrom + kMaxViewFrom) {
+        DrawHints(c, {{"A", "Folder"}, {"< >", "SD, USB, PC"}, {"X", "Take off"}, {"B", "Back"}});
+    } else {
+        DrawHints(c, {{"A", "Choose"}, {"< >", "Change"}, {"B", "Back"}});
+    }
+}
+
+void App::OpenLayouts() {
+    layouts_cursor = 0;
+    const std::string& want = views[static_cast<std::size_t>(view_edit)].style;
+    for (std::size_t k = 0; k < styles.size(); ++k) {
+        if (styles[k].id == want) {
+            layouts_cursor = static_cast<int>(k) + 1;
+        }
+    }
+    mode = Mode::Layouts;
+}
+
+void App::UpdateLayouts(const Input& in) {
+    const int n = static_cast<int>(styles.size()) + 1; // (the menu's first)
+    constexpr int kColumns = 4;
+    if (in.b) {
+        mode = Mode::ViewEdit;
+        return;
+    }
+    if (in.left && layouts_cursor > 0) {
+        --layouts_cursor;
+    }
+    if (in.right && layouts_cursor < n - 1) {
+        ++layouts_cursor;
+    }
+    if (in.up && layouts_cursor >= kColumns) {
+        layouts_cursor -= kColumns;
+    }
+    if (in.down && layouts_cursor + kColumns < n) {
+        layouts_cursor += kColumns;
+    }
+    if (in.a) {
+        ViewDef& v = views[static_cast<std::size_t>(view_edit)];
+        if (layouts_cursor > 0 && !styles[static_cast<std::size_t>(layouts_cursor - 1)].problem.empty()) {
+            Notice("Cannot use style: " + styles[static_cast<std::size_t>(layouts_cursor - 1)].problem, true);
+            return;
+        }
+        v.style = layouts_cursor == 0 ? std::string{} : styles[static_cast<std::size_t>(layouts_cursor - 1)].id;
+        SaveViews();
+        if (view_edit == view && layouts_cursor > 0) {
+            UseStyle(layouts_cursor - 1);
+        }
+        mode = Mode::ViewEdit;
+    }
+}
+
+const SwitchFrontend::Ui::Image* App::LayoutThumb(int k, int& budget) {
+    if (k < 0 || k >= static_cast<int>(styles.size())) {
+        return nullptr;
+    }
+    Style& st = styles[static_cast<std::size_t>(k)];
+    if (const auto it = layout_thumbs.find(st.id); it != layout_thumbs.end()) {
+        return it->second.Empty() ? nullptr : &it->second;
+    }
+    if (budget <= 0) {
+        return nullptr;
+    }
+    --budget;
+    // (its background, and its layout.js's places for a dozen games drawn as plain covers: as the shelf would stand)
+    Canvas big;
+    big.Resize(1280, 720);
+    big.Clear(MakeColor(0x24, 0x26, 0x2A));
+    ShelfView shelf;
+    shelf.x = 0, shelf.y = 58, shelf.w = 1280, shelf.h = 720 - 58 - 164;
+    shelf.count = 14;
+    const auto color_of = [&](const char* name, u32 fallback) {
+        const auto it = st.colors.find(name);
+        return it != st.colors.end() ? it->second : fallback;
+    };
+    if (!DrawStyleBackground(big, st, 0.0f, ShelfFloorY(shelf))) {
+        // (a style with no background of its own: its colour, or its theme's)
+        big.Clear(color_of("background", st.theme == "light" ? MakeColor(0xEE, 0xEF, 0xF1) : MakeColor(0x1C, 0x1D, 0x20)));
+    }
+    std::vector<LayoutItem> items;
+    StyleScript js;
+    std::string error;
+    if (st.problem.empty() && js.Load(st, error)) {
+        LayoutInput in;
+        in.count = 14;
+        in.position = 3;
+        in.selected = 3;
+        in.x = shelf.x, in.y = shelf.y, in.w = shelf.w, in.h = shelf.h;
+        in.case_h = ShelfCaseHeight(shelf);
+        in.floor = ShelfFloorY(shelf);
+        in.columns = st.columns;
+        std::vector<int> slots;
+        if (st.arrange) {
+            for (int s = 0; s < st.arrange_columns * st.arrange_rows; ++s) {
+                slots.push_back(s < 14 ? s : -1);
+            }
+            in.slots = &slots;
+            in.selected_slot = 3;
+            in.page_columns = st.arrange_columns;
+            in.page_rows = st.arrange_rows;
+        }
+        js.Layout(in, items, error);
+    }
+    std::stable_sort(items.begin(), items.end(), [](const LayoutItem& a, const LayoutItem& b) { return a.z < b.z; });
+    const u32 accent = color_of("accent", kColAccent);
+    static const u32 kCovers[] = {MakeColor(0xD8, 0x4A, 0x3C), MakeColor(0x3C, 0x7E, 0xD8), MakeColor(0x4C, 0xB0, 0x5C),
+                                  MakeColor(0xE0, 0xA8, 0x30), MakeColor(0x8E, 0x5C, 0xC8), MakeColor(0x30, 0xB0, 0xB8)};
+    for (const LayoutItem& it : items) {
+        const float hh = it.h;
+        const float ww = hh * it.aspect * std::max(0.18f, std::abs(std::cos(it.yaw)));
+        const int x0 = static_cast<int>(it.x - ww / 2), y0 = static_cast<int>(it.y - hh / 2);
+        const int bw = std::max(2, static_cast<int>(ww)), bh = std::max(2, static_cast<int>(hh));
+        const int r = std::max(1, static_cast<int>(it.radius * hh));
+        if (it.empty || it.plate_pad > 0) {
+            const int pad = static_cast<int>(it.plate_pad > 0 ? it.plate_pad : 4);
+            big.FillRoundRect(x0 - pad, y0 - pad, bw + 2 * pad, bh + 2 * pad, r + pad,
+                              it.plate_top ? it.plate_top : WithAlpha(color_of("surface", MakeColor(0xFF, 0xFF, 0xFF)), 0x90));
+        }
+        if (it.empty) {
+            continue;
+        }
+        if (it.outline || (!st.arrange && it.place == 3)) {
+            big.FillRoundRect(x0 - 5, y0 - 5, bw + 10, bh + 10, r + 5, accent);
+        }
+        const int place = ((it.place % 6) + 6) % 6;
+        const u32 cover = MixColor(kCovers[place], MakeColor(0, 0, 0), std::clamp(it.shade, 0.0f, 0.8f));
+        big.FillRoundRect(x0, y0, bw, bh, r, cover);
+        big.FillRect(x0 + bw / 8, y0 + bh / 6, bw * 3 / 4, std::max(1, bh / 10), MixColor(cover, MakeColor(0xFF, 0xFF, 0xFF), 0.45f));
+    }
+    // (made small: each of its pixels the mean of 5 by 5)
+    Image& out = layout_thumbs[st.id];
+    out.w = 256, out.h = 144;
+    out.px.assign(static_cast<std::size_t>(out.w) * out.h, 0);
+    const u32* src = big.Data();
+    for (int y = 0; y < out.h; ++y) {
+        for (int x = 0; x < out.w; ++x) {
+            u32 sum[4] = {};
+            for (int dy = 0; dy < 5; ++dy) {
+                for (int dx = 0; dx < 5; ++dx) {
+                    const u32 q = src[static_cast<std::size_t>(y * 5 + dy) * 1280 + x * 5 + dx];
+                    for (int i = 0; i < 4; ++i) {
+                        sum[i] += (q >> (8 * i)) & 0xFF;
+                    }
+                }
+            }
+            out.px[static_cast<std::size_t>(y) * out.w + x] = (sum[0] / 25) | (sum[1] / 25) << 8 | (sum[2] / 25) << 16 | 0xFFu << 24;
+        }
+    }
+    return &out;
+}
+
+void App::DrawLayouts(Canvas& c) {
+    Dim(c);
+    const int W = c.Width();
+    const int w = 1160, x = (W - w) / 2, y = 24, h = 610;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    const std::string title = "Layout of " + views[static_cast<std::size_t>(view_edit)].name;
+    font.Draw(c, x + 28, y + 46, font.Truncate(title, 26, w - 56), 26, kColText);
+    c.FillRect(x + 28, y + 64, w - 56, 1, kColLine);
+    constexpr int kColumns = 4, kRows = 3, kCellW = 256, kCellH = 144, kGapX = 22, kStepY = 176;
+    const int n = static_cast<int>(styles.size()) + 1;
+    const int first_row = std::max(0, layouts_cursor / kColumns - (kRows - 1));
+    const int gx = x + (w - (kColumns * kCellW + (kColumns - 1) * kGapX)) / 2, gy = y + 84;
+    int budget = 1; // (a miniature made a frame: each takes a moment)
+    for (int k = first_row * kColumns; k < n && k < (first_row + kRows) * kColumns; ++k) {
+        const int col = k % kColumns, row = k / kColumns - first_row;
+        const int cx = gx + col * (kCellW + kGapX), cy = gy + row * kStepY;
+        const int st = k == 0 ? style : k - 1;
+        if (k == layouts_cursor) {
+            c.FillRoundRect(cx - 6, cy - 6, kCellW + 12, kCellH + 12, 12, kColAccent);
+        }
+        if (const Image* thumb = LayoutThumb(st, budget)) {
+            DrawFitted(c, *thumb, static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(cx + kCellW),
+                       static_cast<float>(cy + kCellH), 1.0f, true);
+        } else {
+            c.FillRoundRect(cx, cy, kCellW, kCellH, 8, kColRail);
+            const std::string wait = "...";
+            font.Draw(c, cx + (kCellW - font.Measure(wait, 22)) / 2, cy + kCellH / 2 + 8, wait, 22, kColTextDim);
+        }
+        std::string name = k == 0 ? "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")"
+                                  : styles[static_cast<std::size_t>(k - 1)].name;
+        if (k > 0 && !styles[static_cast<std::size_t>(k - 1)].problem.empty()) {
+            name += " (error)";
+        }
+        name = font.Truncate(name, 17, kCellW);
+        font.Draw(c, cx + (kCellW - font.Measure(name, 17)) / 2, cy + kCellH + 24, name, 17, k == layouts_cursor ? kColText : kColTextDim);
+    }
+    DrawHints(c, {{"A", "Use"}, {"+", "Move"}, {"B", "Back"}});
 }
 
 void App::OpenPlace() {
@@ -8797,6 +9607,7 @@ Request App::UpdateArranged(const Input& in) {
 // Styles (style.h)
 
 void App::LoadAllStyles() {
+    layout_thumbs.clear(); // (made again from the styles as read now)
     styles = LoadStyles();
     style = 0;
     const std::string wanted = LowerCase(style_wanted);
@@ -10409,6 +11220,10 @@ bool App::SelectRow(std::string_view label) {
             rows.push_back({"New folder in " + views[view].name});
         }
         return pick(rows, views_cursor);
+    }
+    case Mode::ViewEdit: {
+        std::vector<Row> rows = ViewEditRows();
+        return pick(rows, view_edit_cursor);
     }
     default:
         return false;
