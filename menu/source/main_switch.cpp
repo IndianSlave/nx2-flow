@@ -32,11 +32,14 @@
 // The Switch 1 has no Joy-Con 2 to slide on a table: its pointer is a USB mouse's, if one is plugged in (HID's own mouse), with
 // the calls libounce gives the Switch 2's (PadPointer), so the loop below is the same for both.
 namespace {
+enum PadPointerSide { PadPointerSide_None = 0, PadPointerSide_Left = 1, PadPointerSide_Right = 2 };
 struct PadPointer {
-    bool engaged{};
+    bool active{};
+    PadPointerSide side{PadPointerSide_None}; // (a USB mouse is no Joy-Con: it takes none of the pad's buttons)
     int x{}, y{};
+    int delta_x{}, delta_y{};
     int wheel_delta_y{};
-    u32 down{}, held{};
+    u32 buttons_cur{}, buttons_old{};
     int w{}, h{};
 };
 Result padPointerInitialize(PadPointer* p, int w, int h) {
@@ -46,21 +49,24 @@ Result padPointerInitialize(PadPointer* p, int w, int h) {
 }
 void padPointerUpdate(PadPointer* p, PadState*) {
     HidMouseState s{};
+    p->buttons_old = p->buttons_cur;
     if (hidGetMouseStates(&s, 1) == 0 || !(s.attributes & HidMouseAttribute_IsConnected)) {
-        p->engaged = false, p->down = p->held = 0, p->wheel_delta_y = 0;
+        p->active = false, p->buttons_cur = 0, p->delta_x = p->delta_y = p->wheel_delta_y = 0;
         return;
     }
     // (HID gives the mouse's place on a 1280 by 720 screen)
+    p->active = true;
     p->x = std::clamp(static_cast<int>(s.x) * p->w / 1280, 0, p->w - 1);
     p->y = std::clamp(static_cast<int>(s.y) * p->h / 720, 0, p->h - 1);
+    p->delta_x = s.delta_x * p->w / 1280, p->delta_y = s.delta_y * p->h / 720;
     p->wheel_delta_y = s.wheel_delta_y;
-    p->down = s.buttons & ~p->held;
-    p->held = s.buttons;
-    // (shown once it has been moved, clicked or turned: a mouse left plugged in and untouched doesn't take the pad's buttons)
-    p->engaged = p->engaged || s.delta_x != 0 || s.delta_y != 0 || s.buttons != 0 || s.wheel_delta_y != 0;
+    p->buttons_cur = s.buttons;
+}
+u32 padPointerGetButtons(const PadPointer* p) {
+    return p->buttons_cur;
 }
 u32 padPointerGetButtonsDown(const PadPointer* p) {
-    return p->down;
+    return p->buttons_cur & ~p->buttons_old;
 }
 void padPointerExit(PadPointer*) {}
 } // namespace
@@ -837,7 +843,9 @@ struct Mouse {
         } else {
             wheel_held = false;
         }
-        if (p.side == PadPointerSide_Left) {
+        if (p.side == PadPointerSide_None) {
+            // (a mouse of its own, as a Switch 1's USB one: the pad keeps all its buttons)
+        } else if (p.side == PadPointerSide_Left) {
             in.l = in.zl = false;
             drop |= HidNpadButton_StickLUp | HidNpadButton_StickLDown | HidNpadButton_StickLLeft | HidNpadButton_StickLRight;
         } else {

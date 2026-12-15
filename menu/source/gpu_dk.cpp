@@ -18,6 +18,7 @@
 #include <switch.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -441,6 +442,36 @@ public:
         Draw(g_piece, tri, 6);
         const DkScissor all = {0, 0, static_cast<u32>(kPanelW), static_cast<u32>(kPanelH)};
         dkCmdBufSetScissors(g_cmd, 0, &all, 1);
+    }
+
+    /// A pane of glass: on the Switch 1 its tint alone, a see-through rounded box from `top` to `bottom` (what the Switch 2's
+    /// GL does when it has no framebuffer to blur the screen in); the blur itself is not drawn here yet.
+    void Glass(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32, float, float, float, float) override {
+        constexpr int kArc = 8;
+        r = std::clamp(r, 0.0f, std::min(w, h) / 2);
+        const float cxs[4] = {x + w - r, x + r, x + r, x + w - r}, cys[4] = {y + r, y + r, y + h - r, y + h - r};
+        std::vector<float> ring;
+        for (int corner = 0; corner < 4; ++corner) {
+            for (int k = 0; k <= kArc; ++k) {
+                const float a = (corner * 90.0f + 90.0f * k / kArc) * 3.14159265f / 180.0f;
+                ring.push_back(cxs[corner] + r * std::cos(a));
+                ring.push_back(cys[corner] - r * std::sin(a));
+            }
+        }
+        const int n = static_cast<int>(ring.size() / 2);
+        const float mx = x + w / 2, my = y + h / 2;
+        const auto at = [&](float py) { return MixColor(top, bottom, h <= 0 ? 0.0f : (py - y) / h); };
+        std::vector<float> xy;
+        std::vector<u32> col;
+        for (int k = 0; k < n; ++k) {
+            const int j = (k + 1) % n;
+            const float pts[6] = {mx, my, ring[2 * k], ring[2 * k + 1], ring[2 * j], ring[2 * j + 1]};
+            xy.insert(xy.end(), pts, pts + 6);
+            col.push_back(at(my));
+            col.push_back(at(ring[2 * k + 1]));
+            col.push_back(at(ring[2 * j + 1]));
+        }
+        Triangles(xy.data(), col.data(), static_cast<int>(col.size()));
     }
 };
 Sink g_sink;
