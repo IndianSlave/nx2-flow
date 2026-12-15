@@ -790,6 +790,11 @@ namespace {
 // (written before the GPU is started, and deleted once it has shown a second of frames: still there at the next start, the
 // GPU stopped the menu (a hang, a crash) and the file is renamed to the second, after which "Automatic" draws in software)
 constexpr const char* kGpuStarting = "sdmc:/nx2-flow/.gpu-starting";
+// The way back here from a plugin's program (an emulator, which ends by going to the homebrew menu): with nx2-flow's stand-in
+// for the homebrew menu on the card (menu/standin, its real one moved to kRealMenu), this menu's path left in kReturnMark as such
+// a program starts takes the stand-in back here instead. Removed as this menu starts: it is for one return only.
+constexpr const char* kReturnMark = "sdmc:/nx2-flow/return.txt";
+constexpr const char* kRealMenu = "sdmc:/nx2-flow/hbmenu.nro";
 constexpr const char* kGpuFailed = "sdmc:/nx2-flow/.gpu-failed";
 
 bool FileThere(const char* path) {
@@ -801,7 +806,13 @@ bool FileThere(const char* path) {
 }
 } // namespace
 
-int main(int, char**) {
+int main(int argc, char** argv) {
+    std::remove(kReturnMark);
+    // (this menu's own path, as the homebrew loader gave it: the one to come back to)
+    std::string self = argc > 0 && argv[0] ? argv[0] : "";
+    if (self.rfind("sdmc:/", 0) != 0 || self.size() < 4 || self.compare(self.size() - 4, 4, ".nro") != 0) {
+        self = Flow::OnCard(Flow::kMenuNro);
+    }
     padConfigureInput(8, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeAny(&pad); // (any controller, as hbmenu: one that the console counts as player 2 or later too)
@@ -922,6 +933,15 @@ int main(int, char**) {
             if (!envHasNextLoad() || R_FAILED(envSetNextLoad(nro.c_str(), args.c_str()))) {
                 Say(fb, *canvas, pad, "This homebrew loader cannot chain-load another NRO (envSetNextLoad unavailable).");
                 continue;
+            }
+            if (!request.args.empty()) { // (a plugin's program: only those have arguments of their own here)
+                if (FILE* real = std::fopen(kRealMenu, "rb")) {
+                    std::fclose(real);
+                    if (FILE* mark = std::fopen(kReturnMark, "wb")) {
+                        std::fputs(self.c_str(), mark);
+                        std::fclose(mark);
+                    }
+                }
             }
             break;
         }

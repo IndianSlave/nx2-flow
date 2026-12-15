@@ -91,6 +91,21 @@ For dolphin-nx that would be a small change of its own: an argument such as `--r
 from its arguments, starts that NRO (`envSetNextLoad`) instead of its launcher, also after its Vulkan restart and its
 deko3D runtime's hand-off (both start its launcher again today).
 
+Until then there is nx2-flow's stand-in for the homebrew menu (experimental, `menu/standin`, `make` there):
+
+1. Move the homebrew menu: `sdmc:/hbmenu.nro` to `sdmc:/nx2-flow/hbmenu.nro`.
+2. Put `menu/standin/out/hbmenu-standin.nro` in its place, as `sdmc:/hbmenu.nro`.
+
+As it starts a plugin's program, the menu leaves its own path in `sdmc:/nx2-flow/return.txt` (only when
+`sdmc:/nx2-flow/hbmenu.nro` is there). When the program ends, the homebrew loader runs the stand-in, which removes the
+file and starts that menu again. Without the file (or with one more than six hours old: the console was turned off
+while the program ran), it starts the homebrew menu, as before. It draws nothing; with no homebrew menu where it should
+be it starts `/switch/nx2-flow/nx2-flow.nro`. To take it away, put the homebrew menu back as `sdmc:/hbmenu.nro`; a new
+homebrew menu copied over it takes it away too, and plugins' programs then end in the homebrew menu again.
+
+With dolphin-nx (tried 2026-12-15): leaving the game ("Return to Dolphin launcher" in its quick menu, L+R+Plus) still
+goes to its launcher; its "Exit" (B) then comes back to nx2-flow, in the view the game was started from.
+
 ## Not yet
 
 - Games on a USB drive or a PC (Settings > Games from): only the SD card's folders are listed. dolphin-nx reads USB drives
