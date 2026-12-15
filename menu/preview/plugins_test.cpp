@@ -12,6 +12,7 @@
 
 #include "library.h"
 #include "plugins.h"
+#include "ctr.h"
 
 namespace fs = std::filesystem;
 
@@ -234,6 +235,78 @@ int main() {
         std::printf("     shipped: %d options, icon %s, case %.3f\n", sd ? static_cast<int>(sd->options.size()) : -1, sd ? sd->icon.c_str() : "", sd ? sd->case_aspect : 0.0f);
         Check(sd && sd->options.size() == 10 && sd->icon == "banner" && sd->case_aspect > 0.7f && sd->options[0].group == "Graphics",
               "docs/plugins/dolphin.ini: its 10 options, its icon and its case");
+    }
+    // (a 3DS plugin, as docs/ gives Toronja's: its program found by its second name, its folders from config.ini's roms_dir and
+    // roms_dir_2, and its games' facts read from the files)
+    if (fs::exists("../docs/plugins/toronja.ini")) {
+        fs::remove(card / "nx2-flow/plugins/dolphin.ini");
+        fs::remove(card / "nx2-flow/plugins/other.ini");
+        fs::copy_file("../docs/plugins/toronja.ini", card / "nx2-flow/plugins/toronja.ini", fs::copy_options::overwrite_existing);
+        PutText(card / "switch/toronja.nro", "not really an nro");
+        PutText(card / "switch/toronja/config/config.ini", "[Switch]\nroms_dir = sdmc:/switch/toronja/roms/\nroms_dir_2 = sdmc:/more3ds\n");
+        // A cartridge's dump: NCSD, its first partition an NCCH (not encrypted) whose ExeFS holds an SMDH.
+        const auto ncsd = [](const char* product, std::uint64_t title_id, const char* title, bool crypted) {
+            std::vector<std::uint8_t> f(0x4000 + 0x400 + 0x36C0, 0);
+            std::memcpy(f.data() + 0x100, "NCSD", 4);
+            f[0x120] = 0x20; // (partition 0 at 0x20 units: 0x4000)
+            std::uint8_t* n = f.data() + 0x4000;
+            std::memcpy(n + 0x100, "NCCH", 4);
+            for (int k = 0; k < 8; ++k) {
+                n[0x118 + k] = static_cast<std::uint8_t>(title_id >> (8 * k));
+            }
+            std::memcpy(n + 0x150, product, std::strlen(product));
+            n[0x188 + 7] = crypted ? 0 : 0x4;
+            n[0x1A0] = 1;    // (ExeFS at 1 unit: 0x200 in)
+            n[0x1A4] = 0x1D; // (its size: 0x1D units, header and SMDH)
+            std::uint8_t* e = n + 0x200;
+            std::memcpy(e, "icon", 4);
+            e[12] = 0xC0, e[13] = 0x36; // (0x36C0 bytes at 0)
+            std::uint8_t* s = e + 0x200;
+            std::memcpy(s, "SMDH", 4);
+            for (std::size_t k = 0; title[k]; ++k) {
+                s[8 + 0x200 + 0x80 + 2 * k] = static_cast<std::uint8_t>(title[k]); // (its English long name)
+            }
+            for (std::size_t k = 0; k < 5; ++k) {
+                s[8 + 0x200 + 0x180 + 2 * k] = static_cast<std::uint8_t>("Maker"[k]); // (its publisher)
+            }
+            return f;
+        };
+        Put(card / "switch/toronja/roms/One Game (USA).3ds", ncsd("CTR-P-ABCE", 0x0004000000123400ull, "One: Game", false));
+        Put(card / "more3ds/Locked.cci", ncsd("CTR-P-XYZE", 0x0004000000567800ull, "Locked", true));
+        Put(card / "more3ds/An Update.3ds", ncsd("CTR-U-ABCE", 0x0004000E00123400ull, "Update", false));
+        PutText(card / "more3ds/x.cia", "an installable: not listed by this plugin");
+        const std::vector<Plugins::Plugin> shipped = Plugins::Load();
+        const Plugins::Plugin* t = Plugins::Find(shipped, "toronja");
+        Check(t && t->error.empty() && t->nro == "/switch/toronja.nro", "toronja: its Switch 1 name, the first on the card");
+        for (const std::string& f : t ? t->folders : std::vector<std::string>{}) {
+            std::printf("     toronja folder: %s\n", f.c_str());
+        }
+        Check(t && t->folders.size() == 2, "toronja: /switch/toronja/roms and roms_dir_2's /more3ds (roms_dir the same folder)");
+        Check(t && t->read == "3ds" && t->icon == "banner" && t->case_aspect > 0.85f && t->case_aspect < 0.95f, "toronja: read 3ds, its icon, its case");
+        const std::vector<Flow::Game> found = t ? Plugins::ScanFolders(*t, t->folders, t->depth) : std::vector<Flow::Game>{};
+        const auto named = [&](const std::string& file) -> const Flow::Game* {
+            for (const Flow::Game& g : found) {
+                if (g.file == file) {
+                    return &g;
+                }
+            }
+            return nullptr;
+        };
+        for (const Flow::Game& g : found) {
+            std::printf("     found: %s | %s | %s\n", g.file.c_str(), g.title.c_str(), g.cover_code.c_str());
+        }
+        const Flow::Game* one = named("One Game (USA).3ds");
+        Check(one && one->title == "One: Game" && one->publisher == "Maker" && one->cover_code == "ABCE" && one->cover_site == "3ds",
+              "a 3DS game's name, publisher and code from its file");
+        const Flow::Game* locked = named("Locked.cci");
+        Check(locked && locked->title == "Locked" && locked->cover_code == "XYZE", "an encrypted one: its file's name, its code from the header");
+        Check(!named("An Update.3ds") && !named("x.cia") && found.size() == 2, "no update, no CIA");
+        if (one) {
+            std::string why;
+            Check(Ctr::Icon(one->path, "/cache/one", why) != nullptr, "its icon (" + why + ")");
+            Check(fs::exists(card / "cache/one/ctr.cache"), "kept in its folder");
+            Check(Ctr::BannerOf(one->path, "/cache/one", 400, why) == nullptr && !why.empty(), "no banner: why (" + why + ")");
+        }
     }
     fs::remove_all(card);
     std::printf("%s\n", failures ? "FAILED" : "all passed");
