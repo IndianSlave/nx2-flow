@@ -213,7 +213,8 @@ or `"$name/AA"` for the same colour with the alpha `AA` (two hex digits):
 
 Six names are the ones the user can change in every style (below): `background` (the top of the backdrop), `background2`
 (its lower part), `accent`, `text`, `textDim` (secondary text) and `panel` (boxes, bars, plates). Any other name is the
-style's own (`"tile"`, `"bar"`, `"folder"`...); the user can change those too. A name the palette hasn't got is looked up
+style's own (`"tile"`, `"bar"`, `"folder"`...); the user can change those too. A name can be another's
+(`"glow": "$accent"`, or `"$accent/60"`): it then follows that colour, the user's too, unless the user chose it apart. A name the palette hasn't got is looked up
 among the roles of `colors` (`"$surface"`, `"$wall"`...). Missing standard names are filled in from `colors` and the theme.
 `layout.js` gets the palette as `ctx.colors` (see [Style layout.js](Style-layout-js.md)).
 

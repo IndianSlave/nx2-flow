@@ -761,7 +761,9 @@ bool ParseStyle(const std::string& text, Style& out, const StyleLook* look = nul
             out.endless = false; // (a grid that doesn't say: its rows end)
         }
         // (its palette: its own names first, then what its colours give the menu's names; the user's look over them)
-        g_palette = nullptr;
+        // (a name may be another's, "$accent": the ones before it are known as it is read, and it follows the user's below)
+        g_palette = &out.palette;
+        std::vector<std::pair<std::string, std::string>> refs; // (name, "$other" or "$other/AA")
         JSValue pal = r.Get("palette");
         if (JS_IsObject(pal)) {
             JSPropertyEnum* props = nullptr;
@@ -772,6 +774,14 @@ bool ParseStyle(const std::string& text, Style& out, const StyleLook* look = nul
                     JSValue v = JS_GetProperty(ctx, pal, props[k].atom);
                     if (name) {
                         out.palette[name] = ParseColor(ctx, v, 0xFF000000u);
+                        if (JS_IsString(v)) {
+                            if (const char* text = JS_ToCString(ctx, v)) {
+                                if (text[0] == '$') {
+                                    refs.emplace_back(name, text + 1);
+                                }
+                                JS_FreeCString(ctx, text);
+                            }
+                        }
                     }
                     JS_FreeValue(ctx, v);
                     JS_FreeCString(ctx, name);
@@ -806,12 +816,35 @@ bool ParseStyle(const std::string& text, Style& out, const StyleLook* look = nul
             fill("textDim", role("textDim"));
             fill("panel", role("surface"));
         }
+        // (a name of the palette that is another's, "$accent": that one's colour, as it stands after the user's look)
+        const auto follow_refs = [&] {
+            for (int pass = 0; pass < 2; ++pass) {
+                for (const auto& [name, ref] : refs) {
+                    if (look && look->colors.count(name) > 0) {
+                        continue;
+                    }
+                    std::string other = ref;
+                    unsigned long alpha = 0x100;
+                    if (const std::size_t slash = other.find('/'); slash != std::string::npos) {
+                        alpha = std::strtoul(other.c_str() + slash + 1, nullptr, 16);
+                        other.erase(slash);
+                    }
+                    if (const auto it = out.palette.find(other); it != out.palette.end() && other != name) {
+                        out.palette[name] = alpha <= 0xFF ? (it->second & 0x00FFFFFFu) | static_cast<u32>(alpha) << 24 : it->second;
+                    }
+                }
+            }
+        };
+        if (!look) {
+            follow_refs();
+        }
         if (look) {
             was.accent = out.palette["accent"], was.text = out.palette["text"], was.text_dim = out.palette["textDim"];
             was.panel = out.palette["panel"];
             for (const auto& [name, color] : look->colors) {
                 out.palette[name] = color | (color >> 24 == 0 ? 0xFF000000u : 0u);
             }
+            follow_refs(); // (a name that is another's: the user's colour of that other one, unless the user chose it too)
             was.background = look->colors.count("background") > 0;
             was.background2 = look->colors.count("background2") > 0;
             was.accent_set = look->colors.count("accent") > 0;
