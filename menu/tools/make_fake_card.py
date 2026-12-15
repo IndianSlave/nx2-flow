@@ -171,10 +171,18 @@ def main():
                       ('no-blur', build + '.ips.off')):
         os.makedirs(os.path.join(folder, 'exefs_patches', sub), exist_ok=True)
         open(os.path.join(folder, 'exefs_patches', sub, name), 'wb').write(b'PATCH' + b'EOF')
-    # pretend homebrew programs in /switch/, as the homebrew menu lists them: an NRO header, then its assets (icon, NACP)
-    for k, (name, author, version) in enumerate([('Pocket Tracker', 'Ada Byte', '1.4.2'), ('Retro Arcade', 'Pixel Club', '0.9.0'),
-                                                 ('Save Keeper', 'Dot Matrix', '2.1.0')]):
-        icon = jpeg(picture(40 + k, (256, 256)))
+    # pretend homebrew programs in /switch/, as the homebrew menu lists them: an NRO header, then its assets (icon, NACP).
+    # Each in its own folder (<name>/<name>.nro), or loose (where: '<folder>/' ends in a slash), some in folders of /switch/
+    # (the homebrew view's folders), one of them starred as the homebrew menu stars them
+    for k, (name, author, version, where) in enumerate([
+            ('Pocket Tracker', 'Ada Byte', '1.4.2', ''), ('Retro Arcade', 'Pixel Club', '0.9.0', ''),
+            ('Save Keeper', 'Dot Matrix', '2.1.0', ''), ('Star Chart', 'Night Owl', '3.0.1', ''),
+            ('Tile Painter', 'Mosaic Lab', '1.1.0', '/'), ('Sound Board', 'Loop Works', '0.4.2', '/'),
+            ('Disc Player', 'Spin Club', '2.6.0', 'Emulators'), ('Handheld Classic', 'Spin Club', '1.9.3', 'Emulators'),
+            ('Home Computer', 'Byte Garden', '0.7.1', 'Emulators'), ('File Browser', 'Folder Co', '4.2.0', 'Tools/'),
+            ('Clock Tuner', 'Tick Labs', '1.0.5', 'Tools/'), ('Net Share', 'Wire Lab', '2.0.0', 'Tools/Network'),
+            ('Theme Mixer', 'Hue Shop', '0.3.0', 'Tools/Network/')]):
+        icon = jpeg(picture(40 + k * 7, (256, 256)))
         nacp = bytearray(0x4000)
         for lang in range(16):
             nacp[lang * 0x300:lang * 0x300 + len(name)] = name.encode()
@@ -189,8 +197,15 @@ def main():
         aset[0x08:0x18] = struct.pack('<QQ', 0x38, len(icon))
         aset[0x18:0x28] = struct.pack('<QQ', 0x38 + len(icon), len(nacp))
         slug = name.lower().replace(' ', '-')
-        os.makedirs(os.path.join(card, 'switch', slug), exist_ok=True)
-        open(os.path.join(card, 'switch', slug, slug + '.nro'), 'wb').write(bytes(head) + bytes(aset) + icon + bytes(nacp))
+        if where.endswith('/'):
+            folder = os.path.join(card, 'switch', *where.strip('/').split('/'))
+        else:
+            folder = os.path.join(card, 'switch', *(where.split('/') if where else []), slug)
+        os.makedirs(folder, exist_ok=True)
+        open(os.path.join(folder, slug + '.nro'), 'wb').write(bytes(head) + bytes(aset) + icon + bytes(nacp))
+        if name == 'Star Chart':
+            open(os.path.join(folder, '.' + slug + '.nro.star'), 'wb').close()
+    os.makedirs(os.path.join(card, 'switch', 'Games to sort'), exist_ok=True)  # (an empty folder)
     print(f'{len(GAMES)} pretend games in {games}')
 
 

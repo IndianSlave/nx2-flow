@@ -1,9 +1,55 @@
 {
   "name": "Arc",
   "author": "nx2-flow",
-  "description": "Curved horizontal row.",
+  "description": "Flat covers in a curved row, rising towards the sides, in deep teal water light.",
   "native": "arc",
   "endless": true,
+  "theme": "dark",
+  "palette": {
+    "background": "#0F3036",
+    "background2": "#031012",
+    "accent": "#54E3C9",
+    "text": "#EFFBF9",
+    "textDim": "#8FB6B1",
+    "panel": "#0E2A2E",
+    "panelHi": "#15363B",
+    "badge": "#21504F",
+    "line": "#1F4747",
+    "accentDim": "#17564E",
+    "onAccent": "#02201A"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "waves", "color": "$accent/1C", "count": 2, "y": 0.16, "amplitude": 16, "wavelength": 1100, "speed": 0.2, "thickness": 110 },
+    { "type": "glow", "color": "$accent", "x": 0.5, "y": 0.605, "radius": 580, "alpha": 0.06 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 330, "alpha": 0.05 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/70", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "zoom",

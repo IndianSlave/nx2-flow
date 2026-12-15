@@ -1,24 +1,78 @@
 {
   "name": "List",
   "author": "nx2-flow",
-  "description": "Compact vertical list.",
+  "description": "A calm vertical list: icon, name, maker and version, the chosen line lit on a midnight backdrop.",
   "endless": false,
   "navigation": {
     "type": "vertical"
   },
   "theme": "dark",
+  "palette": {
+    "background": "#151624",
+    "background2": "#0A0B12",
+    "accent": "#9B8CFF",
+    "text": "#F2F2F8",
+    "textDim": "#9A9CB4",
+    "panel": "#1F2134",
+    "glow": "#3A7BD5",
+    "badge": "#2C2F47",
+    "line": "#2A2C40"
+  },
+  "colors": {
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$badge",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#14122B",
+    "line": "$line",
+    "hintBar": "$background",
+    "wall": "$background",
+    "horizon": "$background2"
+  },
   "cover": {
     "reflection": false,
     "float": false,
-    "case": false
+    "case": false,
+    "outline": "$accent"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#1A1C20",
-      "bottom": "#24272D",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
+    },
+    {
+      "type": "glow",
+      "color": "$accent",
+      "x": 0.06,
+      "y": 0.0,
+      "radius": 660,
+      "alpha": 0.09
+    },
+    {
+      "type": "glow",
+      "color": "$glow",
+      "x": 1.0,
+      "y": 1.0,
+      "radius": 640,
+      "alpha": 0.08
+    },
+    {
+      "type": "particles",
+      "color": "#FFFFFF",
+      "count": 22,
+      "size": [1, 2],
+      "speed": 4,
+      "seed": 7,
+      "alpha": 0.2
     }
   ],
   "text": {
@@ -26,11 +80,13 @@
     "host": true,
     "counter": true,
     "title": false,
-    "subtitle": false
+    "subtitle": false,
+    "shadow": "#00000050"
   },
   "launch": {
     "screen": "intro",
     "intro": "fade",
-    "seconds": 0.8
+    "seconds": 0.8,
+    "ring": "$accent"
   }
 }

@@ -3,6 +3,7 @@
 #include "library.h"
 
 #include <algorithm>
+#include <functional>
 #include <cerrno>
 #include <cstdlib>
 #include <cstdio>
@@ -976,17 +977,24 @@ float Cover(float x, float y, float x0, float y0, float x1, float y1, float r) {
 }
 
 /// A folder of a colour, drawn on a soft tile of the same colour: the picture of a folder that has none of its own.
-void FolderPicture(std::uint32_t rgb, std::vector<SwitchFrontend::Ui::u32>& px, int size) {
+void FolderPicture(std::uint32_t rgb, std::vector<SwitchFrontend::Ui::u32>& px, int size, std::uint32_t tile = 0) {
     const float R = static_cast<float>((rgb >> 16) & 0xFF), G = static_cast<float>((rgb >> 8) & 0xFF), B = static_cast<float>(rgb & 0xFF);
+    // (the tile's colour: the style's, when it gave one, else the folder's own, very light)
+    const bool own = (tile & 0x1000000u) != 0;
+    const float TR = own ? static_cast<float>((tile >> 16) & 0xFF) : 255.0f, TG = own ? static_cast<float>((tile >> 8) & 0xFF) : 255.0f,
+                TB = own ? static_cast<float>(tile & 0xFF) : 255.0f;
+    const float tk = own ? 0.0f : 1.0f;
     px.assign(static_cast<std::size_t>(size) * size, 0);
     const float s = size / 256.0f;
     const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
             const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-            // the tile: the colour, very light, a little darker downwards
+            // the tile: the colour, very light, a little darker downwards (or the style's tile, a little darker downwards)
             const float t = fy / size;
-            float r = mix(255.0f, R, 0.16f + 0.08f * t), g = mix(255.0f, G, 0.16f + 0.08f * t), b = mix(255.0f, B, 0.16f + 0.08f * t);
+            const float k = tk * (0.16f + 0.08f * t);
+            const float dim = own ? 1.0f - 0.08f * t : 1.0f;
+            float r = mix(TR, R, k) * dim, g = mix(TG, G, k) * dim, b = mix(TB, B, k) * dim;
             const auto over = [&](float cover, float cr, float cg, float cb) {
                 r = mix(r, cr, cover), g = mix(g, cg, cover), b = mix(b, cb, cover);
             };
@@ -1060,7 +1068,7 @@ void LoadIcon(Game& game, int& budget) {
         }
         // (none: a folder, drawn, of its colour)
         ++budget;
-        FolderPicture(game.tint, game.icon, 128);
+        FolderPicture(game.tint, game.icon, 128, game.tile);
         game.icon_size = 128;
         return;
     }
@@ -1129,10 +1137,35 @@ bool NroFacts(const std::string& card_path, Game& out) {
 }
 
 std::vector<Game> ScanHomebrew() {
-    return ScanHomebrewIn("/switch");
+    return ScanHomebrewIn("/switch", 3);
 }
 
-std::vector<Game> ScanHomebrewIn(const std::string& in) {
+bool AppFolder(const std::string& card_path) {
+    const std::size_t slash = card_path.rfind('/');
+    const std::string name = slash == std::string::npos ? card_path : card_path.substr(slash + 1);
+    return !name.empty() && Exists(card_path + "/" + name + ".nro");
+}
+
+std::string StarFile(const std::string& card_path) {
+    const std::size_t slash = card_path.rfind('/');
+    if (slash == std::string::npos) {
+        return "." + card_path + ".star";
+    }
+    return card_path.substr(0, slash) + "/." + card_path.substr(slash + 1) + ".star";
+}
+
+bool MoveOnCard(const std::string& from, const std::string& to) {
+    if (from.empty() || to.empty() || from == to || Exists(to) || (to.size() > from.size() && to.rfind(from + "/", 0) == 0)) {
+        return false; // (not over another, and not into itself)
+    }
+    return std::rename(OnCard(from).c_str(), OnCard(to).c_str()) == 0;
+}
+
+bool RemoveEmptyFolder(const std::string& card_path) {
+    return rmdir(OnCard(card_path).c_str()) == 0;
+}
+
+std::vector<Game> ScanHomebrewIn(const std::string& in, int depth) {
     const std::string folder = in.size() > 1 && in.back() == '/' ? in.substr(0, in.size() - 1) : in;
     std::vector<Game> out;
     const auto add = [&](const std::string& path, const std::string& name) {
@@ -1157,21 +1190,26 @@ std::vector<Game> ScanHomebrewIn(const std::string& in) {
         if (stat(OnCard(path).c_str(), &st) == 0) {
             g.size = static_cast<std::uint64_t>(st.st_size);
         }
+        g.star = Exists(StarFile(path));
         out.push_back(std::move(g));
     };
-    const std::string base = folder == "/" ? std::string{} : folder;
-    std::vector<std::string> files;
-    const std::vector<std::string> folders = ListFolders(folder, &files);
-    for (const std::string& f : files) {
-        add(base + "/" + f, f);
-    }
-    for (const std::string& d : folders) {
-        std::vector<std::string> inner;
-        ListFolders(base + "/" + d, &inner);
-        for (const std::string& f : inner) {
-            add(base + "/" + d + "/" + f, f);
+    // (a folder's NROs; then its folders', but not a program's own folder's nor a hidden one's, `depth` levels down)
+    const std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int level) {
+        std::vector<std::string> files;
+        const std::vector<std::string> folders = ListFolders(dir.empty() ? "/" : dir, &files);
+        for (const std::string& f : files) {
+            add(dir + "/" + f, f);
         }
-    }
+        if (level >= depth || (level > 0 && AppFolder(dir))) {
+            return;
+        }
+        for (const std::string& d : folders) {
+            if (!d.empty() && d[0] != '.') {
+                walk(dir + "/" + d, level + 1);
+            }
+        }
+    };
+    walk(folder == "/" ? std::string{} : folder, 0);
     std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) { return Lower(a.title) < Lower(b.title); });
     return out;
 }

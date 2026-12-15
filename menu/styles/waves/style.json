@@ -1,65 +1,94 @@
 {
   "name": "Waves",
   "author": "nx2-flow",
-  "description": "Vertical list over animated wave ribbon.",
+  "description": "A vertical list over a deep blue gradient and slow ribbons of light.",
   "endless": false,
   "navigation": {
     "type": "vertical"
   },
   "theme": "dark",
-  "colors": {
-    "background": "#0A1F4D",
-    "text": "#FFFFFF",
-    "textDim": "#B9C8E6",
+  "palette": {
+    "background": "#0A2463",
+    "background2": "#2464C8",
     "accent": "#FFFFFF",
-    "onAccent": "#0A1F4D",
-    "surface": "#14306A",
-    "surfaceHi": "#1D3F84",
-    "badge": "#2A4E96",
-    "line": "#2F5299",
-    "hintBar": "#0A1F4D"
+    "text": "#FFFFFF",
+    "textDim": "#B4CAEC",
+    "panel": "#123A86"
+  },
+  "colors": {
+    "background": "$background",
+    "wall": "$background",
+    "horizon": "$background2",
+    "text": "$text",
+    "textDim": "$textDim",
+    "accent": "$accent",
+    "focus": "$accent",
+    "onAccent": "$background",
+    "surface": "$panel",
+    "surfaceHi": "$panel/C8",
+    "badge": "$text/2C",
+    "line": "$text/30",
+    "hintBar": "$background"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#0B2563",
-      "bottom": "#1C58B8",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
+      "to": 0.6
+    },
+    {
+      "type": "gradient",
+      "top": "$background2",
+      "bottom": "$background",
+      "from": 0.6,
       "to": 1
     },
     {
       "type": "selected",
-      "alpha": 0.45,
+      "alpha": 0.4,
       "fit": "cover",
       "images": "/nx2-flow/backgrounds",
       "fallback": "none"
     },
     {
       "type": "waves",
-      "color": "#FFFFFF2E",
+      "color": "$accent/26",
       "count": 3,
-      "y": 0.58,
-      "amplitude": 34,
-      "wavelength": 620,
-      "speed": 0.35,
-      "thickness": 70
+      "y": 0.6,
+      "amplitude": 46,
+      "wavelength": 1150,
+      "speed": 0.22,
+      "thickness": 170
+    },
+    {
+      "type": "waves",
+      "color": "$accent/60",
+      "count": 4,
+      "y": 0.61,
+      "amplitude": 52,
+      "wavelength": 1300,
+      "speed": 0.3,
+      "thickness": 7
     },
     {
       "type": "particles",
-      "color": "#FFFFFF",
-      "count": 26,
+      "color": "$accent",
+      "count": 28,
       "size": [
-        1,
-        2.4
+        0.8,
+        1.8
       ],
-      "speed": 4,
-      "alpha": 0.6
+      "speed": 3,
+      "alpha": 0.35
     }
   ],
   "cover": {
     "reflection": false,
     "float": false,
-    "case": false
+    "case": false,
+    "outline": "$accent"
   },
   "text": {
     "header": false,
@@ -67,12 +96,18 @@
     "counter": false,
     "title": false,
     "subtitle": false,
-    "clock": {
-      "show": true,
-      "x": 1150,
-      "y": 52,
-      "size": 22
-    }
+    "clock": false,
+    "shadow": "#00000050",
+    "texts": [
+      {
+        "text": "{shortdate}   {time}",
+        "x": 1232,
+        "y": 52,
+        "size": 21,
+        "align": "right",
+        "color": "$text"
+      }
+    ]
   },
   "buttons": {
     "pills": [
@@ -89,7 +124,31 @@
         "label": "Style"
       }
     ],
-    "corners": false
+    "corners": false,
+    "items": [
+      {
+        "action": "settings",
+        "x": 1170,
+        "y": 667,
+        "size": 38,
+        "shape": "circle",
+        "background": "$panel/C8",
+        "color": "$text",
+        "icon": "gear",
+        "shadow": false
+      },
+      {
+        "action": "exit",
+        "x": 1218,
+        "y": 667,
+        "size": 38,
+        "shape": "circle",
+        "background": "$panel/C8",
+        "color": "$text",
+        "icon": "power",
+        "shadow": false
+      }
+    ]
   },
   "launch": {
     "screen": "intro",

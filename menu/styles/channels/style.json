@@ -2,52 +2,61 @@
   "folders": true,
   "name": "Channels",
   "author": "nx2-flow",
-  "description": "Paged 4x3 channel grid with pointer bar.",
+  "description": "Four by three channels on pages, white pinstripes, a curved bar with the clock: in the manner of a well-known home console's menu of 2006.",
   "endless": false,
   "arrange": {
     "columns": 4,
     "rows": 3
   },
   "theme": "light",
-  "colors": {
-    "background": "#F4F5F6",
-    "text": "#4A4F55",
-    "textDim": "#8A9096",
+  "palette": {
+    "background": "#FCFCFD",
+    "background2": "#EEF0F2",
     "accent": "#34BEED",
-    "surface": "#FFFFFF",
+    "text": "#50555B",
+    "textDim": "#8F959B",
+    "panel": "#EDEEF0"
+  },
+  "colors": {
+    "background": "$background",
+    "surface": "$panel",
     "surfaceHi": "#FFFFFF",
-    "badge": "#D9DCDF",
-    "line": "#C9CDD1",
-    "hintBar": "#E6E8EA"
+    "accent": "$accent",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "badge": "$textDim/40",
+    "line": "$textDim/50",
+    "hintBar": "$panel"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#FDFDFD",
-      "bottom": "#EBECEE",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
       "type": "scanlines",
-      "color": "#E6E8EA",
+      "color": "$textDim/22",
       "size": 4
     },
     {
       "type": "bar",
-      "from": 0.815,
-      "amplitude": 44,
-      "flat": 0.58,
-      "top": "#F7F8F9",
-      "bottom": "#D3D6DA",
-      "color": "#3CB9E8",
+      "from": 0.8,
+      "amplitude": 50,
+      "flat": 0.56,
+      "top": "$panel",
+      "bottom": "$panel",
+      "color": "$accent",
       "line": 3
     },
     {
       "type": "gradient",
-      "top": "#FFFFFF00",
-      "bottom": "#C9CDD180",
-      "from": 0.93,
+      "top": "$text/00",
+      "bottom": "$text/2C",
+      "from": 0.8,
       "to": 1
     }
   ],
@@ -55,7 +64,7 @@
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#34BEED"
+    "outline": "$accent"
   },
   "text": {
     "header": false,
@@ -64,22 +73,24 @@
     "battery": false,
     "title": {
       "show": true,
-      "y": 556,
-      "size": 22
+      "y": 546,
+      "size": 20,
+      "color": "$textDim"
     },
     "subtitle": false,
     "clock": {
       "show": true,
-      "y": 648,
-      "size": 52
+      "y": 650,
+      "size": 60,
+      "color": "$textDim/C0"
     },
     "texts": [
       {
         "text": "{weekday} {shortdate}",
         "x": 640,
-        "y": 694,
-        "size": 24,
-        "color": "#8A9096",
+        "y": 696,
+        "size": 23,
+        "color": "$textDim",
         "align": "center"
       }
     ]
@@ -90,13 +101,13 @@
     "items": [
       {
         "action": "settings",
-        "x": 116,
+        "x": 112,
         "y": 640,
-        "size": 104,
+        "size": 108,
         "shape": "circle",
-        "background": "#FBFBFC",
-        "color": "#3CB9E8",
-        "ring": "#BFC5CB",
+        "background": "$background",
+        "color": "$accent",
+        "ring": "$textDim/70",
         "ringWidth": 4,
         "text": "nx2",
         "textSize": 30,
@@ -104,103 +115,103 @@
       },
       {
         "action": "transfer",
-        "x": 1164,
+        "x": 1168,
         "y": 640,
-        "size": 104,
+        "size": 108,
         "shape": "circle",
-        "background": "#FBFBFC",
-        "color": "#3CB9E8",
-        "ring": "#BFC5CB",
+        "background": "$background",
+        "color": "$accent",
+        "ring": "$textDim/70",
         "ringWidth": 4,
         "icon": "mail",
         "shadow": true
       },
       {
         "action": "shelf",
-        "x": 236,
-        "y": 672,
+        "x": 228,
+        "y": 684,
         "size": 42,
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "background": "$background",
+        "color": "$textDim",
         "icon": "shelf",
-        "ring": "#D3D7DB",
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "views",
-        "x": 290,
-        "y": 680,
+        "x": 284,
+        "y": 684,
         "size": 42,
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "background": "$background",
+        "color": "$textDim",
         "icon": "search",
-        "ring": "#D3D7DB",
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "source",
-        "x": 352,
-        "y": 680,
-        "w": 58,
-        "h": 42,
+        "x": 346,
+        "y": 684,
+        "w": 60,
+        "h": 36,
         "shape": "rounded",
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "background": "$background",
+        "color": "$textDim",
         "text": "{source}",
-        "textSize": 17,
-        "ring": "#D3D7DB",
+        "textSize": 16,
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "start_settings",
-        "x": 990,
-        "y": 680,
+        "x": 934,
+        "y": 684,
         "size": 42,
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "background": "$background",
+        "color": "$textDim",
         "icon": "check",
-        "ring": "#D3D7DB",
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "options",
-        "x": 1044,
-        "y": 672,
+        "x": 996,
+        "y": 684,
         "size": 42,
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "background": "$background",
+        "color": "$textDim",
         "icon": "info",
-        "ring": "#D3D7DB",
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "exit",
-        "x": 1240,
-        "y": 34,
-        "size": 40,
-        "background": "#FFFFFF",
-        "color": "#8A9096",
+        "x": 1052,
+        "y": 684,
+        "size": 42,
+        "background": "$background",
+        "color": "$textDim",
         "icon": "power",
-        "ring": "#D3D7DB",
+        "ring": "$textDim/48",
         "ringWidth": 2
       },
       {
         "action": "page_prev",
-        "x": 30,
-        "y": 278,
-        "size": 52,
+        "x": 38,
+        "y": 270,
+        "size": 56,
         "background": "#FFFFFF00",
-        "color": "#3CB9E8",
+        "color": "$accent",
         "icon": "left",
         "shadow": false
       },
       {
         "action": "page_next",
-        "x": 1250,
-        "y": 278,
-        "size": 52,
+        "x": 1242,
+        "y": 270,
+        "size": 56,
         "background": "#FFFFFF00",
-        "color": "#3CB9E8",
+        "color": "$accent",
         "icon": "right",
         "shadow": false
       }
@@ -211,11 +222,21 @@
     "size": 72,
     "player": true,
     "playerText": "P1",
-    "playerColor": "#34BEED"
+    "playerColor": "$accent"
   },
   "launch": {
     "screen": "banner",
     "intro": "fade",
-    "seconds": 1.0
+    "seconds": 1.0,
+    "backdrop": "#000000",
+    "frameTop": "$background",
+    "frameBottom": "$background2",
+    "border": "$textDim/60",
+    "bar": "$panel",
+    "button": "$background",
+    "buttonText": "$text",
+    "ring": "$accent",
+    "text": "$text",
+    "textDim": "$textDim"
   }
 }

@@ -18,9 +18,23 @@ function bob(ctx, p, H) {
   return away * H * 0.014 * (1 + Math.sin(ctx.time * 1.7 + p.place * 1.9));
 }
 
+// On the GPU, the lamp's soft light behind the selected game: faint discs one inside another, round the middle of the floor.
+// (The background's glows give it in software, where they come out brighter; on the GPU they are only its faint start.)
+function halo(out, ctx, x, radius, color, rings) {
+  for (var k = 1; k <= rings; k++) {
+    var r = radius * k / rings;
+    out.push({ empty: true, place: -1, x: x, y: ctx.floor, h: 2 * r - 2, aspect: 1, reflect: false,
+               plate: { pad: 1, radius: r, top: color, bottom: color }, z: -1000 - k });
+  }
+}
+
 function mix(a, b, t) { return a + (b - a) * t; }
 function layout(ctx) {
   var H = ctx.caseHeight, out = [];
+  if (ctx.gpu) {
+    halo(out, ctx, ctx.centerX, 600, '$accent/05', 6);
+    halo(out, ctx, ctx.centerX, 400, '$text/03', 5);
+  }
   var list = places(ctx, 26);
   var seen = H * 0.80, nearer = 3.4 / (3.4 - 0.615 / 2), thick = seen * 0.105;
   for (var i = 0; i < list.length; i++) {
@@ -33,7 +47,8 @@ function layout(ctx) {
     var outH = H * 0.92, outY = ctx.floor - outH / 2 - seen * 0.42 - H * 0.006 * (1 + sway);
     var k = 1 - ease;
     out.push({ place: p.place, x: x, y: mix(slotY, outY, k), h: mix(slotH, outH, k), yaw: mix(-Math.PI / 2, 0, k),
-               shade: mix(Math.min(0.42, 0.04 + 0.012 * p.ad), 0, k), z: -p.ad });
+               // (the spines fall into the shadow towards the ends of the row, out of the lamp's light)
+               shade: mix(Math.min(0.55, 0.04 + 0.026 * p.ad), 0, k), z: -p.ad });
   }
   return out;
 }

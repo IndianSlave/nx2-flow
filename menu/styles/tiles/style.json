@@ -1,77 +1,110 @@
 {
   "name": "Tiles",
   "author": "nx2-flow",
-  "description": "Square tile strip over hero artwork.",
+  "description": "A row of square tiles over the selected game's picture, deep blue.",
   "endless": false,
   "navigation": {
     "type": "line",
     "select": "start"
   },
   "theme": "dark",
-  "colors": {
-    "background": "#0D1A30",
-    "text": "#FFFFFF",
-    "textDim": "#AEBBD0",
+  "palette": {
+    "background": "#081634",
+    "background2": "#153A7A",
     "accent": "#FFFFFF",
-    "onAccent": "#0D1A30",
-    "surface": "#18294A",
-    "surfaceHi": "#22375F",
-    "badge": "#2C4472",
-    "line": "#2C4472",
-    "hintBar": "#0D1A30"
+    "text": "#FFFFFF",
+    "textDim": "#A8BAD8",
+    "panel": "#16294C"
+  },
+  "colors": {
+    "background": "$background",
+    "wall": "$background",
+    "horizon": "$background2",
+    "text": "$text",
+    "textDim": "$textDim",
+    "accent": "$accent",
+    "focus": "$accent",
+    "onAccent": "$background",
+    "surface": "$panel",
+    "surfaceHi": "$panel/D0",
+    "badge": "$text/2C",
+    "line": "$text/30",
+    "hintBar": "$background"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#0C1A33",
-      "bottom": "#1E3A6C",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
       "type": "selected",
-      "alpha": 0.35,
-      "y": 0.4,
+      "alpha": 0.6,
+      "y": 0.35,
       "fit": "cover",
       "images": "/nx2-flow/backgrounds",
       "fallback": "cover"
     },
     {
       "type": "gradient",
-      "top": "#0C1A3300",
-      "bottom": "#0C1A33",
-      "from": 0.45,
+      "top": "$background/B0",
+      "bottom": "$background/00",
+      "from": 0,
+      "to": 0.2
+    },
+    {
+      "type": "gradient",
+      "top": "$background/30",
+      "bottom": "$background/F2",
+      "from": 0.3,
+      "to": 0.82
+    },
+    {
+      "type": "gradient",
+      "top": "$background/F2",
+      "bottom": "$background2",
+      "from": 0.82,
       "to": 1
     },
     {
       "type": "waves",
-      "color": "#7FB2FF30",
+      "color": "$accent/1E",
       "count": 3,
-      "y": 0.72,
-      "amplitude": 26,
-      "wavelength": 700,
-      "speed": 0.3,
-      "thickness": 60
+      "y": 0.8,
+      "amplitude": 30,
+      "wavelength": 900,
+      "speed": 0.25,
+      "thickness": 90
     },
     {
-      "type": "glow",
-      "color": "#4C8DFF",
-      "x": 0.85,
-      "y": 0.15,
-      "radius": 420,
-      "alpha": 0.25,
-      "pulse": [
-        0.6,
-        1,
-        6
-      ]
+      "type": "waves",
+      "color": "$accent/48",
+      "count": 2,
+      "y": 0.8,
+      "amplitude": 36,
+      "wavelength": 1100,
+      "speed": 0.3,
+      "thickness": 5
+    },
+    {
+      "type": "particles",
+      "color": "$accent",
+      "count": 22,
+      "size": [
+        0.8,
+        1.8
+      ],
+      "speed": 5,
+      "alpha": 0.3
     }
   ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#FFFFFF"
+    "outline": "$accent"
   },
   "text": {
     "header": false,
@@ -79,12 +112,18 @@
     "counter": false,
     "title": false,
     "subtitle": false,
-    "clock": {
-      "show": true,
-      "x": 1150,
-      "y": 50,
-      "size": 22
-    }
+    "clock": false,
+    "shadow": "#00000070",
+    "texts": [
+      {
+        "text": "{time}",
+        "x": 1152,
+        "y": 72,
+        "size": 24,
+        "align": "right",
+        "color": "$text"
+      }
+    ]
   },
   "buttons": {
     "pills": [
@@ -105,7 +144,42 @@
         "label": "Style"
       }
     ],
-    "corners": true
+    "corners": false,
+    "items": [
+      {
+        "action": "settings",
+        "x": 150,
+        "y": 64,
+        "size": 44,
+        "shape": "circle",
+        "background": "$text/00",
+        "color": "$textDim",
+        "icon": "gear",
+        "shadow": false
+      },
+      {
+        "action": "transfer",
+        "x": 206,
+        "y": 64,
+        "size": 44,
+        "shape": "circle",
+        "background": "$text/00",
+        "color": "$textDim",
+        "icon": "link",
+        "shadow": false
+      },
+      {
+        "action": "exit",
+        "x": 1206,
+        "y": 64,
+        "size": 44,
+        "shape": "circle",
+        "background": "$text/00",
+        "color": "$textDim",
+        "icon": "power",
+        "shadow": false
+      }
+    ]
   },
   "launch": {
     "screen": "intro",

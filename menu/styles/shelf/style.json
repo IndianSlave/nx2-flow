@@ -1,9 +1,55 @@
 {
   "name": "Shelf",
   "author": "nx2-flow",
-  "description": "Upright 3D cases on a reflective floor.",
+  "description": "Upright 3D cases on a reflective floor, in warm graphite with an amber light.",
   "native": "shelf",
   "endless": true,
+  "theme": "dark",
+  "palette": {
+    "background": "#2C2825",
+    "background2": "#0C0B0A",
+    "accent": "#FFB24A",
+    "text": "#F8F3EC",
+    "textDim": "#B1A79B",
+    "panel": "#29251F",
+    "panelHi": "#34302A",
+    "badge": "#4C453C",
+    "line": "#443D35",
+    "accentDim": "#6B4A20",
+    "onAccent": "#231504"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$accent/00", "bottom": "$accent/10", "from": 0.15, "to": "floor" },
+    { "type": "glow", "color": "$accent", "x": 0.5, "y": 0.605, "radius": 560, "alpha": 0.075 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 330, "alpha": 0.05 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/70", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "zoom",

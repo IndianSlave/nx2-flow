@@ -1,9 +1,55 @@
 {
   "name": "Carousel",
   "author": "nx2-flow",
-  "description": "Flat covers scaled by distance.",
+  "description": "Flat covers scaled by distance, on a deep violet stage lit from above.",
   "native": "carousel",
   "endless": true,
+  "theme": "dark",
+  "palette": {
+    "background": "#2B1B4A",
+    "background2": "#0A0615",
+    "accent": "#BC98FF",
+    "text": "#F7F3FF",
+    "textDim": "#AA9DC6",
+    "panel": "#22183A",
+    "panelHi": "#2D2249",
+    "badge": "#45366B",
+    "line": "#3C2F60",
+    "accentDim": "#4A3478",
+    "onAccent": "#160A2C"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$accent/16", "bottom": "$accent/00", "from": 0, "to": 0.32 },
+    { "type": "glow", "color": "$accent", "x": 0.5, "y": 0.605, "radius": 560, "alpha": 0.07 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 320, "alpha": 0.05 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/70", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "zoom",

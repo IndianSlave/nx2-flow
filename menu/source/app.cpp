@@ -347,7 +347,7 @@ enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
 enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
-                  kSetOverlayKeys, kSetReturn, kSetRowCount };
+                  kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
 constexpr int kSetViewRow = 1000;  // (a row of Views: kSetViewRow + its row in ViewsRows)
 // The settings' categories, and where each row is
@@ -382,6 +382,7 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatStart,    // kSetProgress
     kSetCatStart,    // kSetOverlayKeys
     kSetCatStart,    // kSetReturn
+    kSetCatLook,     // kSetLookEdit
 };
 
 // The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
@@ -685,6 +686,7 @@ void App::LoadSettings() {
         }
     }
     style_wanted = Value(cfg, "style"); // (its id; an earlier version wrote the flow's name, which is the same in lower case)
+    menu_style = Value(cfg, "menu_style");
     styles_off.clear();
     for (std::string list = Value(cfg, "styles_off"); !list.empty();) {
         const std::size_t comma = list.find(',');
@@ -765,6 +767,9 @@ void App::SaveSettings() {
     cfg["view"] = std::to_string(view);
     if (style >= 0 && style < static_cast<int>(styles.size())) {
         cfg["style"] = styles[style].id;
+    }
+    if (!menu_style.empty()) {
+        cfg["menu_style"] = menu_style;
     }
     std::string off;
     for (const std::string& id : styles_off) {
@@ -982,6 +987,7 @@ void App::Rescan() {
         LoadViews();
     }
     AddPluginViews();
+    FitStyle(false);
     BuildView(keep);
 }
 
@@ -1853,9 +1859,12 @@ void App::BuildView(const std::string& keep) {
         };
         // (folders, where the style shows them: what is in one isn't at the top)
         // (folders only in a grid style that says it shows them)
-        const bool folders = !styles.empty() && styles[style].folders && (styles[style].arrange || styles[style].navigation == "grid") &&
-                             !v.folders.empty();
-        if (folders && !open_group.empty()) {
+        const bool shows_folders = !styles.empty() && styles[style].folders && (styles[style].arrange || styles[style].navigation == "grid");
+        const bool folders = shows_folders && !v.folders.empty();
+        const std::string root = CardRoot();
+        if (shows_folders && !root.empty()) {
+            BuildCardView(pool, root); // (the homebrew view: the card's folders, as the homebrew menu shows them)
+        } else if (folders && !open_group.empty()) {
             for (const ViewDef::Folder& fo : v.folders) {
                 if (fo.name == open_group) {
                     for (const Game& g : pool) {
@@ -1919,13 +1928,7 @@ void App::StepView(int dir) {
     view = next;
     open_group.clear();
     BuildView();
-    if (!views[view].style.empty()) {
-        for (std::size_t k = 0; k < styles.size(); ++k) {
-            if (styles[k].id == views[view].style) {
-                UseStyle(static_cast<int>(k));
-            }
-        }
-    }
+    FitStyle(true);
     settings_changed = true;
     Notice("View: " + views[view].name + " (" + Count(games.size(), "item", "items") + ")");
 }
@@ -2242,6 +2245,9 @@ Request App::UpdateInner(const Input& in, float dt) {
     case Mode::Views:
         UpdateViews(in);
         break;
+    case Mode::StyleLook:
+        UpdateLook(in);
+        break;
     case Mode::ViewEdit:
         UpdateViewEdit(in);
         break;
@@ -2251,6 +2257,8 @@ Request App::UpdateInner(const Input& in, float dt) {
     case Mode::Place:
         UpdatePlace(in);
         break;
+    case Mode::Nro:
+        return UpdateNro(in);
     }
     return {};
 }
@@ -2314,9 +2322,8 @@ Request App::UpdateShelf(const Input& in) {
         return UpdateButtonFocus(in);
     }
     if (in.b && carry < 0 && !open_group.empty()) {
-        // out of the folder, back to the view's top with the folder selected
-        const std::string was = "folder:" + open_group;
-        open_group.clear();
+        // out of the folder, back to the view's top (a folder of the card's: one level up) with the folder selected
+        const std::string was = GroupOut();
         BuildView(was);
         return {};
     }
@@ -2885,7 +2892,12 @@ bool App::CompatReady(const Game&) {
 
 Request App::StartGame(Game& game) {
     if (game.form == Game::Form::Group) {
-        open_group = game.title; // (a folder: opened)
+        const std::string root = CardRoot();
+        if (game.path.rfind("dir:", 0) == 0 && !root.empty() && game.path.size() > root.size() + 5) {
+            open_group = game.path.substr(4 + root.size() + 1); // (a folder of the card's: its path under the view's)
+        } else {
+            open_group = game.title; // (a folder: opened)
+        }
         BuildView();
         return {};
     }
@@ -4312,6 +4324,59 @@ Request App::UpdateAsk(const Input& in) {
     case Ask::Exit:
         Finish();
         return {Request::Kind::Exit, {}, {}};
+    case Ask::DeleteNro:
+        if (Game* g = NroItem(); g && g->form == Game::Form::Homebrew) {
+            const std::string path = g->path, title = g->title;
+            const std::string parent = path.substr(0, path.rfind('/'));
+            const bool own = AppFolder(parent) && parent.substr(parent.rfind('/') + 1) + ".nro" == g->file;
+            const bool ok = std::remove(OnCard(path).c_str()) == 0;
+            if (ok) {
+                std::remove(OnCard(StarFile(path)).c_str());
+                if (own) {
+                    RemoveEmptyFolder(parent); // (its own folder, when nothing else is left in it)
+                }
+                const auto gone = [&](const Game& x) { return x.path == path; };
+                library.erase(std::remove_if(library.begin(), library.end(), gone), library.end());
+                view_games.erase(std::remove_if(view_games.begin(), view_games.end(), gone), view_games.end());
+                const int was = selected;
+                BuildView();
+                selected = std::clamp(was, 0, std::max(0, static_cast<int>(games.size()) - 1));
+                position = static_cast<float>(selected);
+                slots_for.clear();
+            }
+            mode = Mode::Shelf;
+            Notice(ok ? "Deleted " + title : "Could not delete " + path, !ok);
+        }
+        break;
+    case Ask::UngroupFolder:
+        if (Game* g = NroItem(); g && g->path.rfind("dir:", 0) == 0) {
+            const std::string dir = g->path.substr(4), parent = dir.substr(0, dir.rfind('/'));
+            std::vector<std::string> files;
+            std::vector<std::string> inside = ListFolders(dir, &files);
+            inside.insert(inside.end(), files.begin(), files.end());
+            int stuck = 0;
+            for (const std::string& e : inside) {
+                if (e.size() > 5 && e[0] == '.' && e.substr(e.size() - 5) == ".star") {
+                    std::remove(OnCard(dir + "/" + e).c_str()); // (a star: kept by what it stars, as it moves)
+                    continue;
+                }
+                if (MoveOnCard(dir + "/" + e, parent + "/" + e)) {
+                    CardMoved(dir + "/" + e, parent + "/" + e);
+                } else {
+                    ++stuck;
+                }
+            }
+            const bool gone = stuck == 0 && RemoveEmptyFolder(dir);
+            if (gone) {
+                std::remove(OnCard(StarFile(dir)).c_str());
+            }
+            mode = Mode::Shelf;
+            BuildView();
+            slots_for.clear();
+            Notice(gone ? "Folder deleted: what was in it is in sdmc:" + parent + "/"
+                        : Count(static_cast<std::size_t>(stuck), "thing", "things") + " could not be moved out (one of that name is there)", !gone);
+        }
+        break;
     case Ask::ProgressOff:
         progress_screens = false;
         settings_changed = true;
@@ -6139,6 +6204,18 @@ std::vector<App::Row> App::SettingsRows() {
                     "own in place of sdmc:/hbmenu.nro, which comes back here after them and opens the homebrew menu (kept as "
                     "/nx2-flow/hbmenu.nro) the rest of the time. Off puts the homebrew menu back.",
                     false});
+    {
+        std::string said = "The layout's own";
+        if (!styles.empty()) {
+            if (const auto it = looks.find(CurStyle().id); it != looks.end() && !it->second.Empty()) {
+                said = "Changed";
+            }
+        }
+        rows.push_back({"Colours and fonts", (styles.empty() ? std::string{"-"} : CurStyle().name) + ": " + said,
+                        "The layout in use with colours of your own (its background, accent, text, panels), its font and the size "
+                        "of its text, and its glass, without making a layout of your own: the layout itself stays as it is. A to open.",
+                        false});
+    }
     // (pushed in SettingRow's order: each its id and its category; Games from and USB drive and PC give way to the rows of
     // the sources, in their own category)
     std::vector<Row> out;
@@ -6361,6 +6438,11 @@ void App::ChangeSetting(int row, int dir, bool press) {
     case kSetOverlayKeys:
         if (press) {
             OpenOverlayKeys();
+        }
+        return;
+    case kSetLookEdit:
+        if (press) {
+            OpenLook();
         }
         return;
     case kSetReturn:
@@ -6980,6 +7062,7 @@ void App::UpdateTransfer(const Input& in, float dt) {
 
 void App::Draw(Canvas& c) {
     hits.clear();
+    ++SwitchFrontend::Ui::g_draw_frame;
     if (mode == Mode::Player) {
         DrawPlayer(c);
     } else if (mode == Mode::Transfer) {
@@ -7059,8 +7142,14 @@ void App::Draw(Canvas& c) {
         case Mode::Layouts:
             DrawLayouts(c);
             break;
+        case Mode::StyleLook:
+            DrawLook(c);
+            break;
         case Mode::Place:
             DrawPlace(c);
+            break;
+        case Mode::Nro:
+            DrawNro(c);
             break;
         default:
             break;
@@ -7137,8 +7226,15 @@ void App::DrawShelfScreen(Canvas& c) {
         FillGradientV(c, 0, floor, W, H - floor, kColFloorNear, kColFloorFar);
     }
 
-    // (a style's pixel font: for the shelf's own text, not the screens over it)
+    // (a style's pixel font, and the user's heavier text and shadow: for the shelf's own text, not the screens over it)
     font.pixel = look ? look->pixel_font : 0;
+    font.bold = look && look->text_bold;
+    font.shadow = look ? look->text_shadow : 0u;
+    g_glass = look ? look->glass : GlassLook{};
+    // (a colour made the tint of a pane of glass that didn't say it was one: an opaque one as see-through as the style's glass)
+    const auto glass_tint = [&](u32 color, u32 tint) {
+        return (color >> 24) >= 0xC0 ? (color & 0x00FFFFFFu) | (tint & 0xFF000000u) : color;
+    };
     if (look) {
         // its own boxes and pictures, then its words: drawn under the games
         for (Style::Panel& p : look->panels) {
@@ -7163,7 +7259,12 @@ void App::DrawShelfScreen(Canvas& c) {
                 }
                 continue;
             }
-            FillRoundRectShaded(c, p.x, p.y, p.w, p.h, p.radius, p.top, p.bottom);
+            if (!look->glass_off && (p.glass || (look->glass_panels && p.kind == "box"))) {
+                FillGlass(c, p.x, p.y, p.w, p.h, p.radius, p.glass ? p.top : glass_tint(p.top, g_glass.top),
+                          p.glass ? p.bottom : glass_tint(p.bottom, g_glass.bottom));
+            } else {
+                FillRoundRectShaded(c, p.x, p.y, p.w, p.h, p.radius, p.top, p.bottom);
+            }
             if (p.kind == "battery") {
                 const int pct = std::clamp(Platform::Battery(), 0, 100);
                 const float bw = p.w * 0.36f, bh = p.h * 0.30f, bx = p.x + (p.w - bw) / 2, by = p.y + p.h * 0.16f;
@@ -7222,7 +7323,8 @@ void App::DrawShelfScreen(Canvas& c) {
             std::strftime(clock, sizeof clock, "%H:%M", tm);
         }
         const int cw = font.Measure(clock, look->clock_size);
-        font.Draw(c, look->clock_x < 0 ? (W - cw) / 2 : look->clock_x, look->clock_y, clock, look->clock_size, kColText);
+        font.Draw(c, look->clock_x < 0 ? (W - cw) / 2 : look->clock_x, look->clock_y, clock, look->clock_size,
+                  look->clock_color ? look->clock_color : kColText);
     }
     if (mode == Mode::Shelf && (!look || look->show_host) && HostNeedsWarning(host)) {
         if (const std::string host_line = HostWarningTitle(host); !host_line.empty()) {
@@ -7337,6 +7439,8 @@ void App::DrawShelfScreen(Canvas& c) {
             }
         }
 
+        // (a button's words are on its own fill: the shelf's shadow, made for text over the backdrop, would smear them)
+        font.shadow = 0;
         if (mode == Mode::Shelf && ask == Ask::None && (!look || look->show_pills)) {
             // (the style says which buttons are shown, and their words: what each does stays the menu's)
             struct Pill {
@@ -7430,7 +7534,12 @@ void App::DrawShelfScreen(Canvas& c) {
             const bool tab_on = (b.action == "media" && media_on) || (b.action == "games" && !media_on);
             const u32 b_back = tab_on && b.active_background ? b.active_background : b.background;
             const u32 b_color = tab_on && b.active_color ? b.active_color : b.color;
-            FillRoundRectShaded(c, b.x - hw, b.y - hh, bw, bh, r, b_back, b_back);
+            if (!look->glass_off && (b.glass || look->glass_buttons)) {
+                const u32 tint = b.glass ? b_back : glass_tint(b_back, g_glass.top);
+                FillGlass(c, b.x - hw, b.y - hh, bw, bh, r, tint, b.glass ? b_back : glass_tint(b_back, g_glass.bottom));
+            } else {
+                FillRoundRectShaded(c, b.x - hw, b.y - hh, bw, bh, r, b_back, b_back);
+            }
             if (const Image* img = StylePicture(*look, b.file, b.img, b.loaded)) {
                 const float in = b.size * 0.14f;
                 if (GpuSink* gpu = GpuFor(c)) {
@@ -7469,6 +7578,8 @@ void App::DrawShelfScreen(Canvas& c) {
         AddButtonHit(static_cast<float>(W - 40 - pw), static_cast<float>(bar_y - 17), static_cast<float>(W - 40), static_cast<float>(bar_y + 17), "A");
     }
     font.pixel = 0;
+    font.bold = false;
+    font.shadow = 0;
     if (look && !look->show_corners && mode == Mode::Shelf) {
         // (a style that hides the corners and has no button for one of these: a small one of the menu's, up on the right)
         static const struct {
@@ -8326,7 +8437,7 @@ void App::OpenViews() {
 void App::UpdateViews(const Input& in) {
     // rows: each view, then "New view", then each folder of the view in use, then "New folder"
     const int nv = static_cast<int>(views.size());
-    const int nf = views.empty() ? 0 : static_cast<int>(views[view].folders.size());
+    const int nf = views.empty() || !CardRoot().empty() ? 0 : static_cast<int>(views[view].folders.size());
     const int count = nv + 1 + nf + 1;
     if (in.b) {
         SaveViews();
@@ -8344,7 +8455,7 @@ void App::UpdateViews(const Input& in) {
 
 void App::ActOnViewRow(int k, const Input& in) {
     const int nv = static_cast<int>(views.size());
-    const int nf = views.empty() ? 0 : static_cast<int>(views[view].folders.size());
+    const int nf = views.empty() || !CardRoot().empty() ? 0 : static_cast<int>(views[view].folders.size());
     if (k < nv) {
         ViewDef& v = views[k];
         if (in.left || in.right) {
@@ -8370,6 +8481,7 @@ void App::ActOnViewRow(int k, const Input& in) {
             view = k;
             open_group.clear();
             BuildView();
+            FitStyle(true);
             settings_changed = true;
             Notice("View: " + v.name + " (" + Count(games.size(), "item", "items") + ")");
         }
@@ -8413,6 +8525,11 @@ void App::ActOnViewRow(int k, const Input& in) {
             BuildView();
             Notice("Folder deleted");
         }
+    } else if (k == nv + nf + 1 && in.a && !views.empty() && !CardRoot().empty()) {
+        std::string made;
+        if (MakeCardFolder(CardRoot(), made)) {
+            BuildView("dir:" + made);
+        }
     } else if (k == nv + nf + 1 && in.a && !views.empty()) {
         std::string name;
         if (Platform::AskText("New folder name", "", name)) {
@@ -8444,7 +8561,11 @@ std::vector<App::Row> App::ViewsRows() {
         rows.push_back(std::move(r));
     }
     rows.push_back({"New view", "A", "A view of its own: what it shows, from folders of its own (the SD card, a USB drive, a PC), in its own layout."});
-    if (!views.empty()) {
+    if (!views.empty() && !CardRoot().empty()) {
+        rows.push_back({"New folder in " + views[view].name, "A",
+                        "A folder of the card's, in sdmc:" + CardRoot() + "/: the homebrew menu shows it too. Its programs are moved into it "
+                        "with Y on the shelf (Move to a folder), or carried onto it in a style with pages."});
+    } else if (!views.empty()) {
         for (const ViewDef::Folder& fo : views[view].folders) {
             std::string color_name = fo.color.empty() ? kFolderColors[0].name : fo.color;
             for (const FolderColor& fc : kFolderColors) {
@@ -8535,12 +8656,20 @@ std::vector<App::Row> App::ViewEditRows() const {
     add(kVeHidden, {"In L-Stick's views", v.hidden ? "Hidden" : "Shown",
                     "Hidden: L-Stick passes it over; it stays here, to show again or to open from here.", true});
     std::string style_name = "The menu's";
+    const int own_style = OwnStyleFor(view_edit);
+    if (own_style >= 0) {
+        style_name = "Its own: " + styles[static_cast<std::size_t>(own_style)].name;
+    }
     for (const Style& st : styles) {
         if (st.id == v.style) {
             style_name = st.name;
         }
     }
-    add(kVeLayout, {"Layout", style_name, "A: chosen from a miniature of each. The menu's: the one in use stays as it opens.", true});
+    add(kVeLayout, {"Layout", style_name,
+                    own_style >= 0 ? "A: chosen from a miniature of each. Its own: " + styles[static_cast<std::size_t>(own_style)].name +
+                                         ", made for this kind of view (no other view can have it)."
+                                   : "A: chosen from a miniature of each. The menu's: the one in use stays as it opens.",
+                    true});
     for (std::size_t k = 0; k < v.from.size(); ++k) {
         const ViewDef::From& f = v.from[k];
         std::string help = "Left and right: the SD card, a USB drive or a PC (the companion app serves its folders). A: its folder. X: "
@@ -8629,7 +8758,7 @@ void App::UpdateViewEdit(const Input& in) {
     } else if (id == kVeLayout && in.a) {
         OpenLayouts();
     } else if (id == kVeLayout && dir) {
-        // (the menu's, then each style, round)
+        // (the menu's, then each style, round: not one made for another kind of view)
         const int n = static_cast<int>(styles.size()) + 1;
         int at = 0;
         for (std::size_t k = 0; k < styles.size(); ++k) {
@@ -8637,7 +8766,9 @@ void App::UpdateViewEdit(const Input& in) {
                 at = static_cast<int>(k) + 1;
             }
         }
-        at = (at + (dir < 0 ? n - 1 : 1)) % n;
+        do {
+            at = (at + (dir < 0 ? n - 1 : 1)) % n;
+        } while (at > 0 && !StyleFits(at - 1, view_edit));
         v.style = at == 0 ? std::string{} : styles[static_cast<std::size_t>(at - 1)].id;
         SaveViews();
     } else if (id >= kVeFrom && id < kVeFrom + kMaxViewFrom) {
@@ -8669,13 +8800,7 @@ void App::UpdateViewEdit(const Input& in) {
         view = view_edit;
         open_group.clear();
         BuildView();
-        if (!v.style.empty()) {
-            for (std::size_t k = 0; k < styles.size(); ++k) {
-                if (styles[k].id == v.style) {
-                    UseStyle(static_cast<int>(k));
-                }
-            }
-        }
+        FitStyle(true);
         settings_changed = true;
         mode = Mode::Shelf;
         Notice("View: " + v.name + (view_scanning ? std::string{} : " (" + Count(games.size(), "item", "items") + ")"));
@@ -8687,6 +8812,7 @@ void App::UpdateViewEdit(const Input& in) {
         view = std::min(view, static_cast<int>(views.size()) - 1);
         SaveViews();
         BuildView();
+        FitStyle(false);
         BackToViews(std::min(view_edit, static_cast<int>(views.size()) - 1));
         Notice("View deleted");
     }
@@ -8713,6 +8839,422 @@ void App::DrawViewEdit(Canvas& c) {
         DrawHints(c, {{"A", "Folder"}, {"< >", "SD, USB, PC"}, {"X", "Take off"}, {"B", "Back"}});
     } else {
         DrawHints(c, {{"A", "Choose"}, {"< >", "Change"}, {"B", "Back"}});
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Colours and fonts: the user's look of the style in use
+
+namespace {
+enum LookRow { kLkStyle, kLkColor, kLkFont = 100, kLkSize, kLkShadow, kLkGlass, kLkBlur, kLkTint, kLkReset };
+struct Swatch {
+    const char* name;
+    u32 color;
+};
+const Swatch kSwatches[] = {
+    {"White", MakeColor(0xFF, 0xFF, 0xFF)},    {"Snow", MakeColor(0xF3, 0xF5, 0xF8)},     {"Silver", MakeColor(0xC9, 0xCE, 0xD6)},
+    {"Grey", MakeColor(0x8A, 0x92, 0x9C)},     {"Slate", MakeColor(0x4A, 0x52, 0x5C)},    {"Graphite", MakeColor(0x2A, 0x2F, 0x36)},
+    {"Ink", MakeColor(0x15, 0x18, 0x1D)},      {"Black", MakeColor(0x00, 0x00, 0x00)},    {"Navy", MakeColor(0x0E, 0x1A, 0x3A)},
+    {"Blue", MakeColor(0x25, 0x63, 0xEB)},     {"Sky", MakeColor(0x38, 0xBD, 0xF8)},      {"Cyan", MakeColor(0x22, 0xD3, 0xEE)},
+    {"Teal", MakeColor(0x14, 0xB8, 0xA6)},     {"Green", MakeColor(0x22, 0xC5, 0x5E)},    {"Lime", MakeColor(0xA3, 0xE6, 0x35)},
+    {"Forest", MakeColor(0x1F, 0x4D, 0x2E)},   {"Yellow", MakeColor(0xFA, 0xCC, 0x15)},   {"Amber", MakeColor(0xF5, 0x9E, 0x0B)},
+    {"Orange", MakeColor(0xF9, 0x73, 0x16)},   {"Red", MakeColor(0xEF, 0x44, 0x44)},      {"Crimson", MakeColor(0x9F, 0x12, 0x39)},
+    {"Pink", MakeColor(0xEC, 0x48, 0x99)},     {"Magenta", MakeColor(0xD9, 0x46, 0xEF)},  {"Purple", MakeColor(0x8B, 0x5C, 0xF6)},
+    {"Plum", MakeColor(0x3B, 0x13, 0x5C)},     {"Brown", MakeColor(0x7C, 0x4A, 0x2D)},    {"Sand", MakeColor(0xE9, 0xD8, 0xB4)},
+    {"Cream", MakeColor(0xFF, 0xF8, 0xE7)},
+};
+constexpr int kSwatchCount = static_cast<int>(sizeof kSwatches / sizeof kSwatches[0]);
+
+const char* LookColorLabel(const std::string& name) {
+    if (name == "background") return "Background";
+    if (name == "background2") return "Background, lower";
+    if (name == "accent") return "Accent";
+    if (name == "text") return "Text";
+    if (name == "textDim") return "Secondary text";
+    if (name == "panel") return "Panels";
+    return nullptr;
+}
+
+float LookLuma(u32 c) {
+    return (0.299f * (c & 0xFF) + 0.587f * ((c >> 8) & 0xFF) + 0.114f * ((c >> 16) & 0xFF)) / 255.0f;
+}
+
+std::string HexOf(u32 c) {
+    char buf[12];
+    std::snprintf(buf, sizeof buf, "#%02X%02X%02X", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
+    return buf;
+}
+
+/// "#RRGGBB" (or "RRGGBB", "#RGB") as a colour; 0 when it isn't one.
+u32 ColorOfHex(std::string text) {
+    while (!text.empty() && (text[0] == '#' || text[0] == ' ')) {
+        text.erase(0, 1);
+    }
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+    if (text.size() == 3) {
+        text = std::string{text[0], text[0], text[1], text[1], text[2], text[2]};
+    }
+    if (text.size() != 6 || text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+        return 0;
+    }
+    const unsigned long v = std::strtoul(text.c_str(), nullptr, 16);
+    return MakeColor(static_cast<u8>(v >> 16), static_cast<u8>(v >> 8), static_cast<u8>(v));
+}
+
+/// The colours a look's screen lists: everyone's six, then the other names of the style's palette.
+std::vector<std::string> LookColorNames(const Style& st) {
+    std::vector<std::string> names(std::begin(kLookColors), std::end(kLookColors));
+    for (const auto& [name, color] : st.palette) {
+        (void)color;
+        if (std::find(names.begin(), names.end(), name) == names.end() && names.size() < 16) {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+} // namespace
+
+void App::OpenLook() {
+    if (styles.empty()) {
+        return;
+    }
+    look_cursor = 0;
+    look_first = 0;
+    mode = Mode::StyleLook;
+}
+
+std::vector<App::Row> App::LookRows() const {
+    std::vector<Row> rows;
+    if (styles.empty()) {
+        return rows;
+    }
+    const Style& st = styles[static_cast<std::size_t>(style)];
+    const StyleLook* look = nullptr;
+    if (const auto it = looks.find(st.id); it != looks.end()) {
+        look = &it->second;
+    }
+    const auto add = [&](int id, Row r) {
+        r.id = id;
+        rows.push_back(std::move(r));
+    };
+    add(kLkStyle, {"Layout", st.name, "Left and right: another layout (it is shown at once). Each keeps a look of its own.", true});
+    const std::vector<std::string> names = LookColorNames(st);
+    for (std::size_t k = 0; k < names.size(); ++k) {
+        const std::string& name = names[k];
+        const char* label = LookColorLabel(name);
+        std::string value = "The layout's";
+        if (look) {
+            if (const auto it = look->colors.find(name); it != look->colors.end()) {
+                value = HexOf(it->second);
+                for (const Swatch& sw : kSwatches) {
+                    if ((sw.color & 0x00FFFFFFu) == (it->second & 0x00FFFFFFu)) {
+                        value = sw.name;
+                    }
+                }
+            }
+        }
+        std::string help = "Left and right: a colour of the menu's. A: any colour, as #RRGGBB. X: the layout's own again.";
+        if (name == "background" || name == "background2") {
+            help += " A picture or a video the layout has behind its games stays: only its colours change. When the text is hard "
+                    "to read on it, the text's colour changes too (unless you chose one).";
+        } else if (name == "text") {
+            help += " Hard to read on the background? A shadow is put under it (Text shadow: Automatic).";
+        } else if (name == "panel") {
+            help += " The boxes and bars of the layout, and the plates behind its games.";
+        } else if (!label) {
+            help += " A colour the layout names in its palette.";
+        }
+        add(kLkColor + static_cast<int>(k), {label ? label : "Colour: " + name, value, help, true});
+    }
+    const auto pick = [&](const std::string& said, std::initializer_list<std::pair<const char*, const char*>> names_of) {
+        for (const auto& [key, shown] : names_of) {
+            if (said == key) {
+                return std::string{shown};
+            }
+        }
+        return std::string{"The layout's"};
+    };
+    add(kLkFont, {"Font", pick(look ? look->font : "", {{"menu", "The menu's"}, {"bold", "Bold"}, {"pixel", "Pixels"}}),
+                  "The font of the shelf's text: the layout's, the menu's, the menu's in bold, or a font of pixels.", true});
+    std::string size = "The layout's";
+    if (look && look->text_size > 0) {
+        size = look->text_size < 0.95f ? "Smaller" : look->text_size < 1.15f ? "Larger" : look->text_size < 1.3f ? "Large" : "Largest";
+    }
+    add(kLkSize, {"Text size", size, "The size of the shelf's text: its titles, its labels and its words.", true});
+    const std::string shadow = look ? look->shadow : std::string{};
+    add(kLkShadow, {"Text shadow", shadow == "on" ? "On" : shadow == "off" ? "Off" : "Automatic",
+                    "A shadow under the shelf's text. Automatic: when your colours make it hard to read.", true});
+    add(kLkGlass, {"Glass", pick(look ? look->glass : "", {{"on", "On"}, {"off", "Off"}}),
+                   "Glass: what is behind the layout's panels and the plates of its games, blurred and tinted. On makes all of them glass; "
+                   "off, none.",
+                   true});
+    std::string blur = "The layout's";
+    if (look && look->glass_blur >= 0) {
+        blur = look->glass_blur < 12 ? "Light" : look->glass_blur < 26 ? "Medium" : "Strong";
+    }
+    add(kLkBlur, {"Glass blur", blur, "How much what is behind the glass is blurred.", true});
+    std::string tint = "The layout's";
+    if (look && look->glass_tint) {
+        tint = (look->glass_tint & 0x00FFFFFFu) == 0x00FFFFFFu ? ((look->glass_tint >> 24) > 0x50 ? "Frosted" : "Clear")
+               : LookLuma(look->glass_tint) < 0.1f                 ? "Smoke"
+                                                               : "Accent";
+    }
+    add(kLkTint, {"Glass tint", tint, "The colour the glass is tinted with.", true});
+    add(kLkReset, {"Back to the layout's own look", "A", "Every change of yours to this layout undone.", false});
+    return rows;
+}
+
+void App::SetLook(const StyleLook& look) {
+    if (styles.empty()) {
+        return;
+    }
+    Style& st = CurStyle();
+    if (look.Empty()) {
+        looks.erase(st.id);
+    } else {
+        looks[st.id] = look;
+    }
+    if (!SaveLooks(looks)) {
+        Notice("Could not write /nx2-flow/style-looks.json", true);
+    }
+    Flow::ApplyLook(st, look);
+    layout_thumbs.erase(st.id);
+    script.Unload();
+    ApplyLook();
+}
+
+void App::UpdateLook(const Input& in) {
+    if (styles.empty()) {
+        mode = Mode::Settings;
+        return;
+    }
+    if (in.b) {
+        mode = Mode::Settings;
+        return;
+    }
+    const std::vector<Row> rows = LookRows();
+    const int count = static_cast<int>(rows.size());
+    if (in.up && look_cursor > 0) {
+        --look_cursor;
+    }
+    if (in.down && look_cursor < count - 1) {
+        ++look_cursor;
+    }
+    look_cursor = std::clamp(look_cursor, 0, count - 1);
+    const int id = rows[static_cast<std::size_t>(look_cursor)].id;
+    const int dir = in.left ? -1 : in.right ? 1 : 0;
+    const Style& st = CurStyle();
+    StyleLook look;
+    if (const auto it = looks.find(st.id); it != looks.end()) {
+        look = it->second;
+    }
+    if (id == kLkStyle) {
+        if (dir) {
+            StepStyle(dir);
+        }
+        return;
+    }
+    if (id >= kLkColor && id < kLkFont) {
+        const std::vector<std::string> names = LookColorNames(st);
+        const std::string& name = names[static_cast<std::size_t>(id - kLkColor)];
+        if (in.x) {
+            look.colors.erase(name);
+            SetLook(look);
+            return;
+        }
+        if (in.a) {
+            std::string typed;
+            const u32 now = StyleColor(st, name);
+            if (Platform::AskText(std::string{"Colour (#RRGGBB) for "} + (LookColorLabel(name) ? LookColorLabel(name) : name.c_str()),
+                                  HexOf(now), typed)) {
+                if (const u32 c = ColorOfHex(typed)) {
+                    look.colors[name] = c;
+                    SetLook(look);
+                } else if (!typed.empty()) {
+                    Notice("Not a colour: write it as #RRGGBB", true);
+                }
+            }
+            return;
+        }
+        if (dir) {
+            int at = -1;
+            if (const auto it = look.colors.find(name); it != look.colors.end()) {
+                for (int k = 0; k < kSwatchCount; ++k) {
+                    if ((kSwatches[k].color & 0x00FFFFFFu) == (it->second & 0x00FFFFFFu)) {
+                        at = k;
+                    }
+                }
+                if (at < 0) {
+                    at = 0;
+                }
+            }
+            // (the layout's own, then each of the menu's, round)
+            at = (at + 1 + dir + kSwatchCount + 1) % (kSwatchCount + 1) - 1;
+            if (at < 0) {
+                look.colors.erase(name);
+            } else {
+                look.colors[name] = kSwatches[at].color;
+            }
+            SetLook(look);
+        }
+        return;
+    }
+    const auto cycle = [&](std::string& value, std::initializer_list<const char*> values) {
+        std::vector<std::string> list{""};
+        for (const char* v : values) {
+            list.push_back(v);
+        }
+        const int n = static_cast<int>(list.size());
+        int at = 0;
+        for (int k = 0; k < n; ++k) {
+            if (list[static_cast<std::size_t>(k)] == value) {
+                at = k;
+            }
+        }
+        value = list[static_cast<std::size_t>((at + (dir < 0 ? n - 1 : 1)) % n)];
+    };
+    const bool change = dir != 0 || in.a;
+    if (in.x && id != kLkReset) {
+        switch (id) {
+        case kLkFont: look.font.clear(); break;
+        case kLkSize: look.text_size = 0; break;
+        case kLkShadow: look.shadow.clear(); break;
+        case kLkGlass: look.glass.clear(); break;
+        case kLkBlur: look.glass_blur = -1; break;
+        case kLkTint: look.glass_tint = 0; break;
+        default: break;
+        }
+        SetLook(look);
+        return;
+    }
+    if (!change) {
+        return;
+    }
+    switch (id) {
+    case kLkFont:
+        cycle(look.font, {"menu", "bold", "pixel"});
+        break;
+    case kLkSize: {
+        static const float kSizes[] = {0, 0.9f, 1.12f, 1.25f, 1.4f};
+        int at = 0;
+        for (int k = 0; k < 5; ++k) {
+            if (std::abs(kSizes[k] - look.text_size) < 0.01f) {
+                at = k;
+            }
+        }
+        look.text_size = kSizes[(at + (dir < 0 ? 4 : 1)) % 5];
+        break;
+    }
+    case kLkShadow:
+        cycle(look.shadow, {"on", "off"});
+        break;
+    case kLkGlass:
+        cycle(look.glass, {"on", "off"});
+        break;
+    case kLkBlur: {
+        static const float kBlurs[] = {-1, 8, 18, 32};
+        int at = 0;
+        for (int k = 0; k < 4; ++k) {
+            if (std::abs(kBlurs[k] - look.glass_blur) < 0.5f) {
+                at = k;
+            }
+        }
+        look.glass_blur = kBlurs[(at + (dir < 0 ? 3 : 1)) % 4];
+        break;
+    }
+    case kLkTint: {
+        const u32 accent = StyleColor(st, "accent");
+        const u32 kTints[] = {0u, MakeColor(0xFF, 0xFF, 0xFF, 0x38), MakeColor(0xFF, 0xFF, 0xFF, 0x78), MakeColor(0x10, 0x14, 0x1A, 0x70),
+                              (accent & 0x00FFFFFFu) | 0x48000000u};
+        int at = 0;
+        for (int k = 0; k < 5; ++k) {
+            if (kTints[k] == look.glass_tint) {
+                at = k;
+            }
+        }
+        look.glass_tint = kTints[(at + (dir < 0 ? 4 : 1)) % 5];
+        break;
+    }
+    case kLkReset:
+        if (!in.a) {
+            return;
+        }
+        look = StyleLook{};
+        Notice(st.name + ": its own look again");
+        break;
+    default:
+        return;
+    }
+    SetLook(look);
+}
+
+void App::DrawLook(Canvas& c) {
+    if (styles.empty()) {
+        return;
+    }
+    // (a panel at the side: the layout stays in sight behind it, changing as its look does)
+    const int W = c.Width(), H = c.Height();
+    const int w = 500, x = W - w - 18, y = 18, h = H - 36;
+    FillRoundRectShaded(c, static_cast<float>(x + 2), static_cast<float>(y + 6), static_cast<float>(w), static_cast<float>(h), 18,
+                        0x30000000u, 0x30000000u);
+    c.FillRoundRect(x, y, w, h, 18, WithAlpha(kColBg, 0xF2));
+    font.Draw(c, x + 26, y + 44, "Colours and fonts", 24, kColText);
+    const std::string sub = font.Truncate(CurStyle().name + (looks.count(CurStyle().id) ? "  (changed)" : ""), 16, w - 52);
+    font.Draw(c, x + 26, y + 68, sub, 16, kColTextDim);
+    c.FillRect(x + 26, y + 82, w - 52, 1, kColLine);
+    const std::vector<Row> rows = LookRows();
+    constexpr int kH = 40, kVisible = 11;
+    look_cursor = std::clamp(look_cursor, 0, static_cast<int>(rows.size()) - 1);
+    if (look_cursor < look_first) {
+        look_first = look_cursor;
+    }
+    if (look_cursor >= look_first + kVisible) {
+        look_first = look_cursor - kVisible + 1;
+    }
+    const Style& st = CurStyle();
+    const std::vector<std::string> names = LookColorNames(st);
+    int ry = y + 94;
+    for (int k = look_first; k < static_cast<int>(rows.size()) && k < look_first + kVisible; ++k) {
+        const Row& row = rows[static_cast<std::size_t>(k)];
+        const bool on = k == look_cursor;
+        if (on) {
+            c.FillRoundRect(x + 14, ry, w - 28, kH - 4, 10, kColAccent);
+        }
+        const u32 fg = on ? kColOnAccent : kColText, dim = on ? kColOnAccent : kColTextDim;
+        font.Draw(c, x + 28, ry + 25, font.Truncate(row.label, 17, 210), 17, fg);
+        int vx = x + w - 30;
+        if (row.id >= kLkColor && row.id < kLkFont) {
+            const u32 col = StyleColor(st, names[static_cast<std::size_t>(row.id - kLkColor)]);
+            vx -= 30;
+            c.FillRoundRect(vx - 1, ry + 5, 28, 26, 7, on ? kColOnAccent : kColLine);
+            c.FillRoundRect(vx + 1, ry + 7, 24, 22, 6, col | 0xFF000000u);
+            vx -= 10;
+        }
+        std::string value = row.arrows ? "< " + row.value + " >" : row.value;
+        value = font.Truncate(value, 16, vx - (x + 250));
+        font.Draw(c, vx - font.Measure(value, 16), ry + 24, value, 16, dim);
+        ry += kH;
+    }
+    if (look_first + kVisible < static_cast<int>(rows.size())) {
+        font.Draw(c, x + w / 2 - 8, ry + 10, "...", 18, kColTextDim);
+    }
+    const Row& row = rows[static_cast<std::size_t>(look_cursor)];
+    int hy = y + h - 118;
+    for (const std::string& line : WrapLines(font, row.help, 15, w - 52)) {
+        if (hy > y + h - 40) {
+            break;
+        }
+        font.Draw(c, x + 26, hy, line, 15, kColTextDim);
+        hy += 20;
+    }
+    if (row.id >= kLkColor && row.id < kLkFont) {
+        DrawHints(c, {{"< >", "Colour"}, {"A", "#RRGGBB"}, {"X", "Layout's"}, {"B", "Back"}});
+    } else if (row.id == kLkReset) {
+        DrawHints(c, {{"A", "Undo all"}, {"B", "Back"}});
+    } else {
+        DrawHints(c, {{"< >", "Change"}, {"X", "Layout's"}, {"B", "Back"}});
     }
 }
 
@@ -8752,10 +9294,17 @@ void App::UpdateLayouts(const Input& in) {
             Notice("Cannot use style: " + styles[static_cast<std::size_t>(layouts_cursor - 1)].problem, true);
             return;
         }
+        if (layouts_cursor > 0 && !StyleFits(layouts_cursor - 1, view_edit)) {
+            const Style& only = styles[static_cast<std::size_t>(layouts_cursor - 1)];
+            Notice(only.name + " is made for the " + SourceName(only.only, plugins) + " view only", true);
+            return;
+        }
         v.style = layouts_cursor == 0 ? std::string{} : styles[static_cast<std::size_t>(layouts_cursor - 1)].id;
         SaveViews();
         if (view_edit == view && layouts_cursor > 0) {
             UseStyle(layouts_cursor - 1);
+        } else if (view_edit == view) {
+            FitStyle(true);
         }
         mode = Mode::ViewEdit;
     }
@@ -8793,6 +9342,7 @@ const SwitchFrontend::Ui::Image* App::LayoutThumb(int k, int& budget) {
     std::string error;
     if (st.problem.empty() && js.Load(st, error)) {
         LayoutInput in;
+        in.palette = &st.palette;
         in.count = 14;
         in.position = 3;
         in.selected = 3;
@@ -8824,8 +9374,14 @@ const SwitchFrontend::Ui::Image* App::LayoutThumb(int k, int& budget) {
         const int r = std::max(1, static_cast<int>(it.radius * hh));
         if (it.empty || it.plate_pad > 0) {
             const int pad = static_cast<int>(it.plate_pad > 0 ? it.plate_pad : 4);
-            big.FillRoundRect(x0 - pad, y0 - pad, bw + 2 * pad, bh + 2 * pad, r + pad,
-                              it.plate_top ? it.plate_top : WithAlpha(color_of("surface", MakeColor(0xFF, 0xFF, 0xFF)), 0x90));
+            const u32 plate = it.plate_top ? it.plate_top : WithAlpha(color_of("surface", MakeColor(0xFF, 0xFF, 0xFF)), 0x90);
+            if (!st.glass_off && (it.plate_glass || (st.glass_plates && hh >= 30.0f))) {
+                FillGlass(big, static_cast<float>(x0 - pad), static_cast<float>(y0 - pad), static_cast<float>(bw + 2 * pad),
+                          static_cast<float>(bh + 2 * pad), static_cast<float>(r + pad), (plate >> 24) >= 0xC0 ? WithAlpha(plate, 0x50) : plate,
+                          (plate >> 24) >= 0xC0 ? WithAlpha(plate, 0x30) : plate, st.glass);
+            } else {
+                big.FillRoundRect(x0 - pad, y0 - pad, bw + 2 * pad, bh + 2 * pad, r + pad, plate);
+            }
         }
         if (it.empty) {
             continue;
@@ -8876,7 +9432,8 @@ void App::DrawLayouts(Canvas& c) {
     for (int k = first_row * kColumns; k < n && k < (first_row + kRows) * kColumns; ++k) {
         const int col = k % kColumns, row = k / kColumns - first_row;
         const int cx = gx + col * (kCellW + kGapX), cy = gy + row * kStepY;
-        const int st = k == 0 ? style : k - 1;
+        const int own_style = OwnStyleFor(view_edit);
+        const int st = k == 0 ? (own_style >= 0 ? own_style : style) : k - 1;
         if (k == layouts_cursor) {
             c.FillRoundRect(cx - 6, cy - 6, kCellW + 12, kCellH + 12, 12, kColAccent);
         }
@@ -8888,10 +9445,13 @@ void App::DrawLayouts(Canvas& c) {
             const std::string wait = "...";
             font.Draw(c, cx + (kCellW - font.Measure(wait, 22)) / 2, cy + kCellH / 2 + 8, wait, 22, kColTextDim);
         }
-        std::string name = k == 0 ? "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")"
+        std::string name = k == 0 ? (own_style >= 0 ? "Its own: " + styles[static_cast<std::size_t>(own_style)].name
+                                                     : "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")")
                                   : styles[static_cast<std::size_t>(k - 1)].name;
         if (k > 0 && !styles[static_cast<std::size_t>(k - 1)].problem.empty()) {
             name += " (error)";
+        } else if (k > 0 && !StyleFits(k - 1, view_edit)) {
+            name += " (" + SourceName(styles[static_cast<std::size_t>(k - 1)].only, plugins) + " only)";
         }
         name = font.Truncate(name, 17, kCellW);
         font.Draw(c, cx + (kCellW - font.Measure(name, 17)) / 2, cy + kCellH + 24, name, 17, k == layouts_cursor ? kColText : kColTextDim);
@@ -9093,9 +9653,12 @@ Request App::DoAction(const std::string& action) {
         if (action == "back" || action == "home") {
             // (out of the folder; home: and the first game)
             if (!open_group.empty()) {
-                const std::string was = "folder:" + open_group;
-                open_group.clear();
-                BuildView(action == "back" ? was : std::string{});
+                std::string was = GroupOut();
+                if (action == "home") {
+                    open_group.clear();
+                    was.clear();
+                }
+                BuildView(was);
             }
             if (action == "back") {
                 return {};
@@ -9129,8 +9692,10 @@ Request App::DoAction(const std::string& action) {
     } else if (action == "options") {
         if (game && (game->IsGame() || game->form == Game::Form::Installed || game->form == Game::Form::Plugin)) {
             OpenSheet();
+        } else if (game && (game->form == Game::Form::Homebrew || game->path.rfind("dir:", 0) == 0)) {
+            OpenNro(); // (a homebrew program, or a folder of the card's: its options)
         } else if (game) {
-            OpenPlace(); // (a homebrew program or a folder: its views and folders)
+            OpenPlace(); // (a folder: its views and folders)
         }
     } else if (action == "start_settings") {
         // the game's options on their Start page: how it starts, and its Start button
@@ -9354,6 +9919,12 @@ std::string App::StyleWords(const std::string& text) const {
             out += std::to_string(selected + 1);
         } else if (key == "style" && !styles.empty()) {
             out += styles[style].name;
+        } else if (key == "view") {
+            out += views.empty() ? std::string{} : views[view].name;
+        } else if (key == "folder") {
+            // (the folder open: a path of the card's in the homebrew view, else the view's folder's name)
+            const std::string root = CardRoot();
+            out += !root.empty() ? "sdmc:" + CardHere() + "/" : open_group;
         } else if (key == "source") {
             out += source_pc ? "PC" : source_usb ? "USB" : "SD";
         } else if (!games.empty() && selected < static_cast<int>(games.size())) {
@@ -9382,6 +9953,19 @@ std::string App::GameFact(const Game& game, const std::string& field) const {
     }
     if (field == "kind" && game.form == Game::Form::Homebrew) {
         return "Homebrew";
+    }
+    if (field == "path") {
+        // (where it is on the card: a homebrew program's file, a folder of the card's)
+        if (game.form == Game::Form::Homebrew) {
+            return "sdmc:" + game.path;
+        }
+        if (game.path.rfind("dir:", 0) == 0) {
+            return "sdmc:" + game.path.substr(4) + "/";
+        }
+        return {};
+    }
+    if (field == "star") {
+        return game.star ? "Starred" : std::string{};
     }
     if (field == "kind" && game.form == Game::Form::Plugin) {
         return game.note;
@@ -9563,6 +10147,15 @@ Request App::UpdateArranged(const Input& in) {
             const std::string path = games[slots[carry]].path;
             carry = -1;
             a_armed = false;
+            if (games[target].path.rfind("dir:", 0) == 0) {
+                // (a folder of the card's: the program moved into it on the card)
+                const std::string into = games[target].path;
+                if (MoveToCardFolder(path, into.substr(4))) {
+                    BuildView(into);
+                    slots_for.clear();
+                }
+                return {};
+            }
             for (ViewDef::Folder& fo : views[view].folders) {
                 fo.members.erase(std::remove(fo.members.begin(), fo.members.end(), path), fo.members.end()); // (in one folder only)
                 if (fo.name == folder) {
@@ -9593,6 +10186,25 @@ Request App::UpdateArranged(const Input& in) {
     const bool on_game = slots[slot_sel] >= 0;
     if (in.zl || in.zr) {
         Jump(in.zr ? 1 : -1); // (a page, either way)
+        return {};
+    }
+    if (in.a && !on_game && st.folders && !views.empty() && !CardRoot().empty()) {
+        // (A on an empty place of the homebrew view: a new folder of the card's there, named now)
+        std::string made;
+        if (MakeCardFolder(CardHere(), made)) {
+            SaveArrangement();
+            const int place = slot_sel;
+            BuildView("dir:" + made);
+            MakeSlots();
+            for (std::size_t k = 0; k < slots.size(); ++k) {
+                if (slots[k] >= 0 && games[slots[k]].path == "dir:" + made && place < static_cast<int>(slots.size())) {
+                    std::swap(slots[k], slots[place]);
+                    slot_sel = place;
+                    selected = slots[place];
+                }
+            }
+            SaveArrangement();
+        }
         return {};
     }
     if (in.a && !on_game && st.folders && open_group.empty() && !views.empty()) {
@@ -9648,11 +10260,571 @@ Request App::UpdateArranged(const Input& in) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The homebrew view: the card's folders, as the homebrew menu shows them, and a program's options
+
+std::string App::CardRoot() const {
+    if (views.empty() || media_on) {
+        return {};
+    }
+    const ViewDef& v = views[static_cast<std::size_t>(view)];
+    if (v.source != "homebrew") {
+        return {};
+    }
+    if (v.from.empty()) {
+        return "/switch";
+    }
+    if (v.from.size() == 1 && v.from[0].where == "sd" && v.from[0].path.size() > 1) {
+        std::string p = v.from[0].path;
+        while (p.size() > 1 && p.back() == '/') {
+            p.pop_back();
+        }
+        return p;
+    }
+    return {}; // (several folders, or one off the card: its folders are views.txt's)
+}
+
+std::string App::CardHere() const {
+    const std::string root = CardRoot();
+    return open_group.empty() || root.empty() ? root : root + "/" + open_group;
+}
+
+void App::BuildCardView(const std::vector<Game>& pool, const std::string& root) {
+    std::string here = CardHere();
+    if (!open_group.empty() && !IsFolder(here)) {
+        open_group.clear(); // (the folder open is gone: the top)
+        here = root;
+    }
+    std::vector<Game> folders, programs;
+    for (const std::string& d : ListFolders(here)) {
+        const std::string full = here + "/" + d;
+        if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro) {
+            continue; // (hidden, or a program's own folder: that program; this menu's, not listed)
+        }
+        Game group;
+        group.form = Game::Form::Group;
+        group.title = d;
+        group.file = d;
+        group.path = "dir:" + full;
+        for (const Game& g : pool) {
+            if (g.form == Game::Form::Homebrew && g.path.rfind(full + "/", 0) == 0) {
+                group.members.push_back(g.path);
+            }
+        }
+        group.note = Count(group.members.size(), "program", "programs");
+        group.star = Exists(StarFile(full));
+        if (!styles.empty()) {
+            // (the folder drawn in the style's "folder" colour, when its palette has one)
+            if (const auto it = styles[style].palette.find("folder"); it != styles[style].palette.end()) {
+                group.tint = (it->second & 0xFFu) << 16 | (it->second & 0xFF00u) | (it->second >> 16 & 0xFFu);
+            }
+            // (and on the style's "folderTile", when it has one: a calm tile, not the folder's colour very light)
+            if (const auto it = styles[style].palette.find("folderTile"); it != styles[style].palette.end()) {
+                group.tile = 0x1000000u | (it->second & 0xFFu) << 16 | (it->second & 0xFF00u) | (it->second >> 16 & 0xFFu);
+            }
+        }
+        folders.push_back(std::move(group));
+    }
+    for (const Game& g : pool) {
+        if (g.form != Game::Form::Homebrew) {
+            continue;
+        }
+        const std::string parent = g.path.substr(0, g.path.rfind('/'));
+        const std::string stem = g.file.size() > 4 ? g.file.substr(0, g.file.size() - 4) : g.file;
+        if (parent == here || parent == here + "/" + stem) { // (in it, or in its own folder in it)
+            programs.push_back(g);
+        }
+    }
+    const auto order = [](const Game& x, const Game& y) {
+        return x.star != y.star ? x.star : LowerCase(x.title) < LowerCase(y.title);
+    };
+    std::stable_sort(folders.begin(), folders.end(), order);
+    std::stable_sort(programs.begin(), programs.end(), order);
+    games = std::move(folders);
+    games.insert(games.end(), std::make_move_iterator(programs.begin()), std::make_move_iterator(programs.end()));
+}
+
+std::string App::GroupOut() {
+    if (!CardRoot().empty()) {
+        const std::string was = "dir:" + CardHere();
+        const std::size_t slash = open_group.rfind('/');
+        open_group = slash == std::string::npos ? std::string{} : open_group.substr(0, slash);
+        return was;
+    }
+    const std::string was = "folder:" + open_group;
+    open_group.clear();
+    return was;
+}
+
+void App::CardMoved(const std::string& from, const std::string& to) {
+    const auto moved = [&](std::string& path) {
+        if (path == from) {
+            path = to;
+            return true;
+        }
+        if (path.size() > from.size() && path.rfind(from + "/", 0) == 0) {
+            path = to + path.substr(from.size());
+            return true;
+        }
+        return false;
+    };
+    for (std::vector<Game>* list : {&library, &view_games, &games}) {
+        for (Game& g : *list) {
+            if (g.form == Game::Form::Homebrew && moved(g.path)) {
+                g.file = g.path.substr(g.path.rfind('/') + 1);
+            }
+        }
+    }
+    bool views_changed = false;
+    for (ViewDef& v : views) {
+        for (std::string& p : v.picks) {
+            views_changed = moved(p) || views_changed;
+        }
+        for (ViewDef::Folder& fo : v.folders) {
+            for (std::string& p : fo.members) {
+                views_changed = moved(p) || views_changed;
+            }
+        }
+    }
+    if (views_changed) {
+        SaveViews();
+    }
+    if (nro_path.rfind("dir:", 0) == 0) {
+        std::string p = nro_path.substr(4);
+        if (moved(p)) {
+            nro_path = "dir:" + p;
+        }
+    } else {
+        moved(nro_path);
+    }
+}
+
+bool App::MoveToCardFolder(const std::string& path, const std::string& dir) {
+    // (what moves: a folder of the card's; a program in its own folder, that folder; else the program's file)
+    std::string from = path.rfind("dir:", 0) == 0 ? path.substr(4) : path;
+    if (path.rfind("dir:", 0) != 0) {
+        const std::string parent = from.substr(0, from.rfind('/'));
+        const std::string file = from.substr(from.rfind('/') + 1);
+        if (AppFolder(parent) && parent.substr(parent.rfind('/') + 1) + ".nro" == file && parent != CardRoot()) {
+            from = parent;
+        }
+    }
+    const std::string name = from.substr(from.rfind('/') + 1);
+    if (from.substr(0, from.rfind('/')) == dir) {
+        Notice("It is in that folder already");
+        return false;
+    }
+    if (dir == from || dir.rfind(from + "/", 0) == 0) {
+        Notice("A folder can't go into itself", true);
+        return false;
+    }
+    const std::string to = dir + "/" + name;
+    if (Exists(to)) {
+        Notice("sdmc:" + dir + "/ has a " + name + " already", true);
+        return false;
+    }
+    if (!MoveOnCard(from, to)) {
+        Notice("Could not move it to sdmc:" + dir + "/", true);
+        return false;
+    }
+    if (Exists(StarFile(from))) {
+        MoveOnCard(StarFile(from), StarFile(to)); // (its star goes with it)
+    }
+    CardMoved(from, to);
+    Notice("Moved to sdmc:" + dir + "/");
+    return true;
+}
+
+bool App::MakeCardFolder(const std::string& in, std::string& made) {
+    std::string name;
+    if (!Platform::AskText("New folder name", "", name)) {
+        return false;
+    }
+    while (!name.empty() && name.back() == ' ') {
+        name.pop_back();
+    }
+    if (name.empty() || name[0] == '.' || name.find_first_of("/\\:*?\"<>|") != std::string::npos) {
+        Notice("A folder's name can't be empty, start with a dot or have / \\ : * ? \" < > |", true);
+        return false;
+    }
+    made = in + "/" + name;
+    if (Exists(made)) {
+        Notice("sdmc:" + in + "/ has a " + name + " already", true);
+        return false;
+    }
+    MakeFolders(made);
+    if (!IsFolder(made)) {
+        Notice("Could not make sdmc:" + made + "/", true);
+        return false;
+    }
+    Notice("Folder sdmc:" + made + "/ made");
+    return true;
+}
+
+Game* App::NroItem() {
+    for (Game& g : games) {
+        if (g.path == nro_path) {
+            return &g;
+        }
+    }
+    return nullptr;
+}
+
+void App::OpenNro() {
+    const Game* g = Selected();
+    if (!g) {
+        return;
+    }
+    nro_path = g->path;
+    nro_cursor = 0;
+    nro_page = 0;
+    mode = Mode::Nro;
+}
+
+namespace {
+enum NroRow { kNrStart, kNrStar, kNrMove, kNrNewFolder, kNrRename, kNrPlace, kNrDelete };
+}
+
+std::vector<App::Row> App::NroRows() {
+    std::vector<Row> rows;
+    const Game* g = NroItem();
+    if (!g) {
+        return rows;
+    }
+    const bool folder = g->path.rfind("dir:", 0) == 0;
+    const bool card = !CardRoot().empty();
+    if (nro_page == 1) {
+        // (the folders to move it to: the view's top, then each folder of the card's in it, a few levels down)
+        const std::string at = folder ? g->path.substr(4) : g->path;
+        std::string parent = at.substr(0, at.rfind('/'));
+        if (!folder && AppFolder(parent) && parent.substr(parent.rfind('/') + 1) + ".nro" == g->file && parent != CardRoot()) {
+            parent = parent.substr(0, parent.rfind('/'));
+        }
+        for (std::size_t k = 0; k < nro_dirs.size(); ++k) {
+            const std::string& d = nro_dirs[k];
+            const std::string rel = d.size() > CardRoot().size() ? d.substr(CardRoot().size() + 1) : std::string{};
+            const int depth = static_cast<int>(std::count(rel.begin(), rel.end(), '/')) + (rel.empty() ? 0 : 1);
+            Row r;
+            r.label = rel.empty() ? "sdmc:" + d + "/" : std::string(static_cast<std::size_t>(depth) * 4, ' ') + rel.substr(rel.rfind('/') + 1) + "/";
+            r.check = d == parent;
+            r.help = "A: moved to sdmc:" + d + "/ on the card. The homebrew menu shows it there too.";
+            r.id = static_cast<int>(k);
+            rows.push_back(std::move(r));
+        }
+        Row make;
+        make.label = "New folder here, and in it";
+        make.value = "A";
+        make.help = "A folder made in sdmc:" + CardHere() + "/, named now, and this moved into it.";
+        make.id = static_cast<int>(nro_dirs.size());
+        rows.push_back(std::move(make));
+        return rows;
+    }
+    const auto add = [&](int id, std::string label, std::string value, std::string help, bool check = false) {
+        Row r;
+        r.label = std::move(label);
+        r.value = std::move(value);
+        r.help = std::move(help);
+        r.check = check;
+        r.id = id;
+        rows.push_back(std::move(r));
+    };
+    if (folder) {
+        add(kNrStart, "Open", "A", "What is in it.");
+    } else {
+        add(kNrStart, "Start", "A", "Started now, as the homebrew menu starts it: nx2-flow closes, and the program runs in its place.");
+    }
+    add(kNrStar, "Star", g->star ? "On" : "Off",
+        "Starred: listed first. The star is the homebrew menu's own (a small file beside it), so the homebrew menu shows it too.", g->star);
+    if (card) {
+        add(kNrMove, "Move to a folder", "A", "Moved on the card, into another folder of sdmc:" + CardRoot() + "/ (or back to it).");
+        add(kNrNewFolder, "New folder here", "A", "A folder of the card's made in sdmc:" + CardHere() + "/, named now.");
+    }
+    if (folder) {
+        add(kNrRename, "Rename", "A", "The folder renamed on the card.");
+        add(kNrDelete, "Delete the folder", "A", "What is in it goes up a level; the folder is then deleted. No program is deleted.");
+    } else {
+        bool picks = false;
+        for (const ViewDef& v : views) {
+            picks = picks || v.source == "picks";
+        }
+        if (picks || (!card && !views.empty() && !views[view].folders.empty())) {
+            add(kNrPlace, "Views and folders", "A", "In views of picks of yours, and in this view's folders.");
+        }
+        add(kNrDelete, "Delete", "A", "Its file deleted from the card, for good (its own folder too, when nothing else is in it).");
+    }
+    return rows;
+}
+
+Request App::UpdateNro(const Input& in) {
+    Game* g = NroItem();
+    if (!g) {
+        mode = Mode::Shelf;
+        return {};
+    }
+    const std::vector<Row> rows = NroRows();
+    const int n = static_cast<int>(rows.size());
+    if (in.b) {
+        if (nro_page == 1) {
+            nro_page = 0; // (back to the options, on Move to a folder)
+            nro_cursor = 0;
+            const std::vector<Row> top = NroRows();
+            for (std::size_t k = 0; k < top.size(); ++k) {
+                if (top[k].id == kNrMove) {
+                    nro_cursor = static_cast<int>(k);
+                }
+            }
+        } else {
+            mode = Mode::Shelf;
+        }
+        return {};
+    }
+    if (in.up && nro_cursor > 0) {
+        --nro_cursor;
+    }
+    if (in.down && nro_cursor < n - 1) {
+        ++nro_cursor;
+    }
+    nro_cursor = std::clamp(nro_cursor, 0, std::max(0, n - 1));
+    if (n == 0 || !(in.a || ((in.left || in.right) && rows[nro_cursor].id == kNrStar && nro_page == 0))) {
+        return {};
+    }
+    const int id = rows[nro_cursor].id;
+    const bool folder = g->path.rfind("dir:", 0) == 0;
+    const std::string item = folder ? g->path.substr(4) : g->path;
+    if (nro_page == 1) {
+        std::string into;
+        if (id >= 0 && id < static_cast<int>(nro_dirs.size())) {
+            into = nro_dirs[static_cast<std::size_t>(id)];
+        } else {
+            std::string made;
+            if (!MakeCardFolder(CardHere(), made)) {
+                return {};
+            }
+            into = made;
+        }
+        const std::string keep = nro_path;
+        if (MoveToCardFolder(nro_path, into)) {
+            mode = Mode::Shelf;
+            BuildView(keep);
+            slots_for.clear();
+        }
+        return {};
+    }
+    switch (id) {
+    case kNrStart: {
+        mode = Mode::Shelf;
+        return StartGame(*g);
+    }
+    case kNrStar: {
+        const std::string star = StarFile(item);
+        const bool on = !g->star;
+        if (on) {
+            if (std::FILE* f = std::fopen(OnCard(star).c_str(), "wb")) {
+                std::fclose(f);
+            }
+        } else {
+            std::remove(OnCard(star).c_str());
+        }
+        for (std::vector<Game>* list : {&library, &view_games}) {
+            for (Game& x : *list) {
+                if (x.path == item) {
+                    x.star = on;
+                }
+            }
+        }
+        const std::string keep = nro_path;
+        BuildView(keep);
+        slots_for.clear();
+        Notice(on ? "Starred: listed first" : "Star taken off");
+        break;
+    }
+    case kNrMove: {
+        // (the folders of the card's it can go to)
+        nro_dirs.clear();
+        const std::string root = CardRoot();
+        nro_dirs.push_back(root);
+        const std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int level) {
+            for (const std::string& d : ListFolders(dir)) {
+                const std::string full = dir + "/" + d;
+                if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro ||
+                    (folder && (full == item || full.rfind(item + "/", 0) == 0))) {
+                    continue;
+                }
+                nro_dirs.push_back(full);
+                if (level < 3) {
+                    walk(full, level + 1);
+                }
+            }
+        };
+        walk(root, 1);
+        nro_page = 1;
+        nro_cursor = 0;
+        break;
+    }
+    case kNrNewFolder: {
+        std::string made;
+        if (MakeCardFolder(CardHere(), made)) {
+            mode = Mode::Shelf;
+            BuildView("dir:" + made);
+            slots_for.clear();
+        }
+        break;
+    }
+    case kNrRename: {
+        std::string name;
+        const std::string old = item.substr(item.rfind('/') + 1);
+        if (!Platform::AskText("Folder name", old, name) || name.empty() || name == old) {
+            break;
+        }
+        if (name[0] == '.' || name.find_first_of("/\\:*?\"<>|") != std::string::npos) {
+            Notice("A folder's name can't start with a dot or have / \\ : * ? \" < > |", true);
+            break;
+        }
+        const std::string to = item.substr(0, item.rfind('/')) + "/" + name;
+        if (!MoveOnCard(item, to)) {
+            Notice("Could not rename it (is there one of that name?)", true);
+            break;
+        }
+        if (Exists(StarFile(item))) {
+            MoveOnCard(StarFile(item), StarFile(to));
+        }
+        CardMoved(item, to);
+        nro_path = "dir:" + to;
+        BuildView(nro_path);
+        slots_for.clear();
+        Notice("Renamed to " + name);
+        break;
+    }
+    case kNrPlace:
+        OpenPlace();
+        break;
+    case kNrDelete:
+        if (folder) {
+            std::vector<std::string> files;
+            const std::vector<std::string> inside = ListFolders(item, &files);
+            const bool empty = inside.empty() &&
+                               std::all_of(files.begin(), files.end(), [](const std::string& f) { return f.size() > 5 && f[0] == '.' && f.substr(f.size() - 5) == ".star"; });
+            if (empty) {
+                for (const std::string& f : files) {
+                    std::remove(OnCard(item + "/" + f).c_str());
+                }
+                const bool ok = RemoveEmptyFolder(item);
+                if (ok) {
+                    std::remove(OnCard(StarFile(item)).c_str());
+                }
+                mode = Mode::Shelf;
+                BuildView();
+                slots_for.clear();
+                Notice(ok ? "Folder deleted" : "Could not delete the folder", !ok);
+            } else {
+                const std::string parent = item.substr(0, item.rfind('/'));
+                PutQuestion(Ask::UngroupFolder, "Delete the folder " + g->title + "?",
+                            "What is in it (" + Count(inside.size() + files.size(), "thing", "things") + ") goes up to sdmc:" + parent +
+                                "/, then the folder is deleted. Nothing in it is deleted.",
+                            "Move out and delete", "Cancel");
+            }
+        } else {
+            PutQuestion(Ask::DeleteNro, "Delete " + g->title + "?",
+                        "sdmc:" + g->path + " is deleted for good: there is no bin to take it back from. Its settings and data, kept elsewhere, stay.",
+                        "Delete", "Cancel", true);
+        }
+        break;
+    default:
+        break;
+    }
+    return {};
+}
+
+void App::DrawNro(Canvas& c) {
+    const Game* g = NroItem();
+    if (!g) {
+        return;
+    }
+    Dim(c);
+    const int W = c.Width();
+    const int w = 780, x = (W - w) / 2, y = 60, h = 560;
+    c.FillRoundRect(x, y, w, h, 16, kColBg);
+    const bool folder = g->path.rfind("dir:", 0) == 0;
+    font.Draw(c, x + 28, y + 46, font.Truncate(g->title, 26, w - 56), 26, kColText);
+    std::string facts = folder ? "Folder - " + g->note : g->publisher;
+    if (!folder && !g->version.empty()) {
+        facts += (facts.empty() ? "" : " - ") + std::string{"v"} + g->version;
+    }
+    if (!folder && g->size) {
+        facts += (facts.empty() ? "" : " - ") + HumanSize(g->size);
+    }
+    font.Draw(c, x + 28, y + 72, font.Truncate(facts, 17, w - 56), 17, kColTextDim);
+    font.Draw(c, x + 28, y + 96, font.Truncate(GameFact(*g, "path"), 15, w - 56), 15, kColTextDim);
+    c.FillRect(x + 28, y + 110, w - 56, 1, kColLine);
+    if (nro_page == 1) {
+        font.Draw(c, x + 28, y + 140, "Move to", 18, kColText);
+    }
+    const std::vector<Row> rows = NroRows();
+    DrawRows(c, x + 28, y + (nro_page == 1 ? 156 : 126), w - 56, rows, nro_cursor, nro_page == 1 ? 6 : 7);
+    DrawHints(c, {{"A", nro_page == 1 ? "Move here" : "OK"}, {"B", "Back"}});
+}
+
+bool App::StyleFits(int k, int v) const {
+    if (k < 0 || k >= static_cast<int>(styles.size())) {
+        return false;
+    }
+    const std::string& only = styles[static_cast<std::size_t>(k)].only;
+    return only.empty() || (v >= 0 && v < static_cast<int>(views.size()) && views[static_cast<std::size_t>(v)].source == only);
+}
+
+int App::OwnStyleFor(int v) const {
+    if (v < 0 || v >= static_cast<int>(views.size())) {
+        return -1;
+    }
+    for (std::size_t k = 0; k < styles.size(); ++k) {
+        if (!styles[k].only.empty() && styles[k].only == views[static_cast<std::size_t>(v)].source && styles[k].problem.empty()) {
+            return static_cast<int>(k);
+        }
+    }
+    return -1;
+}
+
+void App::FitStyle(bool entering) {
+    if (styles.empty() || views.empty()) {
+        return;
+    }
+    const ViewDef& v = views[static_cast<std::size_t>(view)];
+    int want = -1;
+    if (entering) {
+        // (a view opened: its own layout; with none chosen, the one made for its kind, the homebrew view's)
+        for (std::size_t k = 0; k < styles.size() && !v.style.empty(); ++k) {
+            if (styles[k].id == v.style && styles[k].problem.empty() && StyleFits(static_cast<int>(k), view)) {
+                want = static_cast<int>(k);
+            }
+        }
+        if (want < 0 && v.style.empty()) {
+            want = OwnStyleFor(view);
+        }
+    }
+    if (want < 0 && !StyleFits(style, view)) {
+        // (never a style made for another kind of view: back to the menu's, else the first that suits)
+        for (std::size_t k = 0; k < styles.size(); ++k) {
+            if (styles[k].id == menu_style && StyleFits(static_cast<int>(k), view) && styles[k].problem.empty()) {
+                want = static_cast<int>(k);
+            }
+        }
+        for (std::size_t k = 0; k < styles.size() && want < 0; ++k) {
+            if (styles[k].only.empty() && styles[k].problem.empty()) {
+                want = static_cast<int>(k);
+            }
+        }
+    }
+    if (want >= 0 && want != style) {
+        UseStyle(want);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Styles (style.h)
 
 void App::LoadAllStyles() {
     layout_thumbs.clear(); // (made again from the styles as read now)
     styles = LoadStyles();
+    looks = LoadLooks();
     style = 0;
     const std::string wanted = LowerCase(style_wanted);
     for (std::size_t k = 0; k < styles.size(); ++k) {
@@ -9666,6 +10838,13 @@ void App::LoadAllStyles() {
 void App::UseStyle(int index) {
     if (index < 0 || index >= static_cast<int>(styles.size()) || index == style) {
         return;
+    }
+    if (!StyleFits(index, view)) {
+        Notice(styles[index].name + " is made for the " + SourceName(styles[index].only, plugins) + " view only", true);
+        return;
+    }
+    if (styles[index].only.empty()) {
+        menu_style = styles[index].id;
     }
     style = index;
     script.Unload();
@@ -9691,7 +10870,7 @@ void App::StepStyle(int dir) {
     const int n = static_cast<int>(styles.size());
     for (int step = 1; step <= n; ++step) {
         const int k = ((style + dir * step) % n + n) % n;
-        if (styles[k].problem.empty() && styles_off.count(styles[k].id) == 0) {
+        if (styles[k].problem.empty() && styles_off.count(styles[k].id) == 0 && StyleFits(k, view)) {
             UseStyle(k);
             return;
         }
@@ -9955,6 +11134,7 @@ bool App::DrawStyleShelf(Canvas& c, const ShelfView& shelf, const std::function<
     in.loop = shelf.loop;
     in.gpu = gpu_now;
     in.columns = st.columns;
+    in.palette = &st.palette;
     std::vector<int> shown;
     if (Arranged() && !slots.empty()) {
         shown = slots;
@@ -9986,6 +11166,9 @@ bool App::DrawStyleShelf(Canvas& c, const ShelfView& shelf, const std::function<
     style_good = style;
     std::vector<ShelfPlaced> placed;
     placed.reserve(layout_items.size());
+    // (a layout that colours its plates by the palette's panel already follows the user's)
+    const bool own_panel = st.layout_source.find("$panel") != std::string::npos ||
+                           st.layout_source.find("colors.panel") != std::string::npos;
     for (const LayoutItem& it : layout_items) {
         if (!it.empty && !shelf.loop && (it.place < 0 || it.place >= shelf.count)) {
             continue;
@@ -10008,6 +11191,16 @@ bool App::DrawStyleShelf(Canvas& c, const ShelfView& shelf, const std::function<
         p.pose.radius = std::clamp(it.radius, 0.0f, 0.5f);
         p.plate_pad = it.plate_pad, p.plate_pad_y = it.plate_pad_y, p.plate_radius = it.plate_radius;
         p.plate_top = it.plate_top, p.plate_bottom = it.plate_bottom;
+        if (st.plate_color && it.h >= 30.0f && it.plate_pad >= 3.0f && !own_panel) {
+            // (the user's panel colour, for a layout that gives its plates colours of its own)
+            p.plate_top = (p.plate_top & 0xFF000000u) | (st.plate_color & 0x00FFFFFFu);
+            p.plate_bottom = (p.plate_bottom & 0xFF000000u) | (MixColor(st.plate_color, MakeColor(0, 0, 0), 0.06f) & 0x00FFFFFFu);
+        }
+        p.plate_glass = !st.glass_off && (it.plate_glass || (st.glass_plates && (it.plate_pad > 0 || it.plate_pad_y > 0) && it.h >= 30.0f));
+        if (p.plate_glass && !it.plate_glass) {
+            p.plate_top = (p.plate_top >> 24) >= 0xC0 ? (p.plate_top & 0x00FFFFFFu) | (st.glass.top & 0xFF000000u) : p.plate_top;
+            p.plate_bottom = (p.plate_bottom >> 24) >= 0xC0 ? (p.plate_bottom & 0x00FFFFFFu) | (st.glass.bottom & 0xFF000000u) : p.plate_bottom;
+        }
         p.empty = it.empty;
         if (!it.model.empty()) {
             if (const auto m = st.models.find(it.model); m != st.models.end() && !m->second.tris.empty()) {
@@ -10034,29 +11227,35 @@ bool App::DrawStyleShelf(Canvas& c, const ShelfView& shelf, const std::function<
         }
         const Game& game = games[ShelfIndex(shelf, it.place)];
         const u8 a = static_cast<u8>(std::clamp(it.label_alpha, 0.0f, 1.0f) * 255.0f);
+        const float grow = st.text_scale;
         const auto put = [&](const std::string& text, int size, u32 color0, float dy) {
-            const u32 color = it.label_accent && color0 == kColText ? kColAccent : color0;
+            const u32 color = it.label_accent && color0 == kColText   ? kColAccent
+                              : it.label_color && color0 == kColText     ? it.label_color
+                              : it.label_dim && color0 == kColTextDim    ? it.label_dim
+                                                                         : color0;
             const std::string shown = font.Truncate(text, size, static_cast<int>(it.label_width));
             const int tw = font.Measure(shown, size);
             const float x = it.x + it.label_dx - (it.label_align == "center" ? tw / 2.0f : it.label_align == "right" ? tw : 0.0f);
             font.Draw(c, static_cast<int>(x), static_cast<int>(it.y + it.label_dy + dy), shown, size, WithAlpha(color, a));
         };
         float dy = 0.0f;
+        const int label_size = static_cast<int>(std::lround(it.label_size * grow));
+        const int line_size = static_cast<int>(std::lround(it.line_size * grow));
         if (it.label_title) {
-            put(game.title, it.label_size, kColText, 0.0f);
-            dy = it.label_size * 1.25f;
+            put(game.title, label_size, kColText, 0.0f);
+            dy = it.label_gap >= 0.0f ? label_size + it.label_gap * grow : label_size * 1.25f;
         }
         if (it.label_sub && !game.publisher.empty()) {
-            put(game.publisher + (game.version.empty() ? "" : "   v" + game.version), std::max(10, it.label_size * 3 / 4), kColTextDim, dy);
-            dy += it.label_size;
+            put(game.publisher + (game.version.empty() ? "" : "   v" + game.version), std::max(10, label_size * 3 / 4), kColTextDim, dy);
+            dy += label_size;
         }
         for (const std::string& field : it.fields) {
             const std::string fact = GameFact(game, field);
             if (fact.empty()) {
                 continue;
             }
-            put(fact, it.line_size, field == "error" ? kColError : kColTextDim, dy + (dy > 0 ? 4.0f : 0.0f));
-            dy += it.line_size * 1.45f;
+            put(fact, line_size, field == "error" ? kColError : kColTextDim, dy + (dy > 0 && it.label_gap < 0.0f ? 4.0f : 0.0f));
+            dy += line_size * 1.45f;
         }
     }
     return true;
@@ -10905,7 +12104,7 @@ void App::DrawSettings(Canvas& c) {
             hints = {{"< >", "Change"}};
         } else {
             const bool opens = row.id == kSetFolder || row.id == kSetTransfer || row.id == kSetDups || row.id == kSetFiles ||
-                               row.id == kSetViews || row.id == kSetDump || row.id == kSetOverlayKeys;
+                               row.id == kSetViews || row.id == kSetDump || row.id == kSetOverlayKeys || row.id == kSetLookEdit;
             hints = {{"A", opens ? "Open" : "Select"}};
         }
         if (from_hint) {
@@ -11234,6 +12433,8 @@ bool App::SelectRow(std::string_view label) {
     }
     case Mode::Advanced:
         return pick(AdvancedRows(), advanced_cursor);
+    case Mode::Nro:
+        return pick(NroRows(), nro_cursor);
     case Mode::Saves:
         return pick(SaveRows(), saves_cursor);
     case Mode::Settings: {

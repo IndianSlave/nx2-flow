@@ -10,6 +10,7 @@
 #include <GLES2/gl2.h>
 #include <switch.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,10 @@
 #include "ui_views.h"
 
 using namespace SwitchFrontend::Ui;
+
+namespace Gpu {
+void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+}
 
 namespace {
 
@@ -192,6 +197,66 @@ void main() {
 }
 )";
 
+// Glass (FillGlass): the screen as it is, made a quarter as large (each texel the mean of four by four of its pixels), then
+// blurred across and down, then seen through each pane. Each samples by where it is drawn (gl_FragCoord), in the GL's own
+// up-going y, as the copy of the screen is.
+const char* const kGlassDown = R"(
+precision mediump float;
+uniform sampler2D u_tex;
+uniform vec2 u_src;   // one texel of the screen's copy
+uniform vec2 u_size;  // the small picture's size
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_size;
+    vec4 c = texture2D(u_tex, uv + vec2(-u_src.x, -u_src.y)) + texture2D(u_tex, uv + vec2(u_src.x, -u_src.y)) +
+             texture2D(u_tex, uv + vec2(-u_src.x, u_src.y)) + texture2D(u_tex, uv + vec2(u_src.x, u_src.y));
+    gl_FragColor = vec4(c.rgb * 0.25, 1.0);
+}
+)";
+
+// A Gaussian of nine taps along u_dir (in the small picture's texels, spread by how strong the blur is).
+const char* const kGlassBlur = R"(
+precision mediump float;
+uniform sampler2D u_tex;
+uniform vec2 u_dir;
+uniform vec2 u_size;
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_size;
+    vec3 c = texture2D(u_tex, uv).rgb * 0.2270270;
+    c += (texture2D(u_tex, uv + u_dir * 1.3846154).rgb + texture2D(u_tex, uv - u_dir * 1.3846154).rgb) * 0.3162162;
+    c += (texture2D(u_tex, uv + u_dir * 3.2307692).rgb + texture2D(u_tex, uv - u_dir * 3.2307692).rgb) * 0.0702703;
+    gl_FragColor = vec4(c, 1.0);
+}
+)";
+
+// A pane: its rounded outline (a signed distance, its edge smoothed), the blurred screen under it a little more vivid, a tint
+// from its top to its bottom, a light along its top and its rim lit.
+const char* const kGlass = R"(
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec4 u_rect;     // x0, y0, x1, y1 (the screen's pixels, y down)
+uniform float u_radius, u_screen_h, u_edge_w, u_shine, u_sat;
+uniform vec4 u_top, u_bottom, u_edge;
+uniform vec2 u_screen_px;
+void main() {
+    vec2 p = vec2(gl_FragCoord.x, u_screen_h - gl_FragCoord.y);
+    vec2 mid = (u_rect.xy + u_rect.zw) * 0.5, half_ = (u_rect.zw - u_rect.xy) * 0.5;
+    vec2 q = abs(p - mid) - (half_ - vec2(u_radius));
+    float inside = u_radius - (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+    float cover = clamp(inside + 0.5, 0.0, 1.0);
+    if (cover <= 0.0) discard;
+    vec3 b = texture2D(u_tex, gl_FragCoord.xy / u_screen_px).rgb;
+    float l = dot(b, vec3(0.299, 0.587, 0.114));
+    b = mix(vec3(l), b, u_sat);
+    float t = clamp((p.y - u_rect.y) / max(u_rect.w - u_rect.y, 1.0), 0.0, 1.0);
+    vec4 tint = mix(u_top, u_bottom, t);
+    vec3 c = mix(b, tint.rgb, tint.a);
+    c += vec3(u_shine * 0.18 * max(0.0, 1.0 - t * 2.2));
+    float rim = clamp(u_edge_w + 0.5 - inside, 0.0, 1.0) * u_edge.a * (1.0 - 0.55 * t);
+    if (u_edge_w > 0.0) c = mix(c, u_edge.rgb, rim);
+    gl_FragColor = vec4(clamp(c, 0.0, 1.0), cover);
+}
+)";
+
 struct Program {
     GLuint id{};
     GLint screen{}, tex{};
@@ -206,8 +271,13 @@ struct Program {
         return loc;
     }
 };
-Program g_color, g_layer, g_quad, g_box, g_picture, g_piece;
+Program g_color, g_layer, g_quad, g_box, g_picture, g_piece, g_glass_down, g_glass_blur, g_glass_pane;
 GLuint g_layer_tex;
+// (glass: the screen's copy, and the two small pictures the blur goes between, with their framebuffers; made the first time)
+constexpr int kGlassW = kPanelW / 4, kGlassH = kPanelH / 4;
+GLuint g_glass_screen, g_glass_tex[2], g_glass_fbo[2];
+int g_glass_frame = -1;   // (the frame whose screen was blurred)
+bool g_glass_ok = true;   // (false: the framebuffers couldn't be made; panes are then tinted only)
 
 struct Texture {
     GLuint id{};
@@ -451,6 +521,134 @@ public:
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         }
     }
+
+    void Glass(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32 edge, float edge_w, float shine, float blur,
+               float saturation) override {
+        if (g_glass_frame != g_frame) {
+            g_glass_frame = g_frame;
+            BlurScreen(blur);
+        }
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        Program& p = g_glass_pane;
+        glUseProgram(p.id);
+        glBindTexture(GL_TEXTURE_2D, g_glass_ok ? g_glass_tex[0] : g_layer_tex);
+        glUniform4f(p.U("u_rect"), x, y, x + w, y + h);
+        glUniform1f(p.U("u_radius"), r);
+        glUniform1f(p.U("u_screen_h"), kH);
+        glUniform2f(p.U("u_screen_px"), kW, kH);
+        glUniform1f(p.U("u_edge_w"), edge_w);
+        glUniform1f(p.U("u_shine"), shine);
+        glUniform1f(p.U("u_sat"), saturation);
+        const auto rgba = [&](const char* name, u32 c, float alpha_scale) {
+            glUniform4f(p.U(name), (c & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f,
+                        ((c >> 24) & 0xFF) / 255.0f * alpha_scale);
+        };
+        // (without the blurred screen: the tint alone, as a see-through pane)
+        rgba("u_top", top, 1.0f);
+        rgba("u_bottom", bottom, 1.0f);
+        rgba("u_edge", edge, 1.0f);
+        if (!g_glass_ok) {
+            FillShaded(x, y, w, h, r, top, bottom);
+            return;
+        }
+        Rect(p, std::floor(x) - 1, std::floor(y) - 1, std::ceil(x + w) + 1, std::ceil(y + h) + 1, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    }
+
+private:
+    /// The screen as drawn so far, copied, made small and blurred: into g_glass_tex[0].
+    static void BlurScreen(float blur) {
+        if (!g_glass_ok) {
+            return;
+        }
+        if (g_glass_screen == 0) {
+            glGenTextures(1, &g_glass_screen);
+            glBindTexture(GL_TEXTURE_2D, g_glass_screen);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kPanelW, kPanelH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glGenTextures(2, g_glass_tex);
+            glGenFramebuffers(2, g_glass_fbo);
+            for (int k = 0; k < 2; ++k) {
+                glBindTexture(GL_TEXTURE_2D, g_glass_tex[k]);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kGlassW, kGlassH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glBindFramebuffer(GL_FRAMEBUFFER, g_glass_fbo[k]);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_glass_tex[k], 0);
+                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                    g_glass_ok = false;
+                }
+            }
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            if (!g_glass_ok) {
+                Gpu::Log("glass: its framebuffers couldn't be made; panes are tinted only\n");
+                return;
+            }
+        }
+        glBindTexture(GL_TEXTURE_2D, g_glass_screen);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, kPanelW, kPanelH);
+        glDisable(GL_BLEND);
+        glViewport(0, 0, kGlassW, kGlassH);
+        const float gw = static_cast<float>(kGlassW), gh = static_cast<float>(kGlassH);
+        // (the screen made small)
+        glBindFramebuffer(GL_FRAMEBUFFER, g_glass_fbo[0]);
+        glUseProgram(g_glass_down.id);
+        glUniform2f(g_glass_down.screen, gw, gh);
+        glUniform2f(g_glass_down.U("u_src"), 1.0f / kW, 1.0f / kH);
+        glUniform2f(g_glass_down.U("u_size"), gw, gh);
+        Rect(g_glass_down, 0, 0, gw, gh, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        // (blurred across, then down; twice for a strong blur)
+        const float spread = std::clamp(blur / 10.0f, 0.4f, 3.0f);
+        const int passes = blur > 30.0f ? 2 : 1;
+        glUseProgram(g_glass_blur.id);
+        glUniform2f(g_glass_blur.screen, gw, gh);
+        glUniform2f(g_glass_blur.U("u_size"), gw, gh);
+        for (int pass = 0; pass < passes; ++pass) {
+            glBindFramebuffer(GL_FRAMEBUFFER, g_glass_fbo[1]);
+            glBindTexture(GL_TEXTURE_2D, g_glass_tex[0]);
+            glUniform2f(g_glass_blur.U("u_dir"), spread / gw, 0.0f);
+            Rect(g_glass_blur, 0, 0, gw, gh, 0xFFFFFFFFu, 0xFFFFFFFFu);
+            glBindFramebuffer(GL_FRAMEBUFFER, g_glass_fbo[0]);
+            glBindTexture(GL_TEXTURE_2D, g_glass_tex[1]);
+            glUniform2f(g_glass_blur.U("u_dir"), 0.0f, spread / gh);
+            Rect(g_glass_blur, 0, 0, gw, gh, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, kPanelW, kPanelH);
+        glEnable(GL_BLEND);
+    }
+
+    /// A rounded box of plain colour, top to bottom (as FillRoundRectShaded draws it on the GPU).
+    void FillShaded(float x, float y, float w, float h, float r, u32 top, u32 bottom) {
+        constexpr int kArc = 8;
+        std::vector<float> xy;
+        std::vector<u32> col;
+        const float cxs[4] = {x + w - r, x + r, x + r, x + w - r}, cys[4] = {y + r, y + r, y + h - r, y + h - r};
+        std::vector<float> ring;
+        for (int corner = 0; corner < 4; ++corner) {
+            for (int k = 0; k <= kArc; ++k) {
+                const float a = (corner * 90.0f + 90.0f * k / kArc) * 3.14159265f / 180.0f;
+                ring.push_back(cxs[corner] + r * std::cos(a));
+                ring.push_back(cys[corner] - r * std::sin(a));
+            }
+        }
+        const int n = static_cast<int>(ring.size() / 2);
+        const float mx = x + w / 2, my = y + h / 2;
+        const auto at = [&](float py) { return MixColor(top, bottom, h <= 0 ? 0.0f : (py - y) / h); };
+        for (int k = 0; k < n; ++k) {
+            const int j = (k + 1) % n;
+            const float pts[6] = {mx, my, ring[2 * k], ring[2 * k + 1], ring[2 * j], ring[2 * j + 1]};
+            xy.insert(xy.end(), pts, pts + 6);
+            col.push_back(at(my));
+            col.push_back(at(ring[2 * k + 1]));
+            col.push_back(at(ring[2 * j + 1]));
+        }
+        Triangles(xy.data(), col.data(), static_cast<int>(col.size()));
+    }
 };
 Sink g_sink;
 
@@ -525,7 +723,8 @@ bool Start(std::string& why) {
     Log("GL: %s, %s, %s\n", (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
     eglSwapInterval(g_display, 1);
     if (!Link(g_color, kColor, why) || !Link(g_layer, kLayer, why) || !Link(g_quad, kQuad, why) || !Link(g_box, kBox, why) ||
-        !Link(g_picture, kPicture, why) || !Link(g_piece, kPiece, why)) {
+        !Link(g_picture, kPicture, why) || !Link(g_piece, kPiece, why) || !Link(g_glass_down, kGlassDown, why) ||
+        !Link(g_glass_blur, kGlassBlur, why) || !Link(g_glass_pane, kGlass, why)) {
         Log("failed: %s\n", why.c_str());
         Stop();
         return false;
@@ -595,6 +794,9 @@ void Stop() {
     g_surface = EGL_NO_SURFACE;
     g_context = EGL_NO_CONTEXT;
     g_textures.clear();
+    g_glass_screen = 0, g_glass_tex[0] = g_glass_tex[1] = 0, g_glass_fbo[0] = g_glass_fbo[1] = 0;
+    g_glass_frame = -1;
+    g_glass_ok = true;
 }
 
 } // namespace Gpu

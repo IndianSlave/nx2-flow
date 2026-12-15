@@ -1,9 +1,55 @@
 {
   "name": "Spotlight",
   "author": "nx2-flow",
-  "description": "Large center cover with small neighbors.",
+  "description": "One large case under a white spot on a black stage, the rest small along the floor.",
   "native": "spotlight",
   "endless": true,
+  "theme": "dark",
+  "palette": {
+    "background": "#1C1C1F",
+    "background2": "#050506",
+    "accent": "#FFFFFF",
+    "text": "#FFFFFF",
+    "textDim": "#A4A4AA",
+    "panel": "#1D1D20",
+    "panelHi": "#29292D",
+    "badge": "#3E3E44",
+    "line": "#37373C",
+    "accentDim": "#55555C",
+    "onAccent": "#101012"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "glow", "color": "$accent", "x": 0.5, "y": 0.605, "radius": 540, "alpha": 0.045 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 380, "alpha": 0.05 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 230, "alpha": 0.05 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/80", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "zoom",

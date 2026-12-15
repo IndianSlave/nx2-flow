@@ -1,64 +1,146 @@
 {
   "name": "Showcase",
   "author": "nx2-flow",
-  "description": "Large cover with full metadata panel.",
+  "description": "The chosen game large under a soft light, its facts on a pane of glass, every game in a glass dock below.",
   "endless": false,
   "navigation": {
     "type": "line",
     "select": "start"
   },
   "theme": "dark",
+  "palette": {
+    "background": "#18131D",
+    "background2": "#08070A",
+    "accent": "#FF8C7A",
+    "text": "#FFFFFF",
+    "textDim": "#C4BAC6",
+    "panel": "#1E1824",
+    "glow": "#7C5CFF",
+    "badge": "#342B3B",
+    "line": "#3A3140"
+  },
   "colors": {
-    "background": "#16181D",
-    "text": "#F2F4F8",
-    "textDim": "#9AA3B2",
-    "accent": "#4FD1C5",
-    "onAccent": "#10221F",
-    "surface": "#22262E",
-    "surfaceHi": "#2C313B",
-    "badge": "#3A404C",
-    "line": "#343A45",
-    "hintBar": "#16181D"
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$badge",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#2A0E09",
+    "line": "$line",
+    "hintBar": "$background",
+    "wall": "$background",
+    "horizon": "$background2"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#1B1E25",
-      "bottom": "#0E1014",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
       "type": "selected",
-      "alpha": 0.22,
+      "alpha": 0.42,
       "fit": "cover",
+      "speed": 0,
       "images": "/nx2-flow/backgrounds",
       "fallback": "cover"
     },
     {
       "type": "gradient",
-      "top": "#16181DB0",
-      "bottom": "#16181D",
+      "top": "$background/90",
+      "bottom": "$background2/F0",
       "from": 0,
       "to": 1
+    },
+    {
+      "type": "glow",
+      "color": "$glow",
+      "x": 0.75,
+      "y": 0.2,
+      "radius": 560,
+      "alpha": 0.14
+    },
+    {
+      "type": "glow",
+      "color": "$accent",
+      "x": 0.235,
+      "y": 0.42,
+      "radius": 330,
+      "alpha": 0.16
+    }
+  ],
+  "glass": {
+    "blur": 28,
+    "tint": "$panel/60",
+    "edge": "#FFFFFF48",
+    "edgeWidth": 1.2,
+    "shine": 0.2,
+    "saturation": 1.3,
+    "plates": false,
+    "panels": false,
+    "buttons": false
+  },
+  "panels": [
+    {
+      "type": "box",
+      "x": 548,
+      "y": 92,
+      "w": 668,
+      "h": 320,
+      "radius": 24,
+      "glass": true,
+      "top": "$panel/58",
+      "bottom": "$panel/90"
+    },
+    {
+      "type": "box",
+      "x": 584,
+      "y": 206,
+      "w": 596,
+      "h": 1,
+      "radius": 0,
+      "color": "$text/22"
+    },
+    {
+      "type": "box",
+      "x": 64,
+      "y": 512,
+      "w": 1152,
+      "h": 96,
+      "radius": 26,
+      "glass": true,
+      "top": "$panel/50",
+      "bottom": "$panel/88"
     }
   ],
   "cover": {
-    "reflection": true,
+    "reflection": false,
     "float": true,
     "case": true,
-    "outline": "#4FD1C5"
+    "outline": "$accent"
   },
   "text": {
     "header": true,
     "host": false,
     "counter": true,
     "title": false,
-    "subtitle": false
+    "subtitle": false,
+    "shadow": "#00000060",
+    "texts": [
+      { "text": "{kind}", "x": 584, "y": 136, "size": 14, "color": "$accent", "align": "left" }
+    ]
   },
   "launch": {
     "screen": "intro",
     "intro": "hero",
-    "seconds": 1.2
+    "seconds": 1.2,
+    "ring": "$accent"
   }
 }

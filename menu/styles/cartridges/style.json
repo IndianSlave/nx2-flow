@@ -1,62 +1,114 @@
 {
   "name": "Cartridges",
   "author": "nx2-flow",
-  "description": "8-bit 3D cartridges with pixel text.",
+  "description": "8-bit cartridges in a grid on a starry night, pixel font.",
   "endless": false,
   "navigation": {
     "type": "grid",
     "columns": 5
   },
   "theme": "dark",
-  "colors": {
+  "palette": {
     "background": "#000000",
-    "text": "#FCFCFC",
-    "textDim": "#BCBCBC",
+    "background2": "#0A0A26",
     "accent": "#E40058",
-    "onAccent": "#FCFCFC",
-    "surface": "#1C1C1C",
-    "surfaceHi": "#2C2C2C",
-    "badge": "#3C3C3C",
-    "line": "#3C3C3C",
-    "hintBar": "#000000"
+    "text": "#FCFCFC",
+    "textDim": "#A4A4B8",
+    "panel": "#0C0C20"
+  },
+  "colors": {
+    "background": "$background",
+    "wall": "$background",
+    "horizon": "$background2",
+    "text": "$text",
+    "textDim": "$textDim",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "onAccent": "$text",
+    "surface": "$panel",
+    "surfaceHi": "$panel",
+    "badge": "$textDim/40",
+    "line": "$textDim/60",
+    "hintBar": "$background"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#000000",
-      "bottom": "#0C0C24",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
       "type": "particles",
-      "color": "#FCFCFC",
-      "count": 30,
+      "color": "$text",
+      "count": 56,
       "size": [
-        1,
-        2
+        0.8,
+        1.5
       ],
       "speed": 0,
-      "alpha": 0.5
+      "alpha": 0.55,
+      "seed": 3
+    },
+    {
+      "type": "particles",
+      "color": "$text",
+      "count": 10,
+      "size": [
+        1.8,
+        2.6
+      ],
+      "speed": 0,
+      "alpha": 0.85,
+      "seed": 11
+    },
+    {
+      "type": "gradient",
+      "top": "#00000000",
+      "bottom": "#00000070",
+      "from": 0.8,
+      "to": 1
     },
     {
       "type": "scanlines",
-      "color": "#00000060",
+      "color": "#00000066",
       "size": [
         3,
         3
       ]
     }
   ],
+  "panels": [
+    {
+      "type": "box",
+      "x": 336,
+      "y": 558,
+      "w": 608,
+      "h": 102,
+      "radius": 0,
+      "color": "$text"
+    },
+    {
+      "type": "box",
+      "x": 342,
+      "y": 564,
+      "w": 596,
+      "h": 90,
+      "radius": 0,
+      "color": "$panel"
+    }
+  ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#E40058",
+    "outline": "$accent",
     "pixelate": 6
   },
   "models": {
-    "nes": {
+    "cart8": {
       "parts": [
         {
           "box": [
@@ -456,29 +508,91 @@
     "counter": false,
     "title": {
       "show": true,
-      "y": -118,
+      "y": 603,
       "size": 30
     },
     "subtitle": false,
     "texts": [
       {
         "text": "SELECT A GAME",
-        "y": 66,
+        "y": 72,
         "size": 30,
-        "color": "#FCFCFC"
+        "color": "$text"
+      },
+      {
+        "text": "{index}/{count}",
+        "x": 1188,
+        "y": 72,
+        "size": 21,
+        "align": "right",
+        "color": "$textDim"
       },
       {
         "text": "PUSH START",
-        "y": 640,
-        "size": 24,
-        "color": "#E40058",
+        "y": 639,
+        "size": 21,
+        "color": "$accent",
         "blink": 1.2
       }
     ]
   },
   "buttons": {
     "pills": false,
-    "corners": true
+    "corners": false,
+    "items": [
+      {
+        "action": "settings",
+        "x": 96,
+        "y": 609,
+        "size": 48,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "gear",
+        "ring": "$textDim",
+        "ringWidth": 3,
+        "shadow": false
+      },
+      {
+        "action": "transfer",
+        "x": 162,
+        "y": 609,
+        "size": 48,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "link",
+        "ring": "$textDim",
+        "ringWidth": 3,
+        "shadow": false
+      },
+      {
+        "action": "options",
+        "x": 1118,
+        "y": 609,
+        "size": 48,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "info",
+        "ring": "$textDim",
+        "ringWidth": 3,
+        "shadow": false
+      },
+      {
+        "action": "exit",
+        "x": 1184,
+        "y": 609,
+        "size": 48,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "power",
+        "ring": "$textDim",
+        "ringWidth": 3,
+        "shadow": false
+      }
+    ]
   },
   "launch": {
     "screen": "intro",

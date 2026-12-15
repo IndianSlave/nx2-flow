@@ -1,62 +1,195 @@
 {
   "name": "Pixel List",
   "author": "nx2-flow",
-  "description": "Retro 8-bit text list.",
+  "description": "A pixel-font game list in white on blue, framed, with scanlines.",
   "endless": false,
   "navigation": {
     "type": "vertical"
   },
   "theme": "dark",
-  "colors": {
-    "background": "#0828A8",
-    "text": "#FCFCFC",
-    "textDim": "#A4B4FC",
+  "palette": {
+    "background": "#0A2AA8",
+    "background2": "#07209A",
     "accent": "#FCE4A0",
-    "onAccent": "#0828A8",
-    "surface": "#0C34C8",
-    "surfaceHi": "#1844E0",
-    "badge": "#2050F0",
-    "line": "#3C5CF0",
-    "hintBar": "#0828A8"
+    "text": "#FCFCFC",
+    "textDim": "#9CB2F6",
+    "panel": "#2448E0"
+  },
+  "colors": {
+    "background": "$background",
+    "wall": "$background",
+    "horizon": "$background2",
+    "text": "$text",
+    "textDim": "$textDim",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "onAccent": "$background",
+    "surface": "$panel",
+    "surfaceHi": "$panel",
+    "badge": "$background",
+    "line": "$textDim",
+    "hintBar": "$background"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#0828A8",
-      "bottom": "#0828A8",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
+      "type": "gradient",
+      "top": "#00000038",
+      "bottom": "#00000000",
+      "from": 0,
+      "to": 0.14
+    },
+    {
+      "type": "gradient",
+      "top": "#00000000",
+      "bottom": "#00000040",
+      "from": 0.84,
+      "to": 1
+    },
+    {
       "type": "scanlines",
-      "color": "#00000040",
+      "color": "#00000048",
       "size": [
         3,
         3
       ]
     }
   ],
+  "panels": [
+    {
+      "type": "box",
+      "x": 27,
+      "y": 15,
+      "w": 1226,
+      "h": 6,
+      "radius": 0,
+      "color": "$text"
+    },
+    {
+      "type": "box",
+      "x": 27,
+      "y": 699,
+      "w": 1226,
+      "h": 6,
+      "radius": 0,
+      "color": "$text"
+    },
+    {
+      "type": "box",
+      "x": 27,
+      "y": 15,
+      "w": 6,
+      "h": 690,
+      "radius": 0,
+      "color": "$text"
+    },
+    {
+      "type": "box",
+      "x": 1247,
+      "y": 15,
+      "w": 6,
+      "h": 690,
+      "radius": 0,
+      "color": "$text"
+    },
+    {
+      "type": "box",
+      "x": 39,
+      "y": 27,
+      "w": 1202,
+      "h": 3,
+      "radius": 0,
+      "color": "$textDim"
+    },
+    {
+      "type": "box",
+      "x": 39,
+      "y": 690,
+      "w": 1202,
+      "h": 3,
+      "radius": 0,
+      "color": "$textDim"
+    },
+    {
+      "type": "box",
+      "x": 39,
+      "y": 27,
+      "w": 3,
+      "h": 666,
+      "radius": 0,
+      "color": "$textDim"
+    },
+    {
+      "type": "box",
+      "x": 1238,
+      "y": 27,
+      "w": 3,
+      "h": 666,
+      "radius": 0,
+      "color": "$textDim"
+    },
+    {
+      "type": "box",
+      "x": 42,
+      "y": 117,
+      "w": 1196,
+      "h": 3,
+      "radius": 0,
+      "color": "$textDim"
+    },
+    {
+      "type": "box",
+      "x": 42,
+      "y": 624,
+      "w": 1196,
+      "h": 3,
+      "radius": 0,
+      "color": "$textDim"
+    }
+  ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#FCE4A0",
-    "pixelate": 8
+    "outline": "$accent",
+    "pixelate": 6
   },
   "text": {
     "font": "pixel",
     "pixel": 3,
     "header": false,
     "host": false,
-    "counter": true,
+    "counter": false,
     "title": false,
     "subtitle": false,
     "texts": [
       {
-        "text": "- GAME SELECT -",
-        "y": 70,
+        "text": "GAME SELECT",
+        "y": 84,
         "size": 30,
-        "color": "#FCE4A0"
+        "color": "$accent"
+      },
+      {
+        "text": "{time}",
+        "x": 84,
+        "y": 84,
+        "size": 21,
+        "color": "$textDim"
+      },
+      {
+        "text": "{index}/{count}",
+        "x": 1196,
+        "y": 84,
+        "size": 21,
+        "align": "right",
+        "color": "$textDim"
       }
     ]
   },
@@ -75,7 +208,31 @@
         "label": "STYLE"
       }
     ],
-    "corners": false
+    "corners": false,
+    "items": [
+      {
+        "action": "settings",
+        "x": 87,
+        "y": 668,
+        "size": 36,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "gear",
+        "shadow": false
+      },
+      {
+        "action": "exit",
+        "x": 1193,
+        "y": 668,
+        "size": 36,
+        "shape": "square",
+        "background": "$panel",
+        "color": "$text",
+        "icon": "power",
+        "shadow": false
+      }
+    ]
   },
   "launch": {
     "screen": "intro",
