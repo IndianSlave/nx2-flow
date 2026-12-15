@@ -19,6 +19,26 @@ using SwitchFrontend::Ui::Canvas;
 using SwitchFrontend::Ui::Image;
 using SwitchFrontend::Ui::u32;
 using SwitchFrontend::Ui::Model;
+using SwitchFrontend::Ui::GlassLook;
+
+/// What the user changed of a style's look (Settings > Look > Colours and fonts, or the companion), kept apart from the style
+/// in /nx2-flow/style-looks.json by its id: a built-in style stays as it comes, and is updated with the menu.
+struct StyleLook {
+    // (background, background2, accent, text, textDim, panel, or any other name of the style's palette)
+    std::map<std::string, u32> colors;
+    std::string font;      // "": the style's; menu, bold, pixel
+    float text_size{};     // 0: the style's; else a factor of its sizes (0.8..1.4)
+    std::string shadow;    // "": automatic (when the text is hard to read on its background); on, off
+    std::string glass;     // "": the style's; on, off
+    float glass_blur{-1};  // (<0: the style's)
+    u32 glass_tint{};      // (0: the style's)
+    bool Empty() const {
+        return colors.empty() && font.empty() && text_size == 0 && shadow.empty() && glass.empty() && glass_blur < 0 && glass_tint == 0;
+    }
+};
+
+/// The names of the colours everyone can change (each style may name more in its "palette").
+inline constexpr const char* kLookColors[] = {"background", "background2", "accent", "text", "textDim", "panel"};
 
 /// One layer of a style's background, drawn back to front.
 struct StyleLayer {
@@ -108,6 +128,7 @@ struct Style {
     std::string layout_name;    // (where it came from, for messages)
     bool endless{true};
     bool folders{};
+    std::string only; // (style.json's "only": the one source of views it is for, "homebrew"; empty: any view)
     std::string navigation{"line"}; // line (left and right), grid, vertical
     // (what A on a game does: "zoom", its case brought forward with a Start and an Options button, as WiiFlow; "start", started at
     // once. Empty: zoom in a line, start in a grid, a vertical list or an arranged style)
@@ -123,6 +144,7 @@ struct Style {
     bool show_title{true}, show_subtitle{true};
     bool show_clock{};
     int clock_x{-1}, clock_y{40}, clock_size{20}; // (x -1: the middle)
+    u32 clock_color{};        // (0: the text's)
     bool show_battery{};
     int battery_x{1180}, battery_y{40}, battery_size{18};
     // (an open folder's name, with an arrow back: where, how large, its colours; 0: the theme's)
@@ -130,6 +152,19 @@ struct Style {
     int folder_x{32}, folder_y{30}, folder_size{24};
     u32 folder_color{}, folder_background{};
     int pixel_font{};        // (a pixel font: each of its pixels this many wide; 0 the menu's own font)
+    bool text_bold{};        // (the user's: the shelf's text drawn heavier)
+    float text_scale{1.0f};  // (the user's: the sizes of the text a layout.js writes beside its games, as the style's are)
+    u32 text_shadow{};       // (a shadow under the shelf's text, of this colour; 0 none: the user's, or chosen to keep it legible)
+    // (its colours by name, "$name" anywhere a colour is given: its own "palette", then the menu's names, then the user's)
+    std::map<std::string, u32> palette;
+    // (glass: how it looks, and what is glass without saying so: every plate behind a game, every box panel, every button)
+    GlassLook glass;
+    bool glass_plates{}, glass_panels{}, glass_buttons{};
+    bool glass_off{};        // (the user turned it off: nothing is)
+    // (the user's panel colour, for the plates a layout.js gives a colour of its own: 0 none)
+    u32 plate_color{};
+    std::string json;        // style.json as read (to read it again with the user's look)
+    StyleLook look;          // (the user's, as applied)
     int pixelate{};          // (the games' pictures in squares of this many pixels)
     struct Text {
         std::string text;           // ({time}, {date}, {battery}, {title}, {publisher}, {index}, {count}, {style} are filled in)
@@ -146,6 +181,7 @@ struct Style {
         std::string file;           // (image: in the style's folder)
         float alpha{1.0f};
         bool shadow{};
+        bool glass{};               // (box: a pane of glass, its colours the tint)
         bool loaded{};
         Image img;
     };
@@ -168,6 +204,7 @@ struct Style {
         float text_size{16};
         // (a tab's button, "games" or "media": its colours while its section is the one shown; 0 the button's own)
         u32 active_background{}, active_color{};
+        bool glass{};               // (its background a pane of glass, its colour the tint)
         bool loaded{};
         Image img;
     };
@@ -209,7 +246,7 @@ struct Style {
 };
 
 /// Every style: the built-in ones first, then the card's (/nx2-flow/styles/*/style.json, or /nx2-flow/styles/*.zip, unpacked
-/// once into /nx2-flow/cache/styles/), each by its folder's (or zip's) name.
+/// once into /nx2-flow/cache/styles/), each by its folder's (or zip's) name; each with the user's look of it (LoadLooks).
 std::vector<Style> LoadStyles();
 
 /// The style a name stands for (a plugin's "layout", say): a built-in's id or name, a style's folder or zip name in
@@ -218,6 +255,16 @@ int FindStyle(const std::vector<Style>& styles, const std::string& wanted);
 
 /// A style from anywhere on the card, by its full path: a folder with a style.json, or a style's .zip.
 bool LoadStyleAt(const std::string& path, Style& style, std::string& why);
+
+/// The user's looks of the styles (/nx2-flow/style-looks.json), by style id; and written back.
+std::map<std::string, StyleLook> LoadLooks();
+bool SaveLooks(const std::map<std::string, StyleLook>& looks);
+
+/// The style read again from its style.json with this look of the user's (an empty one: as it comes).
+void ApplyLook(Style& style, const StyleLook& look);
+
+/// A style's colour as it stands for its look: the palette's (after the user's), else the menu's role's of that name.
+u32 StyleColor(const Style& style, const std::string& name);
 
 /// A built-in style written to /nx2-flow/styles/<id>-copy/ (or -copy2...), to start one's own from. `to`: the folder made.
 bool CopyStyle(const Style& style, std::string& to, std::string& error);
@@ -270,6 +317,7 @@ struct LayoutInput {
     const std::vector<int>* slots{};
     int selected_slot{}, carrying{-1}, page_columns{4}, page_rows{3};
     float page{};
+    const std::map<std::string, u32>* palette{}; // (the style's colours: ctx.colors, and "$name" in what it gives)
 };
 
 /// What layout.js says of one game: where it stands, how it is turned, what it is.
@@ -289,6 +337,7 @@ struct LayoutItem {
     float radius{0.024f};  // its corners' roundness, a share of its height
     float plate_pad{}, plate_pad_y{}, plate_radius{};  // a plate behind it, round its edges (glass, a frame): how far out, how round
     u32 plate_top{}, plate_bottom{};
+    bool plate_glass{};    // its plate a pane of glass (plate.glass), its colours the tint
     bool empty{};          // an empty place of an arranged grid (only its plate is drawn)
     int slot{-1};          // its place in an arranged style (for the pointer)
     std::string model;     // a model of the style's, in place of a case
@@ -304,6 +353,8 @@ struct LayoutItem {
     float label_width{560}; // (longer lines are cut short)
     bool label_sub{};      // the publisher under the title
     float label_alpha{1.0f};
+    u32 label_color{}, label_dim{}; // (the name's and the facts' colours; 0: the style's text and secondary text)
+    float label_gap{-1.0f};         // (pixels between the name and the facts; below 0: a quarter of the name's size)
 };
 
 /// A style's layout.js, run each frame. One at a time: the style in use.

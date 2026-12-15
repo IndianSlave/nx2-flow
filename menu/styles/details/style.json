@@ -1,49 +1,110 @@
 {
   "name": "Details",
   "author": "nx2-flow",
-  "description": "Full-width list with file details.",
+  "description": "A table of wide rows on a graphite sheet: name and maker, what it is, version and size.",
   "endless": false,
   "navigation": {
     "type": "vertical"
   },
   "theme": "dark",
+  "palette": {
+    "background": "#121619",
+    "background2": "#080A0C",
+    "accent": "#2DD4BF",
+    "text": "#EEF2F4",
+    "textDim": "#8E9AA4",
+    "panel": "#182024",
+    "glow": "#1E6F86",
+    "badge": "#26313A",
+    "line": "#2A353D"
+  },
   "colors": {
-    "background": "#16181D",
-    "text": "#F2F4F8",
-    "textDim": "#9AA3B2",
-    "accent": "#4FD1C5",
-    "onAccent": "#10221F",
-    "surface": "#22262E",
-    "surfaceHi": "#2C313B",
-    "badge": "#3A404C",
-    "line": "#343A45",
-    "hintBar": "#16181D"
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$badge",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#06201C",
+    "line": "$line",
+    "hintBar": "$background",
+    "wall": "$background",
+    "horizon": "$background2"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#1B1E25",
-      "bottom": "#111317",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
+    },
+    {
+      "type": "glow",
+      "color": "$glow",
+      "x": 0.92,
+      "y": -0.05,
+      "radius": 700,
+      "alpha": 0.12
+    },
+    {
+      "type": "glow",
+      "color": "$accent",
+      "x": 0.05,
+      "y": 1.0,
+      "radius": 520,
+      "alpha": 0.06
+    }
+  ],
+  "panels": [
+    {
+      "type": "box",
+      "x": 64,
+      "y": 74,
+      "w": 1152,
+      "h": 548,
+      "radius": 20,
+      "top": "$panel/C8",
+      "bottom": "$panel/A0",
+      "shadow": true
+    },
+    {
+      "type": "box",
+      "x": 64,
+      "y": 118,
+      "w": 1152,
+      "h": 1,
+      "radius": 0,
+      "color": "$line"
     }
   ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#4FD1C5"
+    "outline": "$accent"
   },
   "text": {
     "header": true,
     "host": true,
     "counter": true,
     "title": false,
-    "subtitle": false
+    "subtitle": false,
+    "shadow": "#00000040",
+    "texts": [
+      { "text": "NAME", "x": 160, "y": 102, "size": 13, "color": "$textDim", "align": "left" },
+      { "text": "TYPE", "x": 740, "y": 102, "size": 13, "color": "$textDim", "align": "left" },
+      { "text": "VERSION  /  SIZE", "x": 1188, "y": 102, "size": 13, "color": "$textDim", "align": "right" }
+    ]
   },
   "launch": {
     "screen": "intro",
     "intro": "fade",
-    "seconds": 0.8
+    "seconds": 0.8,
+    "ring": "$accent"
   }
 }

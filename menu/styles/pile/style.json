@@ -1,9 +1,55 @@
 {
   "name": "Pile",
   "author": "nx2-flow",
-  "description": "Stacked cases with selected cover beside it.",
+  "description": "Cases lying in a pile on a slate desk; the selected one stands beside it in a coral light.",
   "native": "pile",
   "endless": false,
+  "theme": "dark",
+  "palette": {
+    "background": "#1F2833",
+    "background2": "#07090C",
+    "accent": "#FF8F6B",
+    "text": "#F4F6F8",
+    "textDim": "#9EA9B5",
+    "panel": "#1E252E",
+    "panelHi": "#28303A",
+    "badge": "#3B4552",
+    "line": "#36404C",
+    "accentDim": "#6A3A2C",
+    "onAccent": "#2A1007"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "glow", "color": "$text", "x": 0.24, "y": 0.605, "radius": 340, "alpha": 0.04 },
+    { "type": "glow", "color": "$accent", "x": 0.62, "y": 0.605, "radius": 460, "alpha": 0.07 },
+    { "type": "glow", "color": "$text", "x": 0.62, "y": 0.605, "radius": 270, "alpha": 0.05 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/70", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "fade",

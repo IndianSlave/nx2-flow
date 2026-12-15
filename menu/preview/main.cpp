@@ -396,6 +396,65 @@ Flow::Input Key(char which) {
 
 } // namespace
 
+/// Each built-in style alone (PREVIEW_STYLES; PREVIEW_STYLE_IDS: some of them, by id, comma-separated): as its layout.js draws
+/// it ("s-<id>"), and the native ones as the software draws them ("n-<id>").
+void StylesAlone(Run& run, const char*) {
+    std::vector<std::string> ids = {"showroom", "coverflow", "shelf", "carousel", "arc", "stack", "spotlight", "bookshelf", "pile",
+                                    "channels", "waves", "tiles", "glass", "pastel", "home", "list", "grid", "cards", "details",
+                                    "showcase", "cartridges", "pixel-list", "super", "boxes", "front", "homebrew"};
+    if (const char* some = std::getenv("PREVIEW_STYLE_IDS")) {
+        ids.clear();
+        std::string s = some;
+        for (std::size_t at = 0; at <= s.size();) {
+            const std::size_t comma = std::min(s.find(',', at), s.size());
+            if (comma > at) {
+                ids.push_back(s.substr(at, comma - at));
+            }
+            at = comma + 1;
+        }
+    }
+    const bool natives = std::getenv("PREVIEW_NATIVE") != nullptr;
+    for (const std::string& id : ids) {
+        run.app.ForceScriptLayouts(true);
+        // (the homebrew view's own style is used by no other view: shown there)
+        run.Act(id == "homebrew" ? "view:Homebrew" : "view:All games", 10);
+        run.app.UseStyleNamed(id);
+        run.Press({}, 200);
+        run.Shot(("s-" + id).c_str());
+        if (natives) {
+            run.app.ForceScriptLayouts(false);
+            run.Press({}, 60);
+            run.Shot(("n-" + id).c_str());
+        }
+    }
+}
+
+/// The homebrew view in its own style: the card's /switch with its folders, one opened, a program's options and the folders
+/// it can be moved to (PREVIEW_HOMEBREW alone, and in the whole run).
+void HomebrewTour(Run& run) {
+    run.app.ForceScriptLayouts(true);
+    run.Act("view:Homebrew", 200);
+    run.Shot("hb-1-switch");
+    run.Act("select:Tools", 30);
+    run.Press(Key('a'), 120);
+    run.Shot("hb-2-folder");
+    run.Act("select:File Browser", 30);
+    run.Act("options", 30);
+    run.Shot("hb-3-options");
+    run.ToRow("Move to a folder");
+    run.Press(Key('a'), 30);
+    run.Shot("hb-4-move-to");
+    run.Press(Key('b'), 10);
+    run.Press(Key('b'), 30);
+    run.Press(Key('b'), 120);
+    run.Act("select:Emulators", 30);
+    run.Act("options", 30);
+    run.Shot("hb-5-folder-options");
+    run.Press(Key('b'), 30);
+    run.Act("view:All games", 60);
+    run.app.ForceScriptLayouts(false);
+}
+
 /// The views' manager: a view's own page, a folder of games of its own, its layout from the styles' miniatures, and the
 /// view shown with what its folder has (read by its thread).
 void ViewsManager(Run& run) {
@@ -457,6 +516,15 @@ int main(int argc, char** argv) {
     run.Shot("01-shelf");
     if (std::getenv("PREVIEW_VIEWS")) {
         ViewsManager(run); // (that part alone)
+        return 0;
+    }
+    if (std::getenv("PREVIEW_STYLES")) {
+        // (that part alone: each built-in style as its layout.js draws it, and as the software draws the native ones)
+        StylesAlone(run, argv[1]);
+        return 0;
+    }
+    if (std::getenv("PREVIEW_HOMEBREW")) {
+        HomebrewTour(run); // (that part alone)
         return 0;
     }
     // A on a game: brought forward, as WiiFlow does, with its Start and Options buttons; halfway there, then there

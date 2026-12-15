@@ -29,10 +29,34 @@ games (see [plugins](../plugins.md)).
 
 ### Homebrew programs
 
-The menu finds `.nro` files in `/switch/` and in the folders directly inside it (`/switch/<folder>/<name>.nro`). nx2-flow's
+The menu finds `.nro` files in `/switch/` and in its folders, three levels down, as the homebrew menu shows them: a folder
+that holds `<its name>.nro` is that program (`/switch/ftpd/ftpd.nro`), any other folder is a folder of programs. nx2-flow's
 own two files are left out. Each shows its own icon and name.
 
 **A** on a program starts it, as the homebrew menu would. nx2-flow closes.
+
+### The homebrew view and the card's folders
+
+The **Homebrew** view has a layout of its own, **Homebrew**: the card's `/switch/` in the manner of the homebrew menu, but as
+a grid. No other view can use it; the Homebrew view can still be given any other layout (its page in Settings > Views), and
+its colours, fonts and background can be changed like any style's (Settings > Look > Colours and fonts).
+
+In the Homebrew view, in a style that shows folders (Homebrew, Grid, Cards, Boxes, Channels, Glass, Pastel), the folders are
+the card's own: the folders of `/switch/` as they are, not views.txt's. What is done to them is done on the card, and the
+homebrew menu sees it too:
+
+- **A** on a folder opens it; **B** goes up a level. `{folder}` in a style's text shows where you are (`sdmc:/switch/Tools/`).
+- **Y** (Options) on a program: **Start**, **Star** (starred ones are listed first; the star is the homebrew menu's own
+  `.<name>.star` file beside the program), **Move to a folder** (the program's own folder moves with it), **New folder here**,
+  **Views and folders** (views of picks), **Delete** (its file, after a question; its own folder too when nothing else is left
+  in it).
+- **Y** on a folder: **Open**, **Star**, **Rename**, **Move to a folder**, **New folder here**, **Delete the folder** (what is in
+  it goes up a level first; no program is deleted).
+- In a style with pages (Channels, Glass, Pastel), **A** on an empty place makes a folder of the card's there, and a program
+  carried onto a folder is moved into it.
+- Settings > Views: **New folder in Homebrew** makes one in `/switch/`.
+
+A Homebrew view given one folder of the SD card of its own (its page, Folders of games) shows that folder's tree the same way.
 
 ## A plugin's view and its layout
 

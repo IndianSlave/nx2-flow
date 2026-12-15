@@ -2,44 +2,80 @@
   "folders": true,
   "name": "Boxes",
   "author": "nx2-flow",
-  "description": "5-column cover grid with metadata.",
+  "description": "White boxes five across on a soft daylight backdrop, scrolling down: the picture, then name, maker, version and kind.",
   "endless": false,
   "navigation": {
     "type": "grid",
     "columns": 5
   },
   "theme": "light",
-  "colors": {
-    "background": "#EEF0F3",
-    "text": "#2C3138",
-    "textDim": "#6E7680",
+  "palette": {
+    "background": "#F5F7FC",
+    "background2": "#E3E8F2",
     "accent": "#3D7BFA",
-    "surface": "#FFFFFF",
-    "surfaceHi": "#FFFFFF",
-    "badge": "#DDE2E8",
-    "line": "#D0D6DD",
-    "hintBar": "#E3E7EC"
+    "text": "#1E2330",
+    "textDim": "#687083",
+    "panel": "#FFFFFF",
+    "shadow": "#1C2B4F",
+    "glow2": "#FFD6E5",
+    "badge": "#E2E7F0",
+    "line": "#D5DBE6"
+  },
+  "colors": {
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panel",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#FFFFFF",
+    "line": "$line",
+    "hintBar": "$badge",
+    "wall": "$background",
+    "horizon": "$background2"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#F6F7F9",
-      "bottom": "#E3E7EC",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
-      "type": "grid",
-      "color": "#E6E9ED",
-      "size": 48,
-      "line": 1
+      "type": "glow",
+      "color": "$accent",
+      "x": 0.05,
+      "y": 0.0,
+      "radius": 640,
+      "alpha": 0.2
+    },
+    {
+      "type": "glow",
+      "color": "$glow2",
+      "x": 0.98,
+      "y": 0.95,
+      "radius": 600,
+      "alpha": 0.3
+    },
+    {
+      "type": "glow",
+      "color": "$panel",
+      "x": 0.55,
+      "y": 0.45,
+      "radius": 520,
+      "alpha": 0.35
     }
   ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#3D7BFA"
+    "outline": "$accent"
   },
   "text": {
     "header": true,
@@ -51,6 +87,7 @@
   "launch": {
     "screen": "intro",
     "intro": "zoom",
-    "seconds": 0.8
+    "seconds": 0.8,
+    "ring": "$accent"
   }
 }

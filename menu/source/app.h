@@ -100,12 +100,12 @@ public:
 private:
     enum class Mode { Shelf, Sheet, Advanced, Saves, Settings, Picker, Transfer, LogViewer, Health, Unpack, PickGame, Dups, Styles, Views,
                       Place, PickFolder, Files, Cutting, Zoom, OverlayKeys, ComboButtons, Launch, Sources, Player, Backups,
-                      ViewEdit, Layouts };
+                      ViewEdit, Layouts, StyleLook, Nro };
     /// A question put to the user over whatever is on screen, and what a yes does (and X, when it has a third answer).
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
-                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff };
+                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder };
 
     struct Row {
         std::string label;
@@ -443,6 +443,16 @@ private:
     void UpdateLayouts(const Input& in);
     void DrawLayouts(Canvas& c);
     const SwitchFrontend::Ui::Image* LayoutThumb(int k, int& budget);
+    // A style's look, the user's (Settings > Look > Colours and fonts): its colours, its font, the size of its text, a shadow
+    // under it and its glass, kept in /nx2-flow/style-looks.json apart from the style (a built-in one stays updatable)
+    std::map<std::string, StyleLook> looks;
+    int look_cursor{}, look_first{};
+    void OpenLook();
+    void UpdateLook(const Input& in);
+    void DrawLook(Canvas& c);
+    std::vector<Row> LookRows() const;
+    /// The style in use given this look: written, the style read again with it, drawn so at once.
+    void SetLook(const StyleLook& look);
     // The open view's own folders (ViewDef::from), read by a thread of their own as it opens: their games so far, shown as
     // they are found; what it is reading; what it couldn't reach, tried again (a drive put in, a PC that answers again)
     std::vector<Game> view_games;
@@ -511,6 +521,29 @@ private:
     void OpenPlace();
     void UpdatePlace(const Input& in);
     void DrawPlace(SwitchFrontend::Ui::Canvas& c);
+    // The homebrew view's folders are the card's: /switch's (or its one folder of the SD card's), as the homebrew menu shows
+    // them, in a style that shows folders. open_group is then the folder open, as a path under it ("Tools/Emulators").
+    std::string CardRoot() const;  // (that folder, "/switch"; empty: the view's folders are its own, views.txt's)
+    std::string CardHere() const;  // (the folder open, a path of the card)
+    void BuildCardView(const std::vector<Game>& pool, const std::string& root);
+    std::string GroupOut();        // (out of the folder open, one level: what to select then)
+    void CardMoved(const std::string& from, const std::string& to); // (what was there is now here: paths changed)
+    bool MoveToCardFolder(const std::string& path, const std::string& dir); // (a program or folder put in a folder)
+    bool MakeCardFolder(const std::string& in, std::string& made);        // (its name asked; false: not made)
+    // A homebrew program's options (Y): start, star, move to a folder, delete; a folder of the card's: open, rename...
+    std::string nro_path; // (the item they are for)
+    int nro_cursor{}, nro_page{}; // (page 1: the folders to move it to)
+    std::vector<std::string> nro_dirs;
+    void OpenNro();
+    Request UpdateNro(const Input& in);
+    void DrawNro(SwitchFrontend::Ui::Canvas& c);
+    std::vector<Row> NroRows();
+    Game* NroItem();
+    // A style made for one kind of view (style.json's "only"): used by no other. The homebrew view's own is its default.
+    bool StyleFits(int k, int v) const;
+    int OwnStyleFor(int v) const; // (the style made for that view's kind, or -1)
+    void FitStyle(bool entering); // (a view opened: its layout; and never a style that isn't for it)
+    std::string menu_style; // (the last style in use that any view may have: back to it from the homebrew view)
     // An arranged style (style.json's "arrange"): the games in places of pages of a grid, some places empty, moved by hand.
     std::vector<int> slots;   // (each place's game, -1 empty)
     std::string slots_for;    // (the style and the games they were made for)

@@ -193,8 +193,9 @@ public:
                 std::fill_n(pixels.data() + static_cast<std::size_t>(yy) * width + x0, x1 - x0,
                             color);
             } else {
+                // (the colour's own alpha is all: Blend takes it from the colour, the 255 is how much of the pixel is covered)
                 for (int xx = x0; xx < x1; ++xx) {
-                    Blend(xx, yy, color, alpha);
+                    Blend(xx, yy, color, 255);
                 }
             }
         }
@@ -334,7 +335,29 @@ public:
         initialised = false;
     }
 
+    /// The shelf's text heavier (a style's look: each letter drawn twice, a pixel apart), and a shadow under it (its colour;
+    /// 0 none), as the user's look of a style asks: only while the shelf is drawn.
+    bool bold = false;
+    u32 shadow = 0;
+
     int Draw(Canvas& canvas, int x, int baseline, std::string_view text, int size, u32 color) {
+        if (shadow != 0 && (color >> 24) != 0) {
+            const u32 a = ((shadow >> 24) & 0xFF) * ((color >> 24) & 0xFF) / 255;
+            const u32 sc = (shadow & 0x00FFFFFFu) | (a << 24);
+            const int d = size >= 22 ? 2 : 1;
+            DrawPlain(canvas, x + d, baseline + d, text, size, sc);
+            if (bold) {
+                DrawPlain(canvas, x + d + 1, baseline + d, text, size, sc);
+            }
+        }
+        const int w = DrawPlain(canvas, x, baseline, text, size, color);
+        if (bold) {
+            DrawPlain(canvas, x + 1, baseline, text, size, color);
+        }
+        return w;
+    }
+
+    int DrawPlain(Canvas& canvas, int x, int baseline, std::string_view text, int size, u32 color) {
         int pen = x;
         std::size_t i = 0;
         while (i < text.size()) {
@@ -520,7 +543,29 @@ public:
         return PixelFont::kFontRows[cp ? cp - 32 : PixelFont::kFontCount - 1];
     }
 
+    /// The shelf's text heavier (a style's look: each letter drawn twice, a pixel apart), and a shadow under it (its colour;
+    /// 0 none), as the user's look of a style asks: only while the shelf is drawn.
+    bool bold = false;
+    u32 shadow = 0;
+
     int Draw(Canvas& canvas, int x, int baseline, std::string_view text, int size, u32 color) {
+        if (shadow != 0 && (color >> 24) != 0) {
+            const u32 a = ((shadow >> 24) & 0xFF) * ((color >> 24) & 0xFF) / 255;
+            const u32 sc = (shadow & 0x00FFFFFFu) | (a << 24);
+            const int d = size >= 22 ? 2 : 1;
+            DrawPlain(canvas, x + d, baseline + d, text, size, sc);
+            if (bold) {
+                DrawPlain(canvas, x + d + 1, baseline + d, text, size, sc);
+            }
+        }
+        const int w = DrawPlain(canvas, x, baseline, text, size, color);
+        if (bold && pixel == 0) {
+            DrawPlain(canvas, x + 1, baseline, text, size, color);
+        }
+        return w;
+    }
+
+    int DrawPlain(Canvas& canvas, int x, int baseline, std::string_view text, int size, u32 color) {
         int pen = x;
         std::size_t i = 0;
         if (Pixelled(size)) {

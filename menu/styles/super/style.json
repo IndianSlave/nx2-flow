@@ -1,56 +1,130 @@
 {
   "name": "Super",
   "author": "nx2-flow",
-  "description": "16-bit cartridges over scrolling checkerboard.",
+  "description": "Wide 16-bit cartridges in a row over a moving lavender check.",
   "endless": true,
   "navigation": {
     "type": "line",
     "select": "start"
   },
   "theme": "light",
+  "palette": {
+    "background": "#E4E1EF",
+    "background2": "#D5D0E6",
+    "accent": "#6A48C0",
+    "text": "#34226A",
+    "textDim": "#6C5CA0",
+    "panel": "#F7F6FB",
+    "line": "#B9B1D6"
+  },
   "colors": {
-    "background": "#E8E4F4",
-    "text": "#3A2470",
-    "textDim": "#6E5AA8",
-    "accent": "#7B4FD0",
+    "background": "$background",
+    "wall": "$background",
+    "horizon": "$background2",
+    "text": "$text",
+    "textDim": "$textDim",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
     "onAccent": "#FFFFFF",
-    "surface": "#F4F2FA",
-    "surfaceHi": "#FFFFFF",
-    "badge": "#D4CCEC",
-    "line": "#C4BAE4",
-    "hintBar": "#E8E4F4"
+    "surface": "$panel",
+    "surfaceHi": "$line/70",
+    "badge": "$line",
+    "line": "$line",
+    "hintBar": "$background"
   },
   "background": [
     {
       "type": "checker",
-      "color": "#CFC8EC",
-      "top": "#DCD6F2",
+      "color": "$background2",
+      "top": "$background",
       "size": [
-        40,
-        40
+        48,
+        48
       ],
       "scroll": [
-        18,
-        12
+        16,
+        10
       ]
     },
     {
       "type": "gradient",
-      "top": "#FFFFFF00",
-      "bottom": "#B8AEE0",
-      "from": 0.55,
-      "to": 1
+      "top": "$background2/00",
+      "bottom": "$background2/C0",
+      "from": 0.5,
+      "to": 0.9
+    }
+  ],
+  "panels": [
+    {
+      "type": "box",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 110,
+      "radius": 0,
+      "top": "$panel",
+      "bottom": "$panel",
+      "shadow": true
+    },
+    {
+      "type": "box",
+      "x": 0,
+      "y": 110,
+      "w": 1280,
+      "h": 3,
+      "radius": 0,
+      "color": "$line"
+    },
+    {
+      "type": "box",
+      "x": 0,
+      "y": 626,
+      "w": 1280,
+      "h": 3,
+      "radius": 0,
+      "color": "$line"
+    },
+    {
+      "type": "box",
+      "x": 0,
+      "y": 629,
+      "w": 1280,
+      "h": 91,
+      "radius": 0,
+      "top": "$panel",
+      "bottom": "$panel"
+    },
+    {
+      "type": "box",
+      "x": 352,
+      "y": 496,
+      "w": 576,
+      "h": 90,
+      "radius": 12,
+      "color": "$accent",
+      "shadow": true
+    },
+    {
+      "type": "box",
+      "x": 356,
+      "y": 500,
+      "w": 568,
+      "h": 82,
+      "radius": 9,
+      "top": "$panel",
+      "bottom": "$panel"
     }
   ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#7B4FD0",
+    "outline": "$accent",
     "pixelate": 4
   },
   "models": {
-    "snes": {
+    "cart16": {
       "parts": [
         {
           "box": [
@@ -329,20 +403,46 @@
     "counter": false,
     "title": {
       "show": true,
-      "y": -124,
+      "y": 532,
       "size": 30
     },
     "subtitle": {
       "show": true,
-      "y": -94,
-      "size": 20
+      "y": 564,
+      "size": 20,
+      "color": "$textDim"
     },
     "texts": [
       {
-        "text": "SUPER  SELECT",
+        "text": "GAME  SELECT",
+        "x": 642,
+        "y": 76,
+        "size": 40,
+        "align": "center",
+        "color": "$text/C0"
+      },
+      {
+        "text": "GAME  SELECT",
+        "x": 640,
         "y": 74,
         "size": 40,
-        "color": "#5A34B0"
+        "align": "center",
+        "color": "$accent"
+      },
+      {
+        "text": "{index} / {count}",
+        "x": 1220,
+        "y": 70,
+        "size": 20,
+        "align": "right",
+        "color": "$textDim"
+      },
+      {
+        "text": "{time}",
+        "x": 60,
+        "y": 70,
+        "size": 20,
+        "color": "$textDim"
       }
     ]
   },

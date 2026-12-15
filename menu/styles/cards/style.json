@@ -2,58 +2,123 @@
   "folders": true,
   "name": "Cards",
   "author": "nx2-flow",
-  "description": "3-column info cards.",
+  "description": "Cards of smoked glass, three across, over slow colour: each game's icon, name and facts.",
   "endless": false,
   "navigation": {
     "type": "grid",
     "columns": 3
   },
   "theme": "dark",
+  "palette": {
+    "background": "#1B1447",
+    "background2": "#08142C",
+    "accent": "#8FE3FF",
+    "text": "#FFFFFF",
+    "textDim": "#CFCBEA",
+    "panel": "#1A1638",
+    "glowA": "#D946EF",
+    "glowB": "#2563EB",
+    "glowC": "#FB7185",
+    "glowD": "#14B8A6",
+    "badge": "#2E2A57",
+    "line": "#3A3566"
+  },
   "colors": {
-    "background": "#16181D",
-    "text": "#F2F4F8",
-    "textDim": "#9AA3B2",
-    "accent": "#4FD1C5",
-    "onAccent": "#10221F",
-    "surface": "#22262E",
-    "surfaceHi": "#2C313B",
-    "badge": "#3A404C",
-    "line": "#343A45",
-    "hintBar": "#16181D"
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$badge",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#0B1A2A",
+    "line": "$line",
+    "hintBar": "$panel",
+    "wall": "$background",
+    "horizon": "$background2"
   },
   "background": [
     {
       "type": "gradient",
-      "top": "#1B1E25",
-      "bottom": "#111317",
+      "top": "$background",
+      "bottom": "$background2",
       "from": 0,
       "to": 1
     },
     {
       "type": "glow",
-      "color": "#4FD1C5",
+      "color": "$glowA",
       "x": 0.1,
-      "y": 0.0,
+      "y": 0.18,
+      "radius": 560,
+      "alpha": 0.42
+    },
+    {
+      "type": "glow",
+      "color": "$glowB",
+      "x": 0.88,
+      "y": 0.1,
+      "radius": 600,
+      "alpha": 0.42
+    },
+    {
+      "type": "glow",
+      "color": "$glowC",
+      "x": 0.62,
+      "y": 1.0,
       "radius": 520,
-      "alpha": 0.1
+      "alpha": 0.32
+    },
+    {
+      "type": "glow",
+      "color": "$glowD",
+      "x": 0.22,
+      "y": 0.95,
+      "radius": 420,
+      "alpha": 0.3
+    },
+    {
+      "type": "bubbles",
+      "color": "#FFFFFF",
+      "count": 6,
+      "size": [90, 180],
+      "speed": 6,
+      "seed": 4,
+      "alpha": 0.06
     }
   ],
+  "glass": {
+    "blur": 24,
+    "tint": "$panel/70",
+    "edge": "#FFFFFF60",
+    "edgeWidth": 1.2,
+    "shine": 0.22,
+    "saturation": 1.35,
+    "plates": false,
+    "panels": false,
+    "buttons": false
+  },
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#4FD1C5"
+    "outline": "$accent"
   },
   "text": {
     "header": true,
     "host": false,
     "counter": true,
     "title": false,
-    "subtitle": false
+    "subtitle": false,
+    "shadow": "#00000060"
   },
   "launch": {
     "screen": "intro",
     "intro": "fade",
-    "seconds": 0.8
+    "seconds": 0.8,
+    "ring": "$accent"
   }
 }

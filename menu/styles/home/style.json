@@ -1,20 +1,66 @@
 {
   "name": "Home",
   "author": "nx2-flow",
-  "description": "Horizontal square icon row.",
+  "description": "One row of large square tiles on flat charcoal, a bright ring round the chosen one and its name over it, round buttons under them: in the manner of a well-known hybrid console's home screen of 2017.",
   "endless": false,
   "navigation": {
     "type": "line",
     "select": "start"
   },
-  "colors": {
-    "accent": "#00C3E3"
+  "theme": "dark",
+  "palette": {
+    "background": "#2D2E30",
+    "background2": "#28292B",
+    "accent": "#1FC6EE",
+    "text": "#F2F3F5",
+    "textDim": "#A4A7AD",
+    "panel": "#45474B",
+    "avatar": "#F0A23A",
+    "red": "#F2605C",
+    "orange": "#F6A53C",
+    "green": "#5CC883"
   },
+  "colors": {
+    "background": "$background",
+    "surface": "$panel",
+    "surfaceHi": "#53565B",
+    "accent": "$accent",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "badge": "#5A5D62",
+    "line": "$textDim/40",
+    "hintBar": "$background2",
+    "wall": "$background",
+    "horizon": "$background",
+    "floorNear": "$background2",
+    "floorFar": "$background2"
+  },
+  "background": [
+    {
+      "type": "gradient",
+      "top": "$background",
+      "bottom": "$background2",
+      "from": 0,
+      "to": 1
+    }
+  ],
+  "panels": [
+    {
+      "type": "box",
+      "x": 32,
+      "y": 642,
+      "w": 1216,
+      "h": 1,
+      "radius": 0,
+      "color": "$textDim/48"
+    }
+  ],
   "cover": {
     "reflection": false,
     "float": false,
     "case": false,
-    "outline": "#00C3E3"
+    "outline": "$accent"
   },
   "text": {
     "header": false,
@@ -24,33 +70,96 @@
     "subtitle": false,
     "clock": {
       "show": true,
-      "x": 1040,
-      "y": 48,
-      "size": 24
+      "x": 1062,
+      "y": 56,
+      "size": 22,
+      "color": "$text"
     },
     "battery": {
       "show": true,
-      "x": 1124,
-      "y": 47,
-      "size": 20
+      "x": 1146,
+      "y": 55,
+      "size": 18
     }
   },
   "buttons": {
     "pills": false,
     "corners": false,
     "startHint": true,
-    "row": {
-      "y": 560,
-      "gap": 104,
-      "items": [
-        "options",
-        "transfer",
-        "style",
-        "start_settings",
-        "settings",
-        "exit"
-      ]
-    }
+    "items": [
+      {
+        "action": "views",
+        "x": 64,
+        "y": 48,
+        "size": 54,
+        "background": "$avatar",
+        "color": "#FFFFFF",
+        "icon": "user",
+        "ring": "$text",
+        "ringWidth": 3,
+        "shadow": false
+      },
+      {
+        "action": "options",
+        "x": 400,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$accent",
+        "icon": "info",
+        "shadow": false
+      },
+      {
+        "action": "transfer",
+        "x": 496,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$orange",
+        "icon": "link",
+        "shadow": false
+      },
+      {
+        "action": "style",
+        "x": 592,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$red",
+        "icon": "shelf",
+        "shadow": false
+      },
+      {
+        "action": "start_settings",
+        "x": 688,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$green",
+        "icon": "check",
+        "shadow": false
+      },
+      {
+        "action": "settings",
+        "x": 784,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$text",
+        "icon": "gear",
+        "shadow": false
+      },
+      {
+        "action": "exit",
+        "x": 880,
+        "y": 500,
+        "size": 68,
+        "background": "$panel",
+        "color": "$text",
+        "icon": "power",
+        "shadow": false
+      }
+    ]
   },
   "launch": {
     "screen": "intro",

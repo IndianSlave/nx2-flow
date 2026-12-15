@@ -62,12 +62,31 @@ bool WriteText(const std::string& card_path, const std::string& text) {
     return std::fclose(f) == 0 && ok;
 }
 
-/// "#RRGGBB", "#RRGGBBAA", "#RGB" or [r, g, b, a] (0..255) as the canvas's colour; `fallback` otherwise.
+// (the colours of the style being read, or of the one whose layout.js is run: "$name")
+const std::map<std::string, u32>* g_palette = nullptr;
+
+/// "#RRGGBB", "#RRGGBBAA", "#RGB" or [r, g, b, a] (0..255) as the canvas's colour, or "$name" (a colour of the style's palette:
+/// "$name/AA" with its alpha AA, in hex); `fallback` otherwise.
 u32 ParseColor(JSContext* ctx, JSValueConst v, u32 fallback) {
     if (JS_IsString(v)) {
         const char* s = JS_ToCString(ctx, v);
         u32 out = fallback;
-        if (s && s[0] == '#') {
+        if (s && s[0] == '$') {
+            std::string name = s + 1;
+            unsigned long alpha = 0x100;
+            if (const std::size_t slash = name.find('/'); slash != std::string::npos) {
+                alpha = std::strtoul(name.c_str() + slash + 1, nullptr, 16);
+                name.erase(slash);
+            }
+            if (g_palette) {
+                if (const auto it = g_palette->find(name); it != g_palette->end()) {
+                    out = it->second;
+                    if (alpha <= 0xFF) {
+                        out = (out & 0x00FFFFFFu) | static_cast<u32>(alpha) << 24;
+                    }
+                }
+            }
+        } else if (s && s[0] == '#') {
             const std::size_t n = std::strlen(s + 1);
             unsigned long value = std::strtoul(s + 1, nullptr, 16);
             if (n == 3) {
@@ -416,11 +435,287 @@ Model ParseModel(JSContext* ctx, JSValueConst def, const Style& style) {
 }
 
 /// style.json into `out` (its folder's files are read later, when drawn). False, with out.problem, when it isn't JSON.
-bool ParseStyle(const std::string& text, Style& out) {
+/// How bright a colour looks (0..1), and how far apart two are for reading (the WCAG's ratio, 1..21).
+float Luma(u32 c) {
+    const auto lin = [](u32 v) {
+        const float x = v / 255.0f;
+        return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * lin(c & 0xFF) + 0.7152f * lin((c >> 8) & 0xFF) + 0.0722f * lin((c >> 16) & 0xFF);
+}
+float Contrast(u32 a, u32 b) {
+    const float la = Luma(a), lb = Luma(b);
+    return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
+}
+u32 Rgb(u32 c) { return c & 0x00FFFFFFu; }
+/// `to`'s colour with `keep`'s alpha.
+u32 Recolor(u32 keep, u32 to) { return (keep & 0xFF000000u) | Rgb(to); }
+
+/// A colour of the theme a style asks for ("light", "dark"; else the one in use), without changing the menu's.
+u32 ThemeRole(const std::string& theme, const char* role) {
+    u32* slot = ColorRole(role);
+    if (!slot) {
+        return 0xFF000000u;
+    }
+    if (theme != "light" && theme != "dark") {
+        return *slot;
+    }
+    u32 kept[std::size(kColorRoles)];
+    for (std::size_t k = 0; k < std::size(kColorRoles); ++k) {
+        kept[k] = *ColorRole(kColorRoles[k]);
+    }
+    const bool was_light = g_theme_light;
+    ApplyTheme(theme == "light");
+    const u32 out = *slot;
+    for (std::size_t k = 0; k < std::size(kColorRoles); ++k) {
+        *ColorRole(kColorRoles[k]) = kept[k];
+    }
+    g_theme_light = was_light;
+    return out;
+}
+
+/// What a style's colours were before the user's look changed them.
+struct LookBefore {
+    u32 accent{}, text{}, text_dim{}, panel{};
+    bool background{}, background2{}, accent_set{}, text_set{}, panel_set{};
+    bool auto_text{}; // (the user changed the background, and its text was then hard to read: it was chosen anew)
+};
+
+/// The user's look, once the style is read: what refers to the palette by name already follows it; the rest of what the
+/// colours it changed were used for is found here (a style that names none of them still changes), and so are its fonts,
+/// sizes, shadow and glass. An image or a game's picture in the background is never touched.
+void FinishLook(Style& out, const StyleLook& look, const LookBefore& was, const std::string& json) {
+    const auto named = [&](const char* name) { return json.find(std::string{"$"} + name) != std::string::npos; };
+    const auto pal = [&](const char* name) { return StyleColor(out, name); };
+    const u32 accent = pal("accent"), text = pal("text"), text_dim = pal("textDim"), panel = pal("panel");
+    const u32 bg = pal("background"), bg2 = pal("background2");
+    if (was.accent_set && !named("accent")) {
+        const auto swap = [&](u32& c) {
+            if (c != 0 && Rgb(c) == Rgb(was.accent)) {
+                c = Recolor(c, accent);
+            }
+        };
+        if (out.outline_color) {
+            out.outline_color = Recolor(out.outline_color, accent);
+        }
+        out.launch.ring = Recolor(out.launch.ring, accent);
+        for (Style::Text& t : out.texts) {
+            swap(t.color);
+        }
+        for (Style::Button& b : out.buttons) {
+            swap(b.color), swap(b.ring), swap(b.background), swap(b.active_background);
+        }
+        for (Style::Panel& p : out.panels) {
+            swap(p.top), swap(p.bottom);
+        }
+        swap(out.title_color), swap(out.subtitle_color), swap(out.folder_color);
+    }
+    if (was.text_set && !named("text")) {
+        // (each of its own text colours to the new text or the new secondary text, by which of the old two it was nearer;
+        // the accent's stays the accent's)
+        const auto swap = [&](u32& c) {
+            if (c == 0 || (was.accent_set && Rgb(c) == Rgb(accent)) || Rgb(c) == Rgb(was.accent)) {
+                return;
+            }
+            const float l = Luma(c);
+            c = Recolor(c, std::abs(l - Luma(was.text)) <= std::abs(l - Luma(was.text_dim)) ? text : text_dim);
+        };
+        for (Style::Text& t : out.texts) {
+            swap(t.color);
+        }
+        swap(out.title_color), swap(out.subtitle_color), swap(out.folder_color);
+    }
+    if (was.panel_set && !named("panel")) {
+        for (Style::Panel& p : out.panels) {
+            if (p.kind == "image") {
+                continue;
+            }
+            const bool shaded = Rgb(p.top) != Rgb(p.bottom);
+            p.top = Recolor(p.top, panel);
+            p.bottom = Recolor(p.bottom, shaded ? MixColor(panel, MakeColor(0, 0, 0), 0.08f) : panel);
+        }
+        for (StyleLayer& l : out.background) {
+            if (l.type == "bar") {
+                l.top = Recolor(l.top, panel);
+                l.bottom = Recolor(l.bottom, MixColor(panel, MakeColor(0, 0, 0), 0.12f));
+            }
+        }
+        out.plate_color = panel;
+    }
+    if ((was.background || was.background2) && !named("background") && !named("background2")) {
+        // (the colour of the screen at a height: from the one to the other, top to bottom)
+        const auto at = [&](float y, bool floor) { return MixColor(bg, bg2, floor ? 0.62f : std::clamp(y, 0.0f, 1.0f)); };
+        const u32 faint = MixColor(bg, text, 0.10f);
+        for (StyleLayer& l : out.background) {
+            if (l.type == "gradient") {
+                l.top = Recolor(l.top, at(l.from, l.from_floor));
+                l.bottom = Recolor(l.bottom, at(l.to, l.to_floor));
+            } else if (l.type == "checker") {
+                l.top = Recolor(l.top, bg);
+                l.color = Recolor(l.color, MixColor(bg, text, 0.07f));
+            } else if (l.type == "grid" || l.type == "scanlines") {
+                l.color = Recolor(l.color, faint);
+            }
+        }
+        if (out.background.empty()) {
+            out.colors["wall"] = bg;
+            out.colors["horizon"] = MixColor(bg, bg2, 0.55f);
+            out.colors["floorNear"] = bg2;
+            out.colors["floorFar"] = MixColor(bg2, MakeColor(0, 0, 0), 0.5f);
+        }
+    }
+    // (each text, and each button's icon, legible on what is under it: a panel, else the background at its height)
+    {
+        const auto over = [](u32 top, u32 under) {
+            const float a = ((top >> 24) & 0xFF) / 255.0f;
+            return MixColor(under | 0xFF000000u, top | 0xFF000000u, a);
+        };
+        const auto background_at = [&](float y) {
+            u32 c = MakeColor(0, 0, 0);
+            bool any = false;
+            for (const StyleLayer& l : out.background) {
+                const float a = std::clamp(l.alpha, 0.0f, 1.0f);
+                if (l.type == "gradient") {
+                    const float from = l.from_floor ? 0.62f : l.from, to = l.to_floor ? 0.62f : l.to;
+                    const float yy = y / 720.0f;
+                    if (yy >= from && yy <= to + 0.001f) {
+                        const u32 g = MixColor(l.top, l.bottom, to > from ? (yy - from) / (to - from) : 0.0f);
+                        c = over((g & 0x00FFFFFFu) | static_cast<u32>(((g >> 24) & 0xFF) * a) << 24, c);
+                        any = true;
+                    }
+                } else if (l.type == "checker") {
+                    c = over((l.top & 0x00FFFFFFu) | static_cast<u32>(((l.top >> 24) & 0xFF) * a) << 24, c);
+                    any = true;
+                } else if (l.type == "bar") {
+                    const bool bottom = !(l.y < 0.5f && l.from < 0.5f);
+                    const float edge = l.from * 720.0f;
+                    if (bottom ? y >= edge : y <= edge) {
+                        c = over((l.top & 0x00FFFFFFu) | static_cast<u32>(((l.top >> 24) & 0xFF) * a) << 24, c);
+                        any = true;
+                    }
+                }
+            }
+            if (!any) {
+                c = out.background.empty() ? MixColor(StyleColor(out, "wall"), StyleColor(out, "horizon"), y / 720.0f) : bg;
+            }
+            return c;
+        };
+        const auto under_at = [&](float x, float y) {
+            u32 c = background_at(y);
+            for (const Style::Panel& p : out.panels) {
+                if (p.kind != "image" && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) {
+                    c = over(MixColor(p.top, p.bottom, p.h > 0 ? (y - p.y) / p.h : 0.0f), c);
+                }
+            }
+            return c;
+        };
+        const u32 white = MakeColor(0xF7, 0xF8, 0xFA), ink = MakeColor(0x1A, 0x1E, 0x24);
+        const auto legible = [&](u32& c, float x, float y, float need) {
+            const u32 under = under_at(x, y);
+            const u32 now = c ? c : text;
+            if (Contrast(now, under) >= need) {
+                return;
+            }
+            const u32 pick = Contrast(text, under) >= need ? text : Luma(under) < 0.3f ? white : ink;
+            c = (now & 0xFF000000u) | Rgb(pick);
+        };
+        for (Style::Text& t : out.texts) {
+            const float x = t.x < 0 ? 640.0f : t.align == "center" ? t.x : t.align == "right" ? t.x - t.size * 2.0f : t.x + t.size * 2.0f;
+            legible(t.color, x, t.y - t.size * 0.35f, 3.0f);
+        }
+        const auto y_of = [](int y) { return static_cast<float>(y < 0 ? 720 + y : y); };
+        if (out.show_title) {
+            legible(out.title_color, out.title_x < 0 ? 640.0f : static_cast<float>(out.title_x), y_of(out.title_y) - out.title_size * 0.35f, 3.0f);
+        }
+        if (out.show_subtitle) {
+            u32 dim = out.subtitle_color ? out.subtitle_color : text_dim;
+            legible(dim, out.subtitle_x < 0 ? 640.0f : static_cast<float>(out.subtitle_x), y_of(out.subtitle_y) - out.subtitle_size * 0.35f, 2.6f);
+            out.subtitle_color = dim;
+        }
+        if (out.show_clock) {
+            legible(out.clock_color, out.clock_x < 0 ? 640.0f : static_cast<float>(out.clock_x + out.clock_size), out.clock_y - out.clock_size * 0.35f, 3.0f);
+        }
+        if (out.folder_title) {
+            legible(out.folder_color, static_cast<float>(out.folder_x + 40), static_cast<float>(out.folder_y + out.folder_size / 2), 3.0f);
+        }
+        for (Style::Button& b : out.buttons) {
+            if (!b.file.empty()) {
+                continue;
+            }
+            const u32 under = under_at(b.x, b.y);
+            const u32 face = over(b.background, under);
+            if (Contrast(b.color, face) < 2.6f) {
+                b.color = (b.color & 0xFF000000u) | Rgb(Luma(face) < 0.3f ? white : ink);
+            }
+            if (b.active_color) {
+                const u32 on = over(b.active_background ? b.active_background : b.background, under);
+                if (Contrast(b.active_color, on) < 2.6f) {
+                    b.active_color = (b.active_color & 0xFF000000u) | Rgb(Luma(on) < 0.3f ? white : ink);
+                }
+            }
+        }
+    }
+    // (fonts and sizes)
+    if (look.font == "pixel") {
+        out.pixel_font = out.pixel_font ? out.pixel_font : 3;
+    } else if (look.font == "menu" || look.font == "bold") {
+        out.pixel_font = 0;
+    }
+    out.text_bold = look.font == "bold";
+    if (look.text_size > 0.0f) {
+        const float k = std::clamp(look.text_size, 0.7f, 1.6f);
+        const auto grow = [&](int& size, int lo, int hi) { size = std::clamp(static_cast<int>(std::lround(size * k)), lo, hi); };
+        grow(out.title_size, 10, 120), grow(out.subtitle_size, 10, 120), grow(out.clock_size, 10, 96);
+        grow(out.battery_size, 10, 64), grow(out.folder_size, 10, 64);
+        for (Style::Text& t : out.texts) {
+            grow(t.size, 8, 96);
+        }
+        for (Style::Button& b : out.buttons) {
+            b.text_size = std::clamp(b.text_size * k, 8.0f, 64.0f);
+        }
+        out.text_scale = k;
+    }
+    // (a shadow under the text: asked for, or when the text and what it is on are too near each other to read well)
+    bool unknown = false; // (a picture under the text: how light it is isn't known)
+    for (const StyleLayer& l : out.background) {
+        unknown = unknown || l.type == "image" || l.type == "selected";
+    }
+    float worst = Contrast(text, MixColor(bg, bg2, 0.5f));
+    worst = std::min(worst, std::min(Contrast(text, bg), Contrast(text, bg2)));
+    const bool hard = worst < 4.5f || (unknown && (was.text_set || was.background));
+    if (look.shadow == "on" || (look.shadow.empty() && hard && !look.Empty())) {
+        out.text_shadow = Luma(text) > 0.4f ? MakeColor(0, 0, 0, 0xB4) : MakeColor(0xFF, 0xFF, 0xFF, 0x96);
+    } else if (look.shadow == "off") {
+        out.text_shadow = 0;
+    }
+    // (glass)
+    if (look.glass == "on") {
+        out.glass_plates = out.glass_panels = true;
+    } else if (look.glass == "off") {
+        out.glass_off = true;
+        out.glass_plates = out.glass_panels = out.glass_buttons = false;
+        for (Style::Panel& p : out.panels) {
+            p.glass = false;
+        }
+        for (Style::Button& b : out.buttons) {
+            b.glass = false;
+        }
+    }
+    if (look.glass_blur >= 0.0f) {
+        out.glass.blur = std::clamp(look.glass_blur, 0.0f, 64.0f);
+    }
+    if (look.glass_tint) {
+        out.glass.top = look.glass_tint;
+        out.glass.bottom = Recolor(MakeColor(0, 0, 0, static_cast<u8>(((look.glass_tint >> 24) & 0xFF) * 6 / 10)), look.glass_tint);
+    }
+}
+
+bool ParseStyle(const std::string& text, Style& out, const StyleLook* look = nullptr) {
     JSRuntime* rt = JS_NewRuntime();
     JSContext* ctx = JS_NewContext(rt);
     JSValue root = JS_ParseJSON(ctx, text.data(), text.size(), "style.json");
     bool ok = !JS_IsException(root) && JS_IsObject(root);
+    LookBefore was;
     if (!ok) {
         JSValue e = JS_GetException(ctx);
         const char* s = JS_ToCString(ctx, e);
@@ -441,6 +736,7 @@ bool ParseStyle(const std::string& text, Style& out) {
             return said;
         }();
         out.folders = r.Bool("folders", false);
+        out.only = r.Str("only");
         out.theme = r.Str("theme", "user");
         out.layout_name = r.Str("layout", "layout.js");
         if (JSValue arr = r.Get("arrange"); JS_IsObject(arr)) {
@@ -464,6 +760,37 @@ bool ParseStyle(const std::string& text, Style& out) {
         if (!endless_said && (out.arrange || out.navigation == "grid")) {
             out.endless = false; // (a grid that doesn't say: its rows end)
         }
+        // (its palette: its own names first, then what its colours give the menu's names; the user's look over them)
+        // (a name may be another's, "$accent": the ones before it are known as it is read, and it follows the user's below)
+        g_palette = &out.palette;
+        std::vector<std::pair<std::string, std::string>> refs; // (name, "$other" or "$other/AA")
+        JSValue pal = r.Get("palette");
+        if (JS_IsObject(pal)) {
+            JSPropertyEnum* props = nullptr;
+            uint32_t count = 0;
+            if (JS_GetOwnPropertyNames(ctx, &props, &count, pal, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                for (uint32_t k = 0; k < count && k < 48; ++k) {
+                    const char* name = JS_AtomToCString(ctx, props[k].atom);
+                    JSValue v = JS_GetProperty(ctx, pal, props[k].atom);
+                    if (name) {
+                        out.palette[name] = ParseColor(ctx, v, 0xFF000000u);
+                        if (JS_IsString(v)) {
+                            if (const char* text = JS_ToCString(ctx, v)) {
+                                if (text[0] == '$') {
+                                    refs.emplace_back(name, text + 1);
+                                }
+                                JS_FreeCString(ctx, text);
+                            }
+                        }
+                    }
+                    JS_FreeValue(ctx, v);
+                    JS_FreeCString(ctx, name);
+                }
+                JS_FreePropertyEnum(ctx, props, count);
+            }
+        }
+        JS_FreeValue(ctx, pal);
+        g_palette = &out.palette;
         if (JSValue colors = r.Get("colors"); JS_IsObject(colors)) {
             for (const char* role : kColorRoles) {
                 JSValue v = JS_GetPropertyStr(ctx, colors, role);
@@ -475,6 +802,92 @@ bool ParseStyle(const std::string& text, Style& out) {
             JS_FreeValue(ctx, colors);
         } else {
             JS_FreeValue(ctx, colors);
+        }
+        {
+            const auto role = [&](const char* name) {
+                const auto it = out.colors.find(name);
+                return it != out.colors.end() ? it->second : ThemeRole(out.theme, name);
+            };
+            const auto fill = [&](const char* name, u32 color) { out.palette.emplace(name, color); };
+            fill("background", role("background"));
+            fill("background2", MixColor(out.palette["background"], MakeColor(0, 0, 0), Luma(out.palette["background"]) > 0.4f ? 0.10f : 0.35f));
+            fill("accent", role("accent"));
+            fill("text", role("text"));
+            fill("textDim", role("textDim"));
+            fill("panel", role("surface"));
+        }
+        // (a name of the palette that is another's, "$accent": that one's colour, as it stands after the user's look)
+        const auto follow_refs = [&] {
+            for (int pass = 0; pass < 2; ++pass) {
+                for (const auto& [name, ref] : refs) {
+                    if (look && look->colors.count(name) > 0) {
+                        continue;
+                    }
+                    std::string other = ref;
+                    unsigned long alpha = 0x100;
+                    if (const std::size_t slash = other.find('/'); slash != std::string::npos) {
+                        alpha = std::strtoul(other.c_str() + slash + 1, nullptr, 16);
+                        other.erase(slash);
+                    }
+                    if (const auto it = out.palette.find(other); it != out.palette.end() && other != name) {
+                        out.palette[name] = alpha <= 0xFF ? (it->second & 0x00FFFFFFu) | static_cast<u32>(alpha) << 24 : it->second;
+                    }
+                }
+            }
+        };
+        if (!look) {
+            follow_refs();
+        }
+        if (look) {
+            was.accent = out.palette["accent"], was.text = out.palette["text"], was.text_dim = out.palette["textDim"];
+            was.panel = out.palette["panel"];
+            for (const auto& [name, color] : look->colors) {
+                out.palette[name] = color | (color >> 24 == 0 ? 0xFF000000u : 0u);
+            }
+            follow_refs(); // (a name that is another's: the user's colour of that other one, unless the user chose it too)
+            was.background = look->colors.count("background") > 0;
+            was.background2 = look->colors.count("background2") > 0;
+            was.accent_set = look->colors.count("accent") > 0;
+            was.text_set = look->colors.count("text") > 0;
+            was.panel_set = look->colors.count("panel") > 0;
+            u32& bg = out.palette["background"];
+            u32& bg2 = out.palette["background2"];
+            if (was.background && !was.background2) {
+                bg2 = MixColor(bg, MakeColor(0, 0, 0), Luma(bg) > 0.4f ? 0.12f : 0.40f);
+            }
+            if ((was.background || was.background2) && !was.text_set) {
+                // (the text kept legible on the new background: the style's, else white or near black)
+                const u32 mid = MixColor(bg, bg2, 0.5f);
+                if (Contrast(out.palette["text"], mid) < 3.0f) {
+                    const bool dark = Luma(mid) < 0.3f;
+                    out.palette["text"] = dark ? MakeColor(0xF5, 0xF7, 0xFA) : MakeColor(0x1C, 0x20, 0x26);
+                    out.palette["textDim"] = dark ? MakeColor(0xB8, 0xC0, 0xCA) : MakeColor(0x55, 0x5F, 0x6B);
+                    was.auto_text = true;
+                }
+            }
+            // (and the menu's own colours of those names, for its screens and its own drawing of the shelf)
+            const u32 accent = out.palette["accent"], text = out.palette["text"], dim = out.palette["textDim"], panel = out.palette["panel"];
+            if (was.accent_set) {
+                out.colors["accent"] = accent;
+                out.colors["accentDim"] = MixColor(accent, out.palette["background"], 0.55f);
+                out.colors["focus"] = accent;
+                out.colors["onAccent"] = Luma(accent) > 0.45f ? MakeColor(0x14, 0x16, 0x1A) : MakeColor(0xFF, 0xFF, 0xFF);
+            }
+            if (was.text_set || was.auto_text) {
+                out.colors["text"] = text;
+                out.colors["textDim"] = dim;
+            }
+            if (was.panel_set) {
+                out.colors["surface"] = panel;
+                out.colors["surfaceHi"] = MixColor(panel, text, 0.08f);
+                out.colors["rail"] = panel;
+                out.colors["badge"] = MixColor(panel, text, 0.16f);
+            }
+            if (was.background || was.background2) {
+                out.colors["background"] = bg;
+                out.colors["line"] = MixColor(bg, text, 0.18f);
+                out.colors["hintBar"] = MixColor(bg, text, 0.07f);
+            }
         }
         JSValue bg = r.Get("background");
         if (JS_IsArray(bg)) {
@@ -601,6 +1014,7 @@ bool ParseStyle(const std::string& text, Style& out) {
             } else {
                 JS_FreeValue(ctx, bat);
             }
+            out.text_shadow = t.Color("shadow", 0u);
             if (t.Str("font") == "pixel") {
                 out.pixel_font = std::clamp(static_cast<int>(t.Num("pixel", 3)), 2, 8);
             }
@@ -638,6 +1052,7 @@ bool ParseStyle(const std::string& text, Style& out) {
                     out.clock_x = static_cast<int>(cr.Num("x", -1));
                     out.clock_y = static_cast<int>(cr.Num("y", 40));
                     out.clock_size = std::clamp(static_cast<int>(cr.Num("size", 20)), 10, 96);
+                    out.clock_color = cr.Color("color", 0u);
                 }
                 JS_FreeValue(ctx, clock);
             } else {
@@ -718,6 +1133,7 @@ bool ParseStyle(const std::string& text, Style& out) {
                     p.file = pr.Str("file");
                     p.alpha = static_cast<float>(pr.Num("alpha", 1));
                     p.shadow = pr.Bool("shadow", false);
+                    p.glass = pr.Bool("glass", false);
                     out.panels.push_back(std::move(p));
                 }
                 JS_FreeValue(ctx, e);
@@ -753,6 +1169,7 @@ bool ParseStyle(const std::string& text, Style& out) {
                         b.shadow = br.Bool("shadow", true);
                         b.active_background = br.Color("activeBackground", 0u);
                         b.active_color = br.Color("activeColor", 0u);
+                        b.glass = br.Bool("glass", false);
                         out.buttons.push_back(std::move(b));
                     }
                     JS_FreeValue(ctx, e);
@@ -901,6 +1318,34 @@ bool ParseStyle(const std::string& text, Style& out) {
             JS_FreeValue(ctx, cursor);
         }
     }
+    if (ok) {
+        const Reader r{ctx, root};
+        // (glass: true, or how it looks and what is glass)
+        if (JSValue gl = r.Get("glass"); JS_IsBool(gl)) {
+            out.glass_plates = JS_ToBool(ctx, gl) != 0;
+        } else if (JS_IsObject(gl)) {
+            const Reader g{ctx, gl};
+            GlassLook& G = out.glass;
+            G.blur = std::clamp(static_cast<float>(g.Num("blur", G.blur)), 0.0f, 64.0f);
+            G.top = g.Color("top", g.Color("tint", G.top));
+            G.bottom = g.Color("bottom", g.Has("tint") || g.Has("top") ? MixColor(G.top, G.top & 0x00FFFFFFu, 0.4f) : G.bottom);
+            G.edge = g.Color("edge", G.edge);
+            G.edge_width = std::clamp(static_cast<float>(g.Num("edgeWidth", G.edge_width)), 0.0f, 8.0f);
+            G.shine = std::clamp(static_cast<float>(g.Num("shine", G.shine)), 0.0f, 1.0f);
+            G.saturation = std::clamp(static_cast<float>(g.Num("saturation", G.saturation)), 0.0f, 3.0f);
+            out.glass_plates = g.Bool("plates", false);
+            out.glass_panels = g.Bool("panels", false);
+            out.glass_buttons = g.Bool("buttons", false);
+            JS_FreeValue(ctx, gl);
+        } else {
+            JS_FreeValue(ctx, gl);
+        }
+        if (look) {
+            FinishLook(out, *look, was, text);
+            out.look = *look;
+        }
+    }
+    g_palette = nullptr;
     JS_FreeValue(ctx, root);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
@@ -975,10 +1420,22 @@ void SoftDisc(Canvas& c, float cx, float cy, float r, u32 inner, u32 outer) {
         gpu->Triangles(xy, col, kSides * 3);
         return;
     }
-    // (software: a few rings, from the edge inwards)
-    for (int ring = 4; ring >= 1; --ring) {
-        const float t = ring / 4.0f;
-        FillDisc(c, cx, cy, r * t, MixColor(inner, outer, t * t));
+    // (software: as the GPU's, each pixel once, its colour from the middle's to the edge's by its distance: no rings to see)
+    if (r <= 0.5f) {
+        return;
+    }
+    const int x0 = std::max(0, static_cast<int>(std::floor(cx - r))), x1 = std::min(c.Width(), static_cast<int>(cx + r + 1));
+    const int y0 = std::max(0, static_cast<int>(std::floor(cy - r))), y1 = std::min(c.Height(), static_cast<int>(cy + r + 1));
+    const float inv = 1.0f / r;
+    for (int y = y0; y < y1; ++y) {
+        const float dy = y + 0.5f - cy;
+        for (int x = x0; x < x1; ++x) {
+            const float dx = x + 0.5f - cx;
+            const float t = std::sqrt(dx * dx + dy * dy) * inv;
+            if (t < 1.0f) {
+                c.Blend(x, y, MixColor(inner, outer, t), 255);
+            }
+        }
     }
 }
 
@@ -1374,15 +1831,17 @@ std::string LowerAscii(std::string s) {
     return s;
 }
 
-// A style of the card read from its folder: its style.json and its layout (its own file, or a built-in's).
-void ReadStyleFolder(const std::string& folder, Style& s) {
+// A style of the card read from its folder: its style.json (with the user's look of it, if any) and its layout (its own
+// file, or a built-in's).
+void ReadStyleFolder(const std::string& folder, Style& s, const StyleLook* look = nullptr) {
     s.folder = folder;
     const std::string json = ReadText(folder + "/style.json");
     if (json.empty()) {
         s.problem = "no style.json in " + folder;
         return;
     }
-    if (ParseStyle(json, s)) {
+    s.json = json; // (kept, to be read again with another look: ApplyLook)
+    if (ParseStyle(json, s, look)) {
         if (s.layout_name.rfind("builtin:", 0) == 0) {
             if (const BuiltinStyle* b = Builtin(s.layout_name.substr(8))) {
                 s.layout_source = b->layout;
@@ -1579,12 +2038,41 @@ std::string UnpackStyleZip(const std::string& zip, std::string& why) {
 
 std::vector<Style> LoadStyles() {
     std::vector<Style> out;
+    const std::map<std::string, StyleLook> looks = LoadLooks();
+    const auto look_of = [&](const std::string& id) -> const StyleLook* {
+        const auto it = looks.find(id);
+        return it != looks.end() && !it->second.Empty() ? &it->second : nullptr;
+    };
     for (const BuiltinStyle& b : kBuiltinStyles) {
         Style s;
         s.id = b.id;
         s.builtin = true;
-        ParseStyle(b.json, s);
+        std::string json = b.json;
         s.layout_source = b.layout;
+#ifndef __SWITCH__
+        // (the PC's previews: the built-ins read from a folder of styles/ as they are now, NX2_STYLES_DIR, not as built in)
+        if (const char* dir = std::getenv("NX2_STYLES_DIR")) {
+            const auto slurp = [](const std::string& path) {
+                std::string text;
+                if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+                    char buf[4096];
+                    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) {
+                        text.append(buf, n);
+                    }
+                    std::fclose(f);
+                }
+                return text;
+            };
+            if (std::string j = slurp(std::string{dir} + "/" + b.id + "/style.json"); !j.empty()) {
+                json = j;
+            }
+            if (std::string l = slurp(std::string{dir} + "/" + b.id + "/layout.js"); !l.empty()) {
+                s.layout_source = l;
+            }
+        }
+#endif
+        s.json = json;
+        ParseStyle(json, s, look_of(s.id));
         out.push_back(std::move(s));
     }
     std::vector<std::string> files;
@@ -1602,23 +2090,28 @@ std::vector<Style> LoadStyles() {
         s.origin = at;
         if (EndsZip(id)) {
             s.id = id.substr(0, id.size() - 4);
+        }
+        // (the same id as a built-in: the card's is a copy that stands beside it, under its folder's name; its look is its own)
+        bool twin = false;
+        for (const Style& other : out) {
+            twin = twin || other.id == s.id;
+        }
+        const StyleLook* look = look_of(twin ? s.id + " (card)" : s.id);
+        if (EndsZip(id)) {
             std::string why;
             const std::string folder = UnpackStyleZip(at, why);
             if (folder.empty()) {
                 continue; // (a zip that isn't a style: not listed)
             }
-            ReadStyleFolder(folder, s);
+            ReadStyleFolder(folder, s, look);
         } else {
             if (!Exists(at + "/style.json")) {
                 continue;
             }
-            ReadStyleFolder(at, s);
+            ReadStyleFolder(at, s, look);
         }
-        // (the same id as a built-in: the card's is a copy that stands beside it, under its folder's name)
-        for (const Style& other : out) {
-            if (other.id == s.id) {
-                s.id += " (card)";
-            }
+        if (twin) {
+            s.id += " (card)";
         }
         out.push_back(std::move(s));
     }
@@ -1665,7 +2158,9 @@ bool LoadStyleAt(const std::string& wanted, Style& s, std::string& why) {
         why = "no style.json in " + path;
         return false;
     }
-    ReadStyleFolder(folder, s);
+    const std::map<std::string, StyleLook> looks = LoadLooks();
+    const auto it = looks.find(s.id);
+    ReadStyleFolder(folder, s, it != looks.end() && !it->second.Empty() ? &it->second : nullptr);
     if (!s.problem.empty()) {
         why = s.problem;
         return false;
@@ -1698,6 +2193,181 @@ bool CopyStyle(const Style& style, std::string& to, std::string& error) {
         return false;
     }
     return true;
+}
+
+namespace {
+constexpr const char* kLooks = "/nx2-flow/style-looks.json";
+
+std::string Hex(u32 c) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "#%02X%02X%02X", c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF);
+    std::string out = buf;
+    if ((c >> 24) != 0xFF) {
+        std::snprintf(buf, sizeof buf, "%02X", (c >> 24) & 0xFF);
+        out += buf;
+    }
+    return out;
+}
+
+std::string Quoted(const std::string& text) {
+    std::string out = "\"";
+    for (const char ch : text) {
+        if (ch == '"' || ch == '\\') {
+            out += '\\';
+        }
+        if (static_cast<unsigned char>(ch) >= 0x20) {
+            out += ch;
+        }
+    }
+    return out + "\"";
+}
+} // namespace
+
+std::map<std::string, StyleLook> LoadLooks() {
+    std::map<std::string, StyleLook> out;
+    const std::string text = ReadText(kLooks);
+    if (text.empty()) {
+        return out;
+    }
+    JSRuntime* rt = JS_NewRuntime();
+    JSContext* ctx = JS_NewContext(rt);
+    JSValue root = JS_ParseJSON(ctx, text.data(), text.size(), "style-looks.json");
+    if (JS_IsObject(root)) {
+        JSPropertyEnum* props = nullptr;
+        uint32_t count = 0;
+        if (JS_GetOwnPropertyNames(ctx, &props, &count, root, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+            for (uint32_t k = 0; k < count && k < 512; ++k) {
+                const char* id = JS_AtomToCString(ctx, props[k].atom);
+                JSValue e = JS_GetProperty(ctx, root, props[k].atom);
+                if (id && JS_IsObject(e)) {
+                    const Reader r{ctx, e};
+                    StyleLook look;
+                    JSValue colors = r.Get("colors");
+                    if (JS_IsObject(colors)) {
+                        JSPropertyEnum* cp = nullptr;
+                        uint32_t cn = 0;
+                        if (JS_GetOwnPropertyNames(ctx, &cp, &cn, colors, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+                            for (uint32_t j = 0; j < cn && j < 48; ++j) {
+                                const char* name = JS_AtomToCString(ctx, cp[j].atom);
+                                JSValue v = JS_GetProperty(ctx, colors, cp[j].atom);
+                                const u32 c = ParseColor(ctx, v, 0u);
+                                if (name && c != 0u) {
+                                    look.colors[name] = c;
+                                }
+                                JS_FreeValue(ctx, v);
+                                JS_FreeCString(ctx, name);
+                            }
+                            JS_FreePropertyEnum(ctx, cp, cn);
+                        }
+                    }
+                    JS_FreeValue(ctx, colors);
+                    look.font = r.Str("font");
+                    look.text_size = static_cast<float>(r.Num("textSize", 0));
+                    look.shadow = r.Str("shadow");
+                    if (JSValue gl = r.Get("glass"); JS_IsObject(gl)) {
+                        const Reader g{ctx, gl};
+                        look.glass = g.Bool("on", true) ? "on" : "off";
+                        if (JSValue on = g.Get("on"); JS_IsUndefined(on)) {
+                            look.glass.clear(); // (only its blur or tint said)
+                        } else {
+                            JS_FreeValue(ctx, on);
+                        }
+                        look.glass_blur = static_cast<float>(g.Num("blur", -1));
+                        look.glass_tint = g.Color("tint", 0u);
+                        JS_FreeValue(ctx, gl);
+                    } else if (JS_IsBool(gl)) {
+                        look.glass = JS_ToBool(ctx, gl) ? "on" : "off";
+                    } else {
+                        JS_FreeValue(ctx, gl);
+                    }
+                    out[id] = std::move(look);
+                }
+                JS_FreeValue(ctx, e);
+                JS_FreeCString(ctx, id);
+            }
+            JS_FreePropertyEnum(ctx, props, count);
+        }
+    }
+    JS_FreeValue(ctx, root);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return out;
+}
+
+bool SaveLooks(const std::map<std::string, StyleLook>& looks) {
+    std::string out = "{\n";
+    bool first = true;
+    for (const auto& [id, look] : looks) {
+        if (look.Empty()) {
+            continue;
+        }
+        out += std::string{first ? "" : ",\n"} + "  " + Quoted(id) + ": {";
+        first = false;
+        std::string inner;
+        const auto add = [&](const std::string& part) { inner += (inner.empty() ? "" : ", ") + part; };
+        if (!look.colors.empty()) {
+            std::string c;
+            for (const auto& [name, color] : look.colors) {
+                c += (c.empty() ? "" : ", ") + Quoted(name) + ": " + Quoted(Hex(color));
+            }
+            add("\"colors\": {" + c + "}");
+        }
+        if (!look.font.empty()) {
+            add("\"font\": " + Quoted(look.font));
+        }
+        if (look.text_size > 0) {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.2f", look.text_size);
+            add(std::string{"\"textSize\": "} + buf);
+        }
+        if (!look.shadow.empty()) {
+            add("\"shadow\": " + Quoted(look.shadow));
+        }
+        if (!look.glass.empty() || look.glass_blur >= 0 || look.glass_tint) {
+            std::string g;
+            if (!look.glass.empty()) {
+                g += std::string{"\"on\": "} + (look.glass == "on" ? "true" : "false");
+            }
+            if (look.glass_blur >= 0) {
+                g += std::string{g.empty() ? "" : ", "} + "\"blur\": " + std::to_string(static_cast<int>(look.glass_blur));
+            }
+            if (look.glass_tint) {
+                g += std::string{g.empty() ? "" : ", "} + "\"tint\": " + Quoted(Hex(look.glass_tint));
+            }
+            add("\"glass\": {" + g + "}");
+        }
+        out += inner + "}";
+    }
+    out += first ? "}\n" : "\n}\n";
+    return WriteText(kLooks, out);
+}
+
+void ApplyLook(Style& style, const StyleLook& look) {
+    if (style.json.empty()) {
+        return;
+    }
+    Style fresh;
+    fresh.id = style.id;
+    fresh.builtin = style.builtin;
+    fresh.folder = style.folder;
+    fresh.origin = style.origin;
+    fresh.json = style.json;
+    ParseStyle(style.json, fresh, look.Empty() ? nullptr : &look);
+    fresh.layout_source = style.layout_source;
+    if (fresh.problem.empty()) {
+        fresh.problem = style.problem;
+    }
+    style = std::move(fresh);
+}
+
+u32 StyleColor(const Style& style, const std::string& name) {
+    if (const auto it = style.palette.find(name); it != style.palette.end()) {
+        return it->second;
+    }
+    if (const auto it = style.colors.find(name == "panel" ? std::string{"surface"} : name); it != style.colors.end()) {
+        return it->second;
+    }
+    return 0xFF000000u;
 }
 
 void ApplyStyleColors(const Style& style) {
@@ -1936,15 +2606,25 @@ bool StyleScript::Layout(const LayoutInput& in, std::vector<LayoutItem>& out, st
         num("pageRows", in.page_rows);
     }
     JS_SetPropertyStr(ctx, arg, "gpu", JS_NewBool(ctx, in.gpu));
+    if (in.palette) {
+        JSValue colors = JS_NewObject(ctx);
+        for (const auto& [name, color] : *in.palette) {
+            JS_SetPropertyStr(ctx, colors, name.c_str(), JS_NewString(ctx, Hex(color).c_str()));
+        }
+        JS_SetPropertyStr(ctx, arg, "colors", colors);
+    }
+    g_palette = in.palette;
     // (a frame's budget: a script that takes longer is stopped)
     impl->deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(40);
     JSValue result = JS_Call(ctx, impl->layout, JS_UNDEFINED, 1, &arg);
     JS_FreeValue(ctx, arg);
     if (JS_IsException(result)) {
+        g_palette = nullptr;
         error = "layout(): " + ExceptionText(ctx);
         return false;
     }
     if (!JS_IsArray(result)) {
+        g_palette = nullptr;
         JS_FreeValue(ctx, result);
         error = "layout() must return an array";
         return false;
@@ -1986,6 +2666,7 @@ bool StyleScript::Layout(const LayoutInput& in, std::vector<LayoutItem>& out, st
                 item.plate_radius = static_cast<float>(pr.Num("radius", 0));
                 item.plate_top = pr.Color("top", 0x60FFFFFFu);
                 item.plate_bottom = pr.Color("bottom", item.plate_top);
+                item.plate_glass = pr.Bool("glass", false);
                 JS_FreeValue(ctx, plate);
             } else {
                 JS_FreeValue(ctx, plate);
@@ -2000,6 +2681,9 @@ bool StyleScript::Layout(const LayoutInput& in, std::vector<LayoutItem>& out, st
                 item.label_sub = lr.Bool("sub", false);
                 item.label_alpha = static_cast<float>(lr.Num("alpha", 1));
                 item.label_accent = lr.Bool("accent", false);
+                item.label_color = lr.Color("color", 0u);
+                item.label_dim = lr.Color("dimColor", 0u);
+                item.label_gap = static_cast<float>(lr.Num("gap", -1));
                 item.label_title = lr.Bool("title", true);
                 item.line_size = std::clamp(static_cast<int>(lr.Num("lineSize", 15)), 8, 48);
                 item.label_width = static_cast<float>(lr.Num("width", 560));
@@ -2029,6 +2713,7 @@ bool StyleScript::Layout(const LayoutInput& in, std::vector<LayoutItem>& out, st
         JS_FreeValue(ctx, e);
     }
     JS_FreeValue(ctx, result);
+    g_palette = nullptr;
     return true;
 }
 

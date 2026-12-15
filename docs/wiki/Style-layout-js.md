@@ -51,6 +51,10 @@ must be `true` / `false` (`outline: 1` is ignored), and numbers must be numbers 
 | `columns` | number | `navigation.columns` of style.json (1 when not set) |
 | `screenWidth`, `screenHeight` | number | 1280, 720 |
 | `gpu` | bool | the GPU is drawing. In software keep fewer items (the built-ins draw 5 each side instead of 10) |
+| `colors` | object | the style's palette as it stands with the user's colours: `ctx.colors.accent`, `ctx.colors.panel`, its own names... as `"#RRGGBB"` (or `"#RRGGBBAA"`) strings |
+
+Colours the layout returns (a plate's `top` and `bottom`) can also be `"$name"` or `"$name/AA"` of the style's palette, as in
+style.json: they follow the user's colours without reading `ctx.colors`.
 
 ### Arranged styles
 
@@ -105,7 +109,8 @@ user flips it, and brings it forward when the user zooms in. Your layout doesn't
 | `pad` | number | `6` | how far it reaches out from the face, on every side |
 | `padX`, `padY` | number | `pad` | the same, sideways and up/down |
 | `radius` | number | auto | corner radius in pixels; 0 or absent: the face's roundness plus the padding |
-| `top`, `bottom` | colour | `#FFFFFF60`, `top` | a vertical gradient. Colours as in style.json (`'#RRGGBBAA'`, `[r, g, b, a]`) |
+| `top`, `bottom` | colour | `#FFFFFF60`, `top` | a vertical gradient. Colours as in style.json (`'#RRGGBBAA'`, `[r, g, b, a]`, `'$panel'`) |
+| `glass` | bool | `false` | the plate is a pane of glass: what is under it blurred, tinted with `top` to `bottom` (see [Styles](Styles.md#glass)) |
 
 ### label
 
@@ -119,8 +124,10 @@ the first line's baseline.
 | `size` | number | `18` | the title's size (8..64) |
 | `title` | bool | `true` | write the game's name first. `false`: only the fields |
 | `accent` | bool | `false` | the name in the accent colour |
+| `color`, `dimColor` | colour | the text colours | the name's colour, and the facts' |
+| `gap` | number | a quarter of `size` | pixels from the name's line to the first fact's |
 | `sub` | bool | `false` | a line under the name: publisher and version, at 3/4 size, dimmer |
-| `fields` | array | none | more lines, one per fact (at most 12): `title`, `publisher`, `version`, `size`, `kind`, `id`, `slot`, `start`, `line`, `note`, `error`. Facts a game hasn't got are skipped. `error` is red |
+| `fields` | array | none | more lines, one per fact (at most 12): `title`, `publisher`, `version`, `size`, `kind`, `id`, `slot`, `start`, `line`, `note`, `error`, `path` (a homebrew program's file or a card folder's path), `star` (`Starred`). Facts a game hasn't got are skipped. `error` is red. A folder's `note` is how many things are in it |
 | `lineSize` | number | `15` | the fields' size (8..48) |
 | `width` | number | `560` | longer lines are cut with "..." |
 | `alpha` | number | `1` | opacity, 0..1 |

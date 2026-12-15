@@ -1,8 +1,9 @@
 # Styles
 
 A **style** decides how the menu's library looks and moves: the background, the colours, which texts and buttons are on
-screen, its sounds and music, and where every game stands each frame. nx2-flow ships 24 built-in styles, and you can add
-your own.
+screen, its sounds and music, and where every game stands each frame. nx2-flow ships 26 built-in styles, and you can add
+your own. Any of them can be given other colours and fonts without making one of your own (see
+[The user's colours and fonts](#the-users-colours-and-fonts)).
 
 A style is a folder with two files:
 
@@ -21,13 +22,13 @@ of boxes or OBJ files).
 | | |
 |---|---|
 | ![Channels](images/style-channels.png) | ![Glass](images/style-glass.png) |
-| Channels: wide framed channels on pages, a curved bar with the clock and date | Glass: tiles on a grid background, a white top bar, a row of round buttons |
+| Channels: wide framed channels on pages, a curved bar with the clock and date | Glass: tiles of real glass over soft colour, a glass top bar and a dock of round buttons |
 | ![Boxes](images/style-boxes.png) | ![Cards](images/style-cards.png) |
 | Boxes: near-square boxes five across, scrolling down | Cards: a grid with labels beside each icon |
 | ![Pastel](images/style-pastel.png) | ![Cartridges](images/style-cartridges.png) |
 | Pastel: its own panels, buttons and texts | Cartridges: a 3D model per game, pixel font |
-| ![Waves](images/style-waves.png) | |
-| Waves: a vertical list over animated layers | |
+| ![Waves](images/style-waves.png) | ![Homebrew](images/style-homebrew.png) |
+| Waves: a vertical list over animated layers | Homebrew: the homebrew view's own, /switch/ and its folders as a grid |
 
 ## Where styles live
 
@@ -153,6 +154,7 @@ range are clamped.
 | `layout` | string | `"layout.js"` | the layout file in the style's folder, or `"builtin:<id>"` to use a built-in style's layout |
 | `theme` | string | `"user"` | `"dark"` or `"light"` force a theme while the style is used; anything else follows the user's setting |
 | `native` | string | none | built-in styles only: the menu's own drawing used in software mode. Ignored in card styles |
+| `only` | string | none | the one kind of view the style is made for: `"homebrew"`. No other view can use it (it is left out of L / R and of the other views' layouts), and a view of that kind with no layout of its own gets it. The built-in Homebrew style says `"only": "homebrew"` |
 
 ### Layout and navigation
 
@@ -193,6 +195,83 @@ and on the menu's screens while the style is used.
 | `warnBg`, `warnText` | warnings |
 | `wall`, `horizon` | the menu's default backdrop, top to horizon (and the default of gradient layers, see below) |
 | `floorNear`, `floorFar` | the menu's default floor |
+
+### Palette: colours by name
+
+`"palette"` is an object of names to colours: the style's own colours, named once and used anywhere a colour is given
+(in `colors`, background layers, panels, texts, buttons, the cursor, and the plates `layout.js` returns) as `"$name"`,
+or `"$name/AA"` for the same colour with the alpha `AA` (two hex digits):
+
+```json
+"palette": { "background": "#1B1E25", "background2": "#111317", "accent": "#4FD1C5",
+             "text": "#F2F4F8", "textDim": "#9AA3B2", "panel": "#22262E", "glow": "#4FD1C5" },
+"colors": { "background": "$background", "accent": "$accent", "text": "$text", "textDim": "$textDim", "surface": "$panel" },
+"background": [ { "type": "gradient", "top": "$background", "bottom": "$background2" },
+                { "type": "glow", "color": "$glow", "x": 0.1, "y": 0, "radius": 520, "alpha": 0.1 } ],
+"panels": [ { "x": 0, "y": 0, "w": 1280, "h": 80, "radius": 0, "color": "$panel/C0" } ]
+```
+
+Six names are the ones the user can change in every style (below): `background` (the top of the backdrop), `background2`
+(its lower part), `accent`, `text`, `textDim` (secondary text) and `panel` (boxes, bars, plates). Any other name is the
+style's own (`"tile"`, `"bar"`, `"folder"`...); the user can change those too. A name can be another's
+(`"glow": "$accent"`, or `"$accent/60"`): it then follows that colour, the user's too, unless the user chose it apart. A name the palette hasn't got is looked up
+among the roles of `colors` (`"$surface"`, `"$wall"`...). Missing standard names are filled in from `colors` and the theme.
+`layout.js` gets the palette as `ctx.colors` (see [Style layout.js](Style-layout-js.md)).
+
+The built-in styles all have a palette, so that every colour of theirs follows the user's.
+
+### The user's colours and fonts
+
+Any style, the built-in ones too, can be given other colours and fonts without making a style of one's own: on the console in
+**Settings > Look > Colours and fonts** (for the style in use; left and right on its Layout row go through the others), or in
+the companion app's **Styles** page (the palette button of each style). They are kept apart from the style, in
+`/nx2-flow/style-looks.json`, so a built-in style is still updated with the menu, and a style's own files are never changed:
+
+```json
+{
+  "channels": { "colors": { "accent": "#FF8A3D", "panel": "#1E2A44" }, "font": "bold", "textSize": 1.12,
+                "shadow": "auto", "glass": { "on": true, "blur": 24, "tint": "#FFFFFF38" } },
+  "my-style (card)": { "colors": { "background": "#0E1A3A" } }
+}
+```
+
+| key | values | what it does |
+|---|---|---|
+| `colors` | name: colour | the palette's colours of those names. In a style without a palette, the menu finds where each is used: the accent in outlines, rings and everything of the old accent's colour; the panel in boxes, bars and plates; the background in its gradients (keeping their shading and see-through parts), checkerboards and grids; the text where the style used the old text colours |
+| `font` | `menu`, `bold`, `pixel` | the shelf's font: the menu's, the menu's drawn bold, or the pixel font |
+| `textSize` | `0.9`, `1.12`, `1.25`, `1.4` (0.7..1.6) | the size of every text of the style, its labels and its buttons' words |
+| `shadow` | `auto`, `on`, `off` | a soft shadow under the text: `auto` only where the text would be hard to read (over a picture, or with too little contrast) |
+| `glass` | `true` / `false`, or `on`, `blur` (0..64), `tint` | glass (below) for the style's panels, buttons and the plates of its games, or none at all |
+
+A card style's look is under its id, or `"<id> (card)"` when a built-in one has the same id. Whatever the colours, the text is
+kept readable: a text that would have too little contrast with what is under it (a panel, or the background at its height)
+is given the user's text colour, or its light or dark counterpart. Pictures and movies of a background (`image`, `selected`)
+are never replaced or covered: the colours go to what is drawn over and round them.
+
+### Glass
+
+Glass is a pane through which what is under it is seen blurred and tinted, with a lit edge: the backdrop, the panels and
+the games drawn before it. It can be given to panels (`"glass": true` on a panel), placed buttons (`"glass": true` on a
+button), the plates `layout.js` puts behind games (`plate.glass`), or all of a style's plates at once with the top-level key:
+
+```json
+"glass": { "blur": 22, "tint": "#FFFFFF30", "edge": "#FFFFFFA0", "edgeWidth": 1.5, "shine": 0.35,
+           "saturation": 1.25, "plates": true, "panels": false, "buttons": false }
+```
+
+| key | default | what it does |
+|---|---|---|
+| `blur` | `18` | how much what is under it is blurred, 0..64 |
+| `tint`, or `top` and `bottom` | white at 25% to 14% | the colour it is tinted with, from its top to its bottom (alpha: how much). A panel's or button's own colours are its tint when it is glass |
+| `edge`, `edgeWidth` | white at 63%, `1.5` | its lit rim, 0..8 pixels |
+| `shine` | `0.35` | a light from its top, 0..1 |
+| `saturation` | `1.25` | the colour of what is seen through it, 0..3 (1: as it is) |
+| `plates`, `panels`, `buttons` | `false` | every plate, panel or placed button is glass |
+
+`"glass": true` alone makes the plates glass. On the GPU the blur is real (the screen as drawn so far, made small and blurred
+once a frame); in software a cheaper copy of the backdrop is blurred, so glass over moving games looks a little less soft.
+A pane needs something to blur: soft colour, glows or shapes behind it. The user can turn glass on or off for any style,
+and change its blur and tint (above).
 
 ### Background layers
 
@@ -276,8 +355,10 @@ How games are drawn. `"cover"` is an object:
 | `text.counter` | bool | `true` | "3 of 11" at the top right |
 | `text.title` | bool or object | shown, `y` -126, `size` 28 | the selected game's name, centred. Object: `show` (true), `y` (a negative `y` counts up from the bottom), `size` (10..64) |
 | `text.subtitle` | bool or object | shown, `y` -100, `size` 17 | the line under it: publisher, version, saved-data slot (or why the game can't start). Same keys as `title` |
-| `text.clock` | bool or object | hidden | the time (HH:MM). Object: `show` (true), `x` (-1 = centred), `y` (40), `size` (20, 10..96) |
+| `text.clock` | bool or object | hidden | the time (HH:MM). Object: `show` (true), `x` (-1 = centred), `y` (40), `size` (20, 10..96), `color` (the text colour) |
 | `text.battery` | bool or object | hidden | a battery icon with its percentage. `true` shows it where it is by default. Object: `show` (true), `x` (1180), `y` (40), `size` (18, 10..64) |
+| `text.folder` | bool or object | shown | the open folder's name, with an arrow back out of it, at the top left. Object: `show` (true), `x` (32), `y` (30), `size` (24, 10..64), `color`, `background` |
+| `text.shadow` | colour | none | a soft shadow of this colour under the shelf's text (the user's Colours and fonts can turn it on where it is needed) |
 | `text.font` | string | the menu's font | `"pixel"`: a pixel font for the shelf's text (titles, labels, your texts, pills). Not for the menu's screens |
 | `text.pixel` | number | `3` | with `"font": "pixel"`, how many screen pixels wide each font pixel is (2..8) |
 | `text.texts` | array | none | your own texts (at most 16), below |
@@ -311,6 +392,10 @@ Placeholders filled in every frame:
 | `{index}` | the selected item's number, from 1 |
 | `{style}` | the style's name |
 | `{source}` | where the games listed are: `SD` or `USB` (Settings > Games from) |
+| `{view}` | the view's name |
+| `{folder}` | the folder open: in the homebrew view a path of the card (`sdmc:/switch/Tools/`), elsewhere the folder's name |
+| `{path}` | where the selected item is on the card: a homebrew program's file, a folder of the card's |
+| `{star}` | `Starred` for a starred homebrew program or folder |
 | `{title}`, `{publisher}` | the selected game's name and publisher |
 | `{version}` | `Version 1.2.0` |
 | `{size}` | its file size, `3.2 GB` |
@@ -560,7 +645,11 @@ See the [Style files guide](Style-files-guide.md#sounds-and-music) for sizes and
 - **`endless`** wraps the shelf round. It needs the user's Settings > Endless shelf on, and only applies to left and
   right. It is off by default in grid and arranged styles; set `"endless": false` for vertical lists too.
 - **`folders`**: the views' folders (Settings > Views and folders) appear as items only in styles with `"folders": true`
-  **and** either `"navigation": {"type": "grid"}` or `"arrange"`. Elsewhere, games in folders are listed normally.
+  **and** either `"navigation": {"type": "grid"}` or `"arrange"`. Elsewhere, games in folders are listed normally. In the
+  homebrew view, the folders are the card's: those of `/switch/`, as the homebrew menu shows them (see
+  [Views and folders](Views-and-folders.md#the-homebrew-view-and-the-cards-folders)); their folder picture is drawn in the
+  palette's `folder` colour when the style has one, on a tile of its `folderTile` colour (else the folder's colour, very
+  light).
   A folder item's `{kind}` is `Folder: N things`; A opens it, B goes back out. Its picture is
   `/nx2-flow/folders/<name>.png` or `.jpg` when there is one (see [Views and folders](Views-and-folders.md#a-folders-picture)).
 - **`arrange`**: the games sit on pages of `columns` × `rows` places, with empty places, and an empty page always at the
@@ -622,8 +711,8 @@ See the [Style files guide](Style-files-guide.md#sounds-and-music) for sizes and
 | `channels` | wide framed "channels", four by three on pages, page arrows at the sides; a curved bar below with the clock and date, two big round buttons (Settings, Receive) and small ones. Inspired by a well-known home console's menu of 2006 | arranged, folders |
 | `waves` | a vertical list over a waving ribbon of light | vertical |
 | `tiles` | square tiles in a row over the selected game's picture | line |
-| `glass` | tiles with white glassy edges, five by three, on a faint moving grid; a white top bar with the selected game's name, the time and the battery, and a row of 8 round buttons below. Inspired by a well-known console's menu of 2012 | arranged, folders |
-| `pastel` | tiles in white frames, its own panels and side buttons | arranged, folders |
+| `glass` | tiles in frames of real glass (see [Glass](#glass)), five by three, over soft colour and slow light; a glass top bar with the selected game's name, the time and the battery, and a glass dock of 8 round buttons below. Inspired by a well-known console's menu of 2012 | arranged, folders |
+| `pastel` | tiles in white frames over pastel light, the time, battery and title on frosted glass, the buttons down both sides | arranged, folders |
 | `home` | a row of square tiles, round buttons under them, time and battery at the top | line |
 | `list` | one game a line: icon, name, publisher and version | vertical |
 | `grid` | the covers in rows, six across | grid, folders |
@@ -634,6 +723,8 @@ See the [Style files guide](Style-files-guide.md#sounds-and-music) for sizes and
 | `pixel-list` | a pixel-font list in white on blue, with scanlines | vertical |
 | `super` | wide 16-bit cartridges (a box model) over a moving checkerboard | line |
 | `boxes` | near-square boxes five across, scrolling down with no pages: in each, the picture, then the name, publisher, version and kind | grid, folders |
+| `front` | dark and cinematic: the selected game's picture behind its big title, a row of small tiles at the top, Games and Media tabs, Play and Options buttons. Inspired by a well-known console's home of 2020 | line, media |
+| `homebrew` | the homebrew view's own, and only its: `/switch/` as the homebrew menu shows it, its folders and programs as square icons in a grid, the selected one's name, author, version and path under them. In the manner of the homebrew menu | grid, folders, homebrew view only |
 
 The sources are in the repository under `menu/styles/<id>/`, and any of them can be copied to the card with **X**.
 

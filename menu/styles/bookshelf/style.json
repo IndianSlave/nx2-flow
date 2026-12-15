@@ -1,9 +1,55 @@
 {
   "name": "Bookshelf",
   "author": "nx2-flow",
-  "description": "Row of 3D spines; selected case pulls out.",
+  "description": "A row of 3D spines in a green library with a brass lamp; the selected case pulls out.",
   "native": "bookshelf",
   "endless": true,
+  "theme": "dark",
+  "palette": {
+    "background": "#182C21",
+    "background2": "#050C08",
+    "accent": "#D8B872",
+    "text": "#F6F2E7",
+    "textDim": "#A9B3A2",
+    "panel": "#16251C",
+    "panelHi": "#1F3026",
+    "badge": "#304738",
+    "line": "#2B4033",
+    "accentDim": "#5C4E2C",
+    "onAccent": "#1E1606"
+  },
+  "colors": {
+    "background": "$background2",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$panelHi",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accentDim",
+    "onAccent": "$onAccent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "line": "$line",
+    "focus": "$accent",
+    "hintBar": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background2", "bottom": "$background", "from": 0, "to": "floor" },
+    { "type": "gradient", "top": "$background2", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$accent/00", "bottom": "$accent/12", "from": 0.1, "to": "floor" },
+    { "type": "glow", "color": "$accent", "x": 0.5, "y": 0.605, "radius": 600, "alpha": 0.08 },
+    { "type": "glow", "color": "$text", "x": 0.5, "y": 0.605, "radius": 400, "alpha": 0.045 },
+    { "type": "gradient", "top": "$background/B0", "bottom": "$background2", "from": "floor", "to": 1 },
+    { "type": "gradient", "top": "$background2/00", "bottom": "$background2/70", "from": 0.84, "to": 1 }
+  ],
+  "cover": {
+    "outline": "$accent"
+  },
+  "text": {
+    "shadow": "$background2/90",
+    "title": { "y": -122, "size": 30 },
+    "subtitle": { "y": -94, "size": 17, "color": "$textDim" }
+  },
   "launch": {
     "screen": "zoom",
     "intro": "zoom",

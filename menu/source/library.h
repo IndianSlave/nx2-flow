@@ -123,6 +123,8 @@ struct Game {
     std::uint64_t icon_at{}, icon_bytes{};
     std::vector<std::string> members;
     std::uint32_t tint{0xF2B53A}; // (Group: its colour, 0xRRGGBB, for the folder drawn when it has no picture of its own)
+    std::uint32_t tile{};          // (Group: the tile under that folder, 0xRRGGBB with 0x1000000 set; none set: the colour, very light)
+    bool star{}; // (Homebrew, or a folder of the card's: starred, as the homebrew menu stars them: listed first)
     // Plugin: its plugin's id and program (a path of the card; its icon is icon_at/icon_bytes there), and the code GameTDB
     // files the game under with the site of GameTDB's that has it ("wii"), when its file tells it.
     std::string plugin, launcher;
@@ -171,10 +173,19 @@ int CountGames(const std::string& card_path);
 
 /// The homebrew programs on the card as the homebrew menu lists them: the NROs in /switch/ and in its folders, each by
 /// the title, author, version and icon its NRO holds (its file's name when it has none). The game loader and this menu
-/// are left out.
+/// are left out. Folders are read three levels down; a program's own folder (one holding <its name>.nro, which the
+/// homebrew menu shows as that program) is not looked into further.
 std::vector<Game> ScanHomebrew();
-/// The same of another folder of the card (a view's own): its NROs and those of the folders in it, one level down.
-std::vector<Game> ScanHomebrewIn(const std::string& folder);
+/// The same of another folder of the card (a view's own): its NROs and those of the folders in it, `depth` levels down.
+std::vector<Game> ScanHomebrewIn(const std::string& folder, int depth = 1);
+/// A folder the homebrew menu shows as a program, not as a folder: it holds <the folder's name>.nro.
+bool AppFolder(const std::string& card_path);
+/// The homebrew menu's star of a program or folder: the file ".<its name>.star" beside it.
+std::string StarFile(const std::string& card_path);
+/// A file or folder of the card renamed or moved (on the card); false when it couldn't be (one there already, say).
+bool MoveOnCard(const std::string& from, const std::string& to);
+/// An empty folder deleted; false when anything is in it.
+bool RemoveEmptyFolder(const std::string& card_path);
 /// An NRO's title, author, version and where its icon is in it (Game::icon_at, icon_bytes). False when it can't be read.
 bool NroFacts(const std::string& card_path, Game& out);
 

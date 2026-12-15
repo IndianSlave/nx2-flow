@@ -64,6 +64,12 @@ struct GpuSink {
     /// mirrored, across and down. Only inside `clip` (x0, y0, x1, y1).
     virtual void Piece(const Image* img, const float* xy, const float* st, const float* colors, const float* black,
                        const float* white, int wrap_s, int wrap_t, const int* clip) = 0;
+    /// A pane of glass (FillGlass): what was drawn under it this frame, blurred by `blur` pixels (the first pane of a frame
+    /// takes the picture of the screen as it is then; the next ones blur that one too), seen through a tint from `top` to
+    /// `bottom` (their alpha: how much of the tint), its rounded edge lit by `edge` (`edge_w` pixels), a light from its top
+    /// (`shine`, 0..1), its colours made more vivid by `saturation`.
+    virtual void Glass(float x, float y, float w, float h, float r, u32 top, u32 bottom, u32 edge, float edge_w, float shine,
+                       float blur, float saturation) = 0;
 };
 inline GpuSink* g_gpu = nullptr;
 inline const Canvas* g_gpu_canvas = nullptr; // (the canvas whose drawing goes to it: the screen's, not a cover being made)
@@ -811,7 +817,9 @@ inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPo
     }
     const u32 plastic = g_theme_light ? MakeColor(214, 218, 224) : MakeColor(226, 229, 234);
     const u32 plastic_dark = MakeColor(150, 155, 164);
-    u32 card = MakeColor(58, 64, 78); // The face of a case with nothing printed on it.
+    // The face of a case with nothing printed on it: the style's surface, so that its letter (in the text colour) reads on it
+    // whatever the colours (a fixed slate was dark under dark letters in a light look).
+    u32 card = kColSurface != 0 ? (kColSurface | 0xFF000000u) : MakeColor(58, 64, 78);
     if (art != nullptr && !wrap) {
         // No spine was printed for this one: give it the cover's own colour, darkened, so
         // the case reads as one object.
@@ -1214,6 +1222,171 @@ inline void DrawShelfCases(Canvas& c, Font& font, const ShelfView& v,
     draw(centre, false);
 }
 
+/// How glass looks (style.json's "glass"): how much what is under it is blurred, the tint it is seen through, its lit edge, the
+/// light from its top and how vivid the colours under it stay.
+struct GlassLook {
+    float blur{18.0f};       // (pixels, 0..64)
+    u32 top{MakeColor(0xFF, 0xFF, 0xFF, 0x40)}, bottom{MakeColor(0xFF, 0xFF, 0xFF, 0x24)};
+    u32 edge{MakeColor(0xFF, 0xFF, 0xFF, 0xA0)};
+    float edge_width{1.5f};
+    float shine{0.35f};      // (0..1)
+    float saturation{1.25f}; // (1: as they are)
+};
+inline GlassLook g_glass;     // (the style's, while it is drawn)
+inline unsigned g_draw_frame; // (the menu counts its frames: the software's blurred picture of the screen is made once a frame)
+
+namespace GlassDetail {
+/// The screen made small and blurred, for the software's glass: once a frame, at the first pane.
+struct Small {
+    unsigned frame{~0u};
+    const Canvas* of{};
+    float blur{-1.0f};
+    int w{}, h{}, f{1};
+    std::vector<u32> px;
+};
+inline Small g_small;
+
+inline void MakeSmall(Canvas& c, float blur) {
+    Small& s = g_small;
+    s.frame = g_draw_frame, s.of = &c, s.blur = blur;
+    s.f = blur < 10.0f ? 4 : 8;
+    s.w = std::max(1, c.Width() / s.f), s.h = std::max(1, c.Height() / s.f);
+    s.px.assign(static_cast<std::size_t>(s.w) * s.h, 0);
+    const u32* src = c.Data();
+    const int W = c.Width(), f = s.f, n = f * f;
+    for (int y = 0; y < s.h; ++y) {
+        for (int x = 0; x < s.w; ++x) {
+            u32 r = 0, g = 0, b = 0;
+            // (every other pixel of the block: a quarter of the reads, the same mean near enough)
+            for (int dy = 0; dy < f; dy += 2) {
+                const u32* row = src + static_cast<std::size_t>(y * f + dy) * W + x * f;
+                for (int dx = 0; dx < f; dx += 2) {
+                    const u32 q = row[dx];
+                    r += q & 0xFF, g += (q >> 8) & 0xFF, b += (q >> 16) & 0xFF;
+                }
+            }
+            const u32 m = static_cast<u32>(n / 4);
+            s.px[static_cast<std::size_t>(y) * s.w + x] = MakeColor(static_cast<u8>(r / m), static_cast<u8>(g / m), static_cast<u8>(b / m));
+        }
+    }
+    // (a box of three across and down, once, or twice for a strong blur)
+    std::vector<u32> tmp(s.px.size());
+    const int passes = blur >= 24.0f ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (int dir = 0; dir < 2; ++dir) {
+            const std::vector<u32>& in = dir == 0 ? s.px : tmp;
+            std::vector<u32>& out = dir == 0 ? tmp : s.px;
+            for (int y = 0; y < s.h; ++y) {
+                for (int x = 0; x < s.w; ++x) {
+                    u32 r = 0, g = 0, b = 0;
+                    for (int k = -1; k <= 1; ++k) {
+                        const int xx = dir == 0 ? std::clamp(x + k, 0, s.w - 1) : x;
+                        const int yy = dir == 1 ? std::clamp(y + k, 0, s.h - 1) : y;
+                        const u32 q = in[static_cast<std::size_t>(yy) * s.w + xx];
+                        r += q & 0xFF, g += (q >> 8) & 0xFF, b += (q >> 16) & 0xFF;
+                    }
+                    out[static_cast<std::size_t>(y) * s.w + x] = MakeColor(static_cast<u8>(r / 3), static_cast<u8>(g / 3), static_cast<u8>(b / 3));
+                }
+            }
+        }
+    }
+}
+} // namespace GlassDetail
+
+/// A pane of glass: what is under it blurred (the GPU blurs the screen as it is drawn; the software, a small copy of its
+/// canvas), seen through a tint from `top` to `bottom` (their alpha: how much of it), its edge lit and a light from its top.
+inline void FillGlass(Canvas& c, float x, float y, float w, float h, float r, u32 top, u32 bottom, const GlassLook& look = g_glass) {
+    if (w < 1.0f || h < 1.0f) {
+        return;
+    }
+    r = std::clamp(r, 0.0f, std::min(w, h) / 2);
+    if (GpuSink* gpu = GpuFor(c)) {
+        gpu->Glass(x, y, w, h, r, top, bottom, look.edge, look.edge_width, look.shine, look.blur, look.saturation);
+        return;
+    }
+    const int x0 = std::max(0, static_cast<int>(std::floor(x))), y0 = std::max(0, static_cast<int>(std::floor(y)));
+    const int x1 = std::min(c.Width(), static_cast<int>(std::ceil(x + w))), y1 = std::min(c.Height(), static_cast<int>(std::ceil(y + h)));
+    if (x1 <= x0 || y1 <= y0) {
+        return;
+    }
+    using GlassDetail::g_small;
+    const bool can_blur = !c.layer && look.blur > 0.5f;
+    if (can_blur && (g_small.frame != g_draw_frame || g_small.of != &c || g_small.blur != look.blur || g_small.w != c.Width() / g_small.f)) {
+        GlassDetail::MakeSmall(c, look.blur);
+    }
+    const float ew = std::max(0.0f, look.edge_width);
+    const float ea = ((look.edge >> 24) & 0xFF) / 255.0f;
+    const float sat = look.saturation;
+    u32* px = c.Data();
+    const int W = c.Width();
+    for (int py = y0; py < y1; ++py) {
+        const float t = std::clamp((py + 0.5f - y) / h, 0.0f, 1.0f);
+        const u32 tint = MixColor(top, bottom, t);
+        const float ta = ((tint >> 24) & 0xFF) / 255.0f;
+        const float tr = (tint & 0xFF), tg = ((tint >> 8) & 0xFF), tb = ((tint >> 16) & 0xFF);
+        const float light = look.shine * 46.0f * std::max(0.0f, 1.0f - t * 2.2f);
+        const float edge_lit = ea * (1.0f - 0.55f * t);
+        // (the blurred picture's row, between two of its rows)
+        float sy = (py + 0.5f) / g_small.f - 0.5f;
+        int r0 = 0, r1 = 0;
+        float fy = 0;
+        if (can_blur) {
+            sy = std::clamp(sy, 0.0f, static_cast<float>(g_small.h - 1));
+            r0 = static_cast<int>(sy), r1 = std::min(r0 + 1, g_small.h - 1), fy = sy - r0;
+        }
+        for (int px_ = x0; px_ < x1; ++px_) {
+            // (how far inside its rounded outline: < 0 outside)
+            const float cx = px_ + 0.5f, cy = py + 0.5f;
+            const float qx = std::abs(cx - (x + w / 2)) - (w / 2 - r), qy = std::abs(cy - (y + h / 2)) - (h / 2 - r);
+            float inside;
+            if (qx > 0.0f && qy > 0.0f) {
+                inside = r - std::sqrt(qx * qx + qy * qy);
+            } else {
+                inside = r - std::max(qx, qy);
+            }
+            const float cover = std::clamp(inside + 0.5f, 0.0f, 1.0f);
+            if (cover <= 0.0f) {
+                continue;
+            }
+            u32& dst = px[static_cast<std::size_t>(py) * W + px_];
+            float br, bg, bb;
+            if (can_blur) {
+                float sx = std::clamp((px_ + 0.5f) / g_small.f - 0.5f, 0.0f, static_cast<float>(g_small.w - 1));
+                const int c0 = static_cast<int>(sx), c1 = std::min(c0 + 1, g_small.w - 1);
+                const float fx = sx - c0;
+                const u32* s = g_small.px.data();
+                const u32 a = s[static_cast<std::size_t>(r0) * g_small.w + c0], b = s[static_cast<std::size_t>(r0) * g_small.w + c1];
+                const u32 d = s[static_cast<std::size_t>(r1) * g_small.w + c0], e = s[static_cast<std::size_t>(r1) * g_small.w + c1];
+                const auto ch = [&](int sh) {
+                    const float top_ = ((a >> sh) & 0xFF) + (((b >> sh) & 0xFF) - static_cast<float>((a >> sh) & 0xFF)) * fx;
+                    const float bot_ = ((d >> sh) & 0xFF) + (((e >> sh) & 0xFF) - static_cast<float>((d >> sh) & 0xFF)) * fx;
+                    return top_ + (bot_ - top_) * fy;
+                };
+                br = ch(0), bg = ch(8), bb = ch(16);
+            } else {
+                br = dst & 0xFF, bg = (dst >> 8) & 0xFF, bb = (dst >> 16) & 0xFF;
+            }
+            if (sat != 1.0f) {
+                const float l = br * 0.299f + bg * 0.587f + bb * 0.114f;
+                br = l + (br - l) * sat, bg = l + (bg - l) * sat, bb = l + (bb - l) * sat;
+            }
+            float rr = br + (tr - br) * ta + light, rg = bg + (tg - bg) * ta + light, rb = bb + (tb - bb) * ta + light;
+            if (ew > 0.0f && inside < ew + 0.5f) {
+                const float k = edge_lit * std::clamp(ew + 0.5f - inside, 0.0f, 1.0f);
+                const float er = look.edge & 0xFF, eg = (look.edge >> 8) & 0xFF, eb = (look.edge >> 16) & 0xFF;
+                rr += (er - rr) * k, rg += (eg - rg) * k, rb += (eb - rb) * k;
+            }
+            const u32 out = MakeColor(static_cast<u8>(std::clamp(rr, 0.0f, 255.0f)), static_cast<u8>(std::clamp(rg, 0.0f, 255.0f)),
+                                      static_cast<u8>(std::clamp(rb, 0.0f, 255.0f)));
+            if (c.layer || cover < 1.0f) {
+                c.Blend(px_, py, out, static_cast<u8>(cover * 255.0f));
+            } else {
+                dst = (dst & 0xFF000000u) | (out & 0x00FFFFFFu);
+            }
+        }
+    }
+}
+
 /// A rounded rectangle, its colour going from `top` to `bottom`, see-through colours kept: drawn by the GPU when it draws
 /// (in order with the games), else by the canvas.
 inline void FillRoundRectShaded(Canvas& c, float x, float y, float w, float h, float r, u32 top, u32 bottom) {
@@ -1374,6 +1547,7 @@ struct ShelfPlaced {
     // (a plate behind it, round its edges: glass, a frame. pad: how far it reaches out; 0: none)
     float plate_pad{}, plate_pad_y{}, plate_radius{};
     u32 plate_top{}, plate_bottom{};
+    bool plate_glass{}; // (its plate a pane of glass: FillGlass, its colours the tint)
     bool empty{};     // an empty place (a slot with no game): only its plate is drawn
     bool letter{};    // (set here: a square face whose game has no icon, drawn with the first letter of its name)
     const Model* model{}; // a style's own model of it, in place of a case
@@ -1444,9 +1618,12 @@ inline void DrawShelfPlaced(Canvas& c, Font& font, const ShelfView& v, std::vect
         }
         if (items[k].plate_pad > 0.0f || items[k].plate_pad_y > 0.0f) {
             const float px = items[k].plate_pad, py = items[k].plate_pad_y;
-            FillRoundRectShaded(c, x0 - px, y0 - py, w + 2 * px, h + 2 * py,
-                                items[k].plate_radius > 0 ? items[k].plate_radius : h * p.radius + std::min(px, py), items[k].plate_top,
-                                items[k].plate_bottom);
+            const float pr = items[k].plate_radius > 0 ? items[k].plate_radius : h * p.radius + std::min(px, py);
+            if (items[k].plate_glass) {
+                FillGlass(c, x0 - px, y0 - py, w + 2 * px, h + 2 * py, pr, items[k].plate_top, items[k].plate_bottom);
+            } else {
+                FillRoundRectShaded(c, x0 - px, y0 - py, w + 2 * px, h + 2 * py, pr, items[k].plate_top, items[k].plate_bottom);
+            }
         }
         if (items[k].empty) {
             continue;

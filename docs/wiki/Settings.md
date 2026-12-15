@@ -75,6 +75,7 @@ The first time a version with these switches starts, it asks which to turn on (o
 | Covers | Shown, Hidden | Hidden: every game shows its own icon. |
 | Cases | On, Off | Covers stand as cases with a side, or as flat pictures. |
 | Theme | Dark, Light | The colours of the screens. |
+| Colours and fonts | A | The style in use's colours (background, its lower part, accent, text, secondary text, panels and the style's own), its font (the menu's, bold, pixels), the size of its text, a shadow under it, and its glass (on or off, blur, tint). Kept apart from the style in `/nx2-flow/style-looks.json`: a built-in style stays as it is and is updated with the menu, and a background picture or movie is never replaced. Text stays readable over whatever colours are chosen. On a colour, **A** types it (`#RRGGBB`), left and right go through the swatches, **X** gives back the style's own. See [Styles](Styles.md#the-users-colours-and-fonts). |
 | Renderer | Automatic, GPU, Software | What draws the menu, from the next time it opens. See below. |
 | Show frame rate | Off, On | Shows frames a second, and GPU or software, at the top right. |
 | Endless shelf | On, Off | On: after the last game the first comes again, and the shelf goes round. Not in styles where that makes no sense (a pile). |

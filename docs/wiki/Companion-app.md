@@ -122,7 +122,14 @@ gear, top right). It stays on your computer, in the companion's own settings fil
 
 **On the console** lists the menu's own styles and the ones on the card:
 
-- Turn each style on or off in the L/R cycle (the menu keeps this as `styles_off` in `menu.cfg`), or **Use** it.
+- Turn each style on or off in the L/R cycle (the menu keeps this as `styles_off` in `menu.cfg`), or **Use** it. A style made for
+  one kind of view (the menu's Homebrew) is not used this way: it is that view's, chosen in Views.
+- **Colours and fonts** (the palette button): the style's colours (its six and its own), its font, the size of its text, a
+  shadow under it and its glass, as on the console in Settings > Look > Colours and fonts. They are written to
+  `/nx2-flow/style-looks.json`, apart from the style; **Back to the layout's** takes them away. See
+  [Styles](Styles.md#the-users-colours-and-fonts).
+
+![A style's colours and fonts](images/companion-look.png)
 - Each one has a **preview**; click it to see it larger. The menu's own were drawn by the menu itself, with made-up games. An
   installed style's is the `preview.png` (or `.jpg`) in its folder.
 - **Install a style** from a `.zip` or a folder: it is copied to `/nx2-flow/styles/<id>/`. The ones you installed can be

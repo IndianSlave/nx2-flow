@@ -2,25 +2,109 @@
   "folders": true,
   "name": "Grid",
   "author": "nx2-flow",
-  "description": "6-column cover grid.",
+  "description": "The covers as cases, six across, in a dim gallery lit warm from above; the chosen one lifted and ringed.",
   "endless": false,
   "navigation": {
     "type": "grid",
     "columns": 6
   },
+  "theme": "dark",
+  "palette": {
+    "background": "#1C1A20",
+    "background2": "#0C0B0E",
+    "accent": "#FFB453",
+    "text": "#F7F3EC",
+    "textDim": "#A8A096",
+    "panel": "#26232B",
+    "glow": "#FF8A3D",
+    "glow2": "#5A6BD8",
+    "badge": "#36323C",
+    "line": "#34303A"
+  },
+  "colors": {
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "$badge",
+    "badge": "$badge",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#241605",
+    "line": "$line",
+    "hintBar": "$background",
+    "wall": "$background",
+    "horizon": "$background2"
+  },
+  "background": [
+    {
+      "type": "gradient",
+      "top": "$background",
+      "bottom": "$background2",
+      "from": 0,
+      "to": 1
+    },
+    {
+      "type": "gradient",
+      "top": "$glow/1C",
+      "bottom": "$glow/00",
+      "from": 0,
+      "to": 0.6
+    },
+    {
+      "type": "glow",
+      "color": "$glow",
+      "x": 0.5,
+      "y": -0.2,
+      "radius": 640,
+      "alpha": 0.06
+    },
+    {
+      "type": "glow",
+      "color": "$glow2",
+      "x": 0.0,
+      "y": 1.05,
+      "radius": 560,
+      "alpha": 0.07
+    },
+    {
+      "type": "particles",
+      "color": "$accent",
+      "count": 18,
+      "size": [1, 2.5],
+      "speed": 5,
+      "seed": 3,
+      "alpha": 0.25
+    }
+  ],
   "cover": {
     "reflection": false,
     "float": false,
-    "case": true
+    "case": true,
+    "outline": "$accent"
   },
   "text": {
     "header": true,
     "host": true,
-    "counter": true
+    "counter": true,
+    "title": {
+      "show": true,
+      "y": -110,
+      "size": 24
+    },
+    "subtitle": {
+      "show": true,
+      "y": -84,
+      "size": 15
+    },
+    "shadow": "#00000060"
   },
   "launch": {
     "screen": "intro",
     "intro": "zoom",
-    "seconds": 0.8
+    "seconds": 0.8,
+    "ring": "$accent"
   }
 }

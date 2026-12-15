@@ -1,0 +1,100 @@
+{
+  "name": "Homebrew",
+  "author": "nx2-flow",
+  "description": "The homebrew view's own: the card's /switch in the manner of a well-known homebrew launcher, calm dark grey, its folders and programs as a grid of square icons.",
+  "only": "homebrew",
+  "folders": true,
+  "endless": false,
+  "navigation": {
+    "type": "grid",
+    "columns": 6
+  },
+  "theme": "dark",
+  "palette": {
+    "background": "#2B2D32",
+    "background2": "#222428",
+    "accent": "#4CC9F0",
+    "text": "#F1F2F4",
+    "textDim": "#9DA3AC",
+    "panel": "#363940",
+    "folder": "#E8AE45",
+    "folderTile": "#3D4047"
+  },
+  "colors": {
+    "background": "$background",
+    "rail": "$panel",
+    "surface": "$panel",
+    "surfaceHi": "#42464E",
+    "badge": "#42464E",
+    "accent": "$accent",
+    "accentDim": "$accent/80",
+    "focus": "$accent",
+    "text": "$text",
+    "textDim": "$textDim",
+    "onAccent": "#0B1B22",
+    "line": "#41444B",
+    "hintBar": "$background2",
+    "wall": "$background",
+    "horizon": "$background2"
+  },
+  "background": [
+    { "type": "gradient", "top": "$background", "bottom": "$background2", "from": 0, "to": 1 }
+  ],
+  "panels": [
+    { "type": "box", "x": 48, "y": 26, "w": 34, "h": 34, "radius": 9, "top": "$accent", "bottom": "$accent/D0" },
+    { "type": "box", "x": 57, "y": 35, "w": 7, "h": 7, "radius": 2, "color": "$background" },
+    { "type": "box", "x": 66, "y": 35, "w": 7, "h": 7, "radius": 2, "color": "$background" },
+    { "type": "box", "x": 57, "y": 44, "w": 7, "h": 7, "radius": 2, "color": "$background" },
+    { "type": "box", "x": 66, "y": 44, "w": 7, "h": 7, "radius": 2, "color": "$background/90" },
+    { "type": "box", "x": 48, "y": 646, "w": 1184, "h": 1, "radius": 0, "color": "$textDim/50" },
+    { "type": "box", "x": 783, "y": 672, "w": 22, "h": 22, "radius": 11, "color": "$text" },
+    { "type": "box", "x": 865, "y": 672, "w": 22, "h": 22, "radius": 11, "color": "$text" },
+    { "type": "box", "x": 970, "y": 672, "w": 34, "h": 22, "radius": 11, "color": "$text" },
+    { "type": "box", "x": 1073, "y": 672, "w": 22, "h": 22, "radius": 11, "color": "$text" },
+    { "type": "box", "x": 1179, "y": 672, "w": 22, "h": 22, "radius": 11, "color": "$text" }
+  ],
+  "cover": {
+    "reflection": false,
+    "float": false,
+    "case": false,
+    "outline": "$accent"
+  },
+  "text": {
+    "header": false,
+    "host": false,
+    "counter": false,
+    "title": false,
+    "subtitle": false,
+    "folder": { "x": 258, "y": 24, "size": 18, "color": "$text", "background": "$panel" },
+    "clock": { "x": 1074, "y": 52, "size": 24 },
+    "battery": { "x": 1152, "y": 52, "size": 18 },
+    "texts": [
+      { "text": "Homebrew", "x": 98, "y": 53, "size": 28, "color": "$text" },
+      { "text": "{index} / {count}", "x": 1232, "y": 146, "size": 18, "color": "$textDim", "align": "right" },
+      { "text": "{folder}", "x": 48, "y": 689, "size": 16, "color": "$textDim" },
+      { "text": "A", "x": 794, "y": 688, "size": 13, "color": "$background", "align": "center" },
+      { "text": "Y", "x": 876, "y": 688, "size": 13, "color": "$background", "align": "center" },
+      { "text": "L R", "x": 987, "y": 688, "size": 12, "color": "$background", "align": "center" },
+      { "text": "-", "x": 1084, "y": 689, "size": 16, "color": "$background", "align": "center" },
+      { "text": "+", "x": 1190, "y": 689, "size": 16, "color": "$background", "align": "center" }
+    ]
+  },
+  "buttons": {
+    "corners": false,
+    "pills": false,
+    "items": [
+      { "action": "play", "x": 827.5, "y": 683, "w": 48, "h": 30, "shape": "rounded", "background": "#00000000", "color": "$text", "text": "Start", "textSize": 16, "shadow": false, "hint": false },
+      { "action": "options", "x": 921, "y": 683, "w": 71, "h": 30, "shape": "rounded", "background": "#00000000", "color": "$text", "text": "Options", "textSize": 16, "shadow": false, "hint": false },
+      { "action": "views", "x": 1031, "y": 683, "w": 57, "h": 30, "shape": "rounded", "background": "#00000000", "color": "$text", "text": "Views", "textSize": 16, "shadow": false, "hint": false },
+      { "action": "settings", "x": 1129.5, "y": 683, "w": 72, "h": 30, "shape": "rounded", "background": "#00000000", "color": "$text", "text": "Settings", "textSize": 16, "shadow": false, "hint": false },
+      { "action": "exit", "x": 1219.5, "y": 683, "w": 40, "h": 30, "shape": "rounded", "background": "#00000000", "color": "$text", "text": "Exit", "textSize": 16, "shadow": false, "hint": false }
+    ]
+  },
+  "launch": {
+    "screen": "intro",
+    "intro": "zoom",
+    "seconds": 0.6,
+    "fallback": "icon",
+    "ring": "$accent"
+  }
+}
