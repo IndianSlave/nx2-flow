@@ -51,6 +51,36 @@ std::vector<std::string> Split(const std::string& s, char by) {
 }
 
 /// A path as the plugin wrote it ("sdmc:/x", "/x/", "x") as a path of the card ("/x").
+// A settings file's keys and values in its order; a key under an ini's "[Section]" also as "Section/key" (as a Qt settings
+// file writes its keys itself: "Library/Source0").
+std::vector<std::pair<std::string, std::string>> SectionedSettings(const std::string& card_path) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::FILE* f = std::fopen(Flow::OnCard(card_path).c_str(), "rb");
+    if (!f) {
+        return out;
+    }
+    std::string section;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        const std::string text = Trim(line);
+        if (text.size() >= 2 && text.front() == '[' && text.back() == ']') {
+            section = Trim(text.substr(1, text.size() - 2));
+            continue;
+        }
+        const std::size_t eq = text.find('=');
+        if (text.empty() || text[0] == '#' || text[0] == ';' || eq == std::string::npos) {
+            continue;
+        }
+        const std::string key = Trim(text.substr(0, eq)), value = Trim(text.substr(eq + 1));
+        out.emplace_back(key, value);
+        if (!section.empty()) {
+            out.emplace_back(section + "/" + key, value);
+        }
+    }
+    std::fclose(f);
+    return out;
+}
+
 std::string CardPath(std::string p) {
     if (p.rfind("sdmc:", 0) == 0) {
         p = p.substr(5);
@@ -182,7 +212,7 @@ std::vector<Plugin> Load() {
         }
         // (the program's own list of folders: the keys of its settings file that start so and end in a number)
         if (const std::vector<std::string> from = Split(value("folders_from"), '|'); from.size() == 2) {
-            for (const auto& [key, path] : Flow::ReadSettings(CardPath(from[0]))) {
+            for (const auto& [key, path] : SectionedSettings(CardPath(from[0]))) {
                 // (the key itself, or it with a number after it, or "_" and a number: Source0, roms_dir_2)
                 if (key.size() < from[1].size() || key.rfind(from[1], 0) != 0) {
                     continue;

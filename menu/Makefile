@@ -238,7 +238,7 @@ bannertest: $(PREVIEW_ZSTD)
 
 plugintest:
 	mkdir -p $(OUT)/preview
-	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource -I$(PARTS) preview/plugins_test.cpp source/plugins.cpp source/library.cpp source/nup.cpp source/images.cpp -o $(OUT)/preview/plugins_test$(EXE)
+	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource -I$(PARTS) preview/plugins_test.cpp source/plugins.cpp source/ctr.cpp source/library.cpp source/nup.cpp source/images.cpp -o $(OUT)/preview/plugins_test$(EXE)
 	$(OUT)/preview/plugins_test$(EXE)
 
 font:
