@@ -68,6 +68,7 @@ struct Plugin {
     std::string name;
     std::string description, author, version, url;
     std::string nro;        // a path of the card
+    std::string program;    // its program's own name (its NRO's), when it is there
     std::vector<std::string> folders;
     std::vector<std::string> extensions; // lower case, no dots
     int depth{2};
@@ -78,6 +79,7 @@ struct Plugin {
     std::string icon;       // banner, program or none
     std::string usb, pc;    // (how the program names a USB drive's root and a PC's; empty: it can't read them)
     bool direct{};          // (A starts a game at once, with no Start page)
+    std::string layout;     // its view's layout when the user chose none: a style's id or name, its folder or zip, or a full path
     struct Option {
         std::string key;    // (game.cfg's "o:<key>")
         std::string label, help, group;

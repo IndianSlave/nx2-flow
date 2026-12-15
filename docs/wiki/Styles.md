@@ -36,12 +36,18 @@ of boxes or OBJ files).
 /nx2-flow/styles/<id>/style.json     your style (the folder's name is its id)
 /nx2-flow/styles/<id>/layout.js      its layout (or another name, set by style.json's "layout")
 /nx2-flow/styles/<id>/...            its pictures and models, referred to by paths relative to this folder
+/nx2-flow/styles/<id>.zip            a style kept as a zip: unpacked once into /nx2-flow/cache/styles/<id>/, again when it changes
 /nx2-flow/style-log.txt              why a style failed (one line per failure, appended)
 /nx2-flow/arrange/<id>@<view>.txt    where each game was placed by hand in an "arrange" style
 /nx2-flow/backgrounds/<title id>/    pictures of a game for a "selected" background layer (see below)
 ```
 
-- Built-in styles are listed first, then the card's folders in alphabetical order.
+- Built-in styles are listed first, then the card's folders and zips in alphabetical order.
+- A zip's `style.json` may be at its top or in one folder inside it. Its files are stored or deflated (as any zip tool makes
+  them); paths that would leave its folder are skipped, and a zip over 64 MB, or that unpacks to over 128 MB, isn't read.
+- A plugin may name a layout for its view (its `layout` key, see [plugins](../plugins.md)): a style's id or name, its folder
+  or zip in `/nx2-flow/styles`, or the full path of a style's folder or zip anywhere on the card. One outside
+  `/nx2-flow/styles` is listed with the others too, so it can be chosen for other views.
 - A folder without `style.json` is skipped. A folder whose name is the same as a built-in's id gets the id
   `<id> (card)` and is listed next to the built-in, marked "(yours)".
 - `style.json` and `layout.js` are read up to about 1 MB; anything larger is cut and will fail to parse.
@@ -525,6 +531,8 @@ What the style shows once a game is chosen, before it starts. `"launch"` is an o
 | `launch.info` | bool | `true` | the game's name and facts |
 | `launch.gear` | bool | `true` | the options button (Y does the same) |
 | `launch.sound` | string | `"start"` | the effect played as the intro begins |
+| `launch.banner` | string | `"beside"` | a game's moving banner (a Wii disc's; a 3DS game's) on the zoom screen: `"beside"` puts it at the top of the card beside the case, over the name and facts, as WiiFlow does; `"none"` leaves it out. On the banner screen (`"screen": "banner"`) it is always the game's picture |
+| `launch.bannerSound` | bool | `true` | the banner's own sound (a Wii disc's sound.bin, a 3DS game's jingle) while it is shown, on the banner screen and beside the case; the style's music is quieter meanwhile |
 
 B on the banner goes back to the shelf; B during an intro stops it. After the intro comes the menu's own confirmation, as
 before. One game can skip all of this: its options, Troubleshooting, **Launch screen: Skipped**.

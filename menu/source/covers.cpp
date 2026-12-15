@@ -108,7 +108,7 @@ void DownloadThread(std::vector<Request> requests) {
         const std::string& code = requests[k].code;
         // (the Switch's art is JPEG; the other sites' (Wii, GameCube) PNG)
         const std::string site = requests[k].site.empty() ? std::string{"switch"} : requests[k].site;
-        const std::string ext = site == "switch" ? ".jpg" : ".png";
+        const std::string ext = site == "switch" || site == "3ds" ? ".jpg" : ".png"; // (3DS art is JPEG too)
         SetStatus("Downloading covers: " + std::to_string(k + 1) + " of " + std::to_string(requests.size()) + " (" + code + ")");
         bool got = false;
         for (const Kind& kind : kinds) {

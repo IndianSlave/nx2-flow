@@ -45,6 +45,12 @@ std::uint64_t MoviePlayed();
 std::size_t MovieQueued();
 void MoviePause(bool paused);
 
+/// A banner's sound (a Wii disc's, a 3DS game's jingle), played while its banner is shown: stereo 16-bit frames at `rate`
+/// (resampled to the output's), from `loop_from` again at its end (a frame; negative: once). The music is quieter meanwhile.
+/// A new one takes the place of the one playing; StopJingle ends it (and Jingle with no frames).
+void Jingle(const std::int16_t* frames, std::size_t count, int rate, long long loop_from, float volume);
+void StopJingle();
+
 /// What couldn't be played lately (a file that isn't a WAV this reads), for the style's log; emptied by reading it.
 std::string Problems();
 

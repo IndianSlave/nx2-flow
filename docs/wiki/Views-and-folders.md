@@ -58,6 +58,12 @@ homebrew menu sees it too:
 
 A Homebrew view given one folder of the SD card of its own (its page, Folders of games) shows that folder's tree the same way.
 
+## A plugin's view and its layout
+
+A plugin's view (added once when the plugin is first found) opens in the layout its plugin names, when it names one and you
+haven't picked one for it: its **Layout** row then says *Its plugin's: &lt;name&gt;*, and the first miniature of the layout
+picker is the plugin's. Pick any other to use that instead; the first miniature takes you back to the plugin's.
+
 ## The Views section of Settings
 
 **Views** is the first section of Settings, at the top on the left. It has one row for each view, then **New view**,

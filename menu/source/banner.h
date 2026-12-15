@@ -50,11 +50,21 @@ struct Moving {
     /// Its pictures, for Piece::texture.
     virtual int Textures() const = 0;
     virtual void Texture(int k, std::vector<std::uint32_t>& px, int& w, int& h) const = 0;
+    /// Drawn by the CPU alone (DrawFrame), with no pieces for the GPU: a 3DS game's 3D banner.
+    virtual bool Soft() const {
+        return false;
+    }
 };
 
 /// A Wii disc's banner (its meta/banner.bin): the whole of its layout, as the Wii's menu shows it once its channel is chosen,
 /// `width` pixels wide (its layout's own shape: 608 by 456, for a screen of 16:9 it is widened). `cache` as DiscIcon's.
 /// Null and `why` when it has none (a GameCube disc has its icon only).
 std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why);
+
+/// A Wii disc's banner sound (its meta/sound.bin: BNS, the DSP's ADPCM; or a WAV or AIFF), as the Wii's menu plays it with the
+/// banner: stereo 16-bit frames at `rate`, from `loop_from` again at its end (a frame; -1: once). False, and `why`, when it
+/// has none. `cache` as DiscIcon's.
+bool DiscSound(const std::string& card_path, const std::string& cache, std::vector<std::int16_t>& stereo, int& rate,
+               long long& loop_from, std::string& why);
 
 } // namespace Banner

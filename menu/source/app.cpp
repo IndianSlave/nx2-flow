@@ -41,9 +41,9 @@ constexpr int kLogVisible = 21;
 
 // The rows of a game's options, of the settings.
 enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole, kSheetAdvanced, kSheetViewLog, kSheetPlace = 40 };
-constexpr int kSheetOverlay = 153;  // (the game loader's overlay: on, off, or as the game's kind says)
-constexpr int kSheetCheck = 154;    // (the NUP file checked: the "Check file" screen)
-constexpr int kSheetNoPatches = 155; // (a game with no patch folder: where they go)
+constexpr int kSheetOverlay = 156;  // (the game loader's overlay: on, off, or as the game's kind says)
+constexpr int kSheetCheck = 157;    // (the NUP file checked: the "Check file" screen)
+constexpr int kSheetNoPatches = 158; // (a game with no patch folder: where they go)
 // The categories of a game's options, in their order: how it starts first.
 // Performance and Overlay are the game loader's: listed only for a game it starts.
 enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCount };
@@ -272,6 +272,24 @@ constexpr int kSheetLanguage = 153;  // (the language the game is told of, game.
 constexpr int kSheetDlc = 154;       // (its add-on content, given to it or not)
 constexpr int kSheetPerfReset = 155; // (the performance options back to their defaults)
 constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: the game's own, or forced; LayeredFS)
+// (each row of a game's options has a number of its own: two with the same one did each other's work, the overlay's
+// switch changing the game's language. The compiler checks it; the rows made in numbers are kSheetModItem and up)
+constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole,
+                             kSheetAdvanced, kSheetViewLog, kSheetPlace, kSheetGo, kSheetSdSaves, kSheetStandin, kSheetGpu, kSheetLanguage,
+                             kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches};
+constexpr bool SheetIdsApart() {
+    for (int a : kSheetIds) {
+        int same = 0;
+        for (int b : kSheetIds) {
+            same += a == b;
+        }
+        if (same != 1 || a >= kSheetModItem) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(SheetIdsApart(), "two rows of a game's options have the same number");
 // (Graphics memory, forced: the numbers offered, in MB; 0 the game's own)
 constexpr int kGpuChoices[] = {0, 32, 48, 64, 96, 128, 192, 256, 384, 512};
 int GpuForced(const std::string& said) {
@@ -955,6 +973,9 @@ void App::Rescan() {
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
     // (the games of the plugins' programs: their files, by what the plugins say)
     plugins = Plugins::Load();
+    if (!styles.empty()) {
+        AddPluginStyles();
+    }
     hbmenu_standin = !plugins.empty() && Flow::StandIn::Installed(); // (only asked with a plugin: it reads hbmenu.nro)
     std::vector<Game> plugged = Plugins::Scan(plugins);
     library.insert(library.end(), std::make_move_iterator(plugged.begin()), std::make_move_iterator(plugged.end()));
@@ -1088,6 +1109,22 @@ std::string g_scan_host;
 /// The games of a USB drive or a PC (open) under `roots` ("": its top) and a few folders down: folders with a romfs.bin
 /// into r.found (what the shelf shows of each copied to the card), NUP, NSP and XCI files into r.files. `step` is told each
 /// root as it is read.
+// The first line of a small file of the card, its end of line taken off ("" when it isn't there).
+std::string FirstLine(const std::string& card_path) {
+    char line[1024] = {0};
+    if (std::FILE* f = std::fopen(OnCard(card_path).c_str(), "rb")) {
+        if (!std::fgets(line, sizeof line, f)) {
+            line[0] = 0;
+        }
+        std::fclose(f);
+    }
+    std::string s = line;
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) {
+        s.pop_back();
+    }
+    return s;
+}
+
 void WalkRemote(bool pc, const std::vector<std::string>& roots, UsbScanResult& r, const std::atomic<bool>& cancel,
                 const std::function<void(const std::string&)>& step) {
     const auto list_of = [pc](const std::string& path) { return pc ? Platform::PcList(path) : Platform::UsbList(path); };
@@ -1150,9 +1187,31 @@ void WalkRemote(bool pc, const std::vector<std::string>& roots, UsbScanResult& r
             const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
             name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
         }
+        // (another scan, of other folders of the same drive, may have given that name to another folder of it: the card's
+        // folder says whose it is, in remote.txt; one of another folder gets the name with the folder above it, or a number)
+        const std::string base = std::string{pc ? kPcGames : kUsbGames} + "/";
+        const auto whose = [&](const std::string& n) {
+            const std::string kept = FirstLine(base + n + "/remote.txt");
+            return kept.empty() || kept == dir;
+        };
+        if (!whose(name)) {
+            const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
+            const std::string other = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
+            std::string pick = other;
+            for (int k = 2; !whose(pick) && k < 100; ++k) {
+                pick = other + " " + std::to_string(k);
+            }
+            name = pick;
+        }
         names.insert(name);
-        const std::string home = std::string{pc ? kPcGames : kUsbGames} + "/" + name;
+        const std::string home = base + name;
         MakeFolders(home + "/exefs");
+        if (FirstLine(home + "/remote.txt").empty()) {
+            if (std::FILE* f = std::fopen(OnCard(home + "/remote.txt").c_str(), "wb")) {
+                std::fputs((dir + "\n").c_str(), f);
+                std::fclose(f);
+            }
+        }
         // what the shelf shows of it, copied once: its program's header (its id and kind), its name, its icon
         std::string why;
         for (const char* file : {"/exefs/main.npdm", "/info.txt", "/control.nacp", "/icon.jpg", "/icon.png"}) {
@@ -1445,11 +1504,11 @@ void ScanViewFolders(ViewJob job) {
         }
         const std::string name = pc ? "PC" : "USB drive";
         if (!(pc ? job.pc_on : job.usb_on)) {
-            fail(part, name + ": turned off in Settings > USB drive and PC");
+            fail(part | 8, name + ": turned off in Settings > USB drive and PC");
             continue;
         }
         if (!games) {
-            fail(part, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
+            fail(part | 8, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
             continue;
         }
         tell(pc ? "Looking for the PC..." : "Opening the USB drive...");
@@ -1510,7 +1569,7 @@ void App::StartViewScan(int parts) {
         view_games.clear(); // (all of it read again)
         view_failed = 0;
     }
-    view_failed &= ~parts;
+    view_failed &= ~(parts | 8); // (8: a failure no retry mends, such as the PC turned off in Settings)
     view_games_for = ViewFromKey(v);
     int need = 0;
     for (const ViewDef::From& f : v.from) {
@@ -1570,12 +1629,13 @@ void App::PollViewScan(float dt) {
     }
     if (!view_scanning) {
         // (a PC that didn't answer, tried again now and then while its view is open; a USB drive put in is heard by usb:hs)
-        if ((view_failed & 4) && mode == Mode::Shelf && !usb_scanning && (view_retry -= dt) <= 0.0f) {
+        if ((view_failed & 4) && !(view_failed & 8) && mode == Mode::Shelf && !usb_scanning && (view_retry -= dt) <= 0.0f) {
             view_retry = 15.0f;
             StartViewScan(4);
         }
         return;
     }
+    const bool done = g_view_done; // (read first: whatever it gave before it ended is in the news below)
     ViewNews news;
     {
         std::lock_guard<std::mutex> hold(g_view_mutex);
@@ -1602,7 +1662,6 @@ void App::PollViewScan(float dt) {
             more = true;
         }
     }
-    const bool done = g_view_done;
     if (done) {
         g_view_thread.join();
         view_scanning = false;
@@ -1674,10 +1733,10 @@ void App::SetSource(int which, int step) {
     usb_speed = {};
     pc_found.clear();
     if (which != 0) {
-        Rescan(); // (nothing of the drive or the PC yet: what else the shelf shows)
         if (!usb_scanning && was_usb) {
-            Platform::UsbClose();
+            Platform::UsbClose(); // (before Rescan, whose view may start reading the drive again)
         }
+        Rescan(); // (nothing of the drive or the PC yet: what else the shelf shows)
         StartUsbScan(); // (its games: listed when the thread has read it; one running for another source ends first)
         return;
     }
@@ -1981,6 +2040,7 @@ Request App::Update(const Input& in, float dt) {
         ~Watch() {
             if (--app.update_depth == 0) {
                 app.SoundsFor(before, in);
+                app.UpdateJingle();
             }
         }
     } watch{*this, in, update_depth == 0 ? SoundNow() : SoundState{}};
@@ -2920,7 +2980,7 @@ Request App::StartGame(Game& game) {
         }
         Finish();
         const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro)) + options;
-        return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args};
+        return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args, true};
     }
     if (game.form == Game::Form::Installed) {
         // (a title installed on the console: started as itself, with its mods laid over it. Never in place of another title)
@@ -5027,7 +5087,10 @@ void App::ChangeSheet(int row, int dir, bool press) {
             }
             now = typed;
         } else if (o.type != "text") {
-            now = Plugins::OptionNext(o, now, dir < 0 ? -1 : 1);
+            now = Plugins::OptionNext(o, Plugins::OptionValue(o, game_cfg), dir < 0 ? -1 : 1);
+            if (now.empty() && !o.fallback.empty()) {
+                now = Plugins::OptionNext(o, now, dir < 0 ? -1 : 1); // (empty would show the default again)
+            }
         } else {
             return;
         }
@@ -6464,6 +6527,7 @@ void App::ChangeSetting(int row, int dir, bool press) {
         if (press && (source_usb || source_pc)) {
             if (!usb_scanning) {
                 if (source_usb) {
+                    StopViewScan(); // (one reader of the drive at a time)
                     Platform::UsbClose(); // (the drive read again, on its thread: listed when that ends)
                 }
                 StartUsbScan();
@@ -6494,6 +6558,9 @@ void App::UpdateSettings(const Input& in) {
     if (in.minus || (in.b && settings_on_cats)) {
         mode = Mode::Shelf;
         Finish();
+        if (!views.empty() && view_games_for.empty() && !views[view].from.empty()) {
+            BuildView(Selected() ? Selected()->path : std::string{}); // (a view's folders cut short by Finish: read again)
+        }
         return;
     }
     if (in.b) {
@@ -6680,6 +6747,7 @@ void App::ChangeSources(int id, int dir, bool press) {
                                           : "Games from is not the PC: set it to the PC to measure it");
             } else if (!usb_scanning) {
                 if (source_usb) {
+                    StopViewScan(); // (one reader of the drive at a time)
                     Platform::UsbClose(); // (opened again: measured again)
                 }
                 StartUsbScan();
@@ -7665,8 +7733,11 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
         }
     }
     LoadIcon(game, budget);
-    if (!item.cover && (game.icon_tried || game.id.empty())) {
-        item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
+    // (a case of its own, from its icon and its name: once its icon was looked for, when it has one to look for; it is kept)
+    const bool has_icon_to_read = !game.id.empty() || game.form == Game::Form::Homebrew || game.form == Game::Form::Group ||
+                                  game.form == Game::Form::Plugin;
+    if (!item.cover && (game.icon_tried || !has_icon_to_read)) {
+        item.cover = MadeCover(game);
     }
     StepIcon(game);
     if (!game.icon.empty()) {
@@ -7775,15 +7846,16 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
     }
     // (60 frames a second from when the screen opened, as the Wii's: its start once, then its loop)
     const int frame = b->Frames() > 0 ? std::max(0, static_cast<int>((time - launch_at) * 60.0f)) : 0;
-    // (as wide as fits: a Wii banner is made for a 16:9 screen, its 608 by 456 widened to it)
-    const float aspect = b->Aspect() * (16.0f / 9.0f) / (4.0f / 3.0f);
+    // (as wide as fits: a Wii banner is made for a 16:9 screen, its 608 by 456 widened to it; a 3DS game's is as it is drawn)
+    const bool soft = b->Soft();
+    const float aspect = soft ? b->Aspect() : b->Aspect() * (16.0f / 9.0f) / (4.0f / 3.0f);
     const float rw = static_cast<float>(x1 - x0), rh = static_cast<float>(y1 - y0);
     float w = rw, h = rw / aspect;
     if (h > rh) {
         h = rh, w = rh * aspect;
     }
     const float bx = (x0 + x1) / 2.0f - w / 2, by = (y0 + y1) / 2.0f - h / 2;
-    if (GpuSink* gpu = GpuFor(c)) {
+    if (GpuSink* gpu = soft ? nullptr : GpuFor(c)) {
         std::vector<Banner::Piece> pieces;
         b->Pieces(frame, pieces);
         const int clip[4] = {static_cast<int>(std::ceil(bx)), static_cast<int>(std::ceil(by)), static_cast<int>(bx + w),
@@ -7801,13 +7873,44 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
         }
         return;
     }
-    // (no GPU: a frame drawn by the CPU now and then, every fourth)
-    if (launch_banner_soft.Empty() || frame / 4 != launch_banner_soft_frame) {
-        launch_banner_soft_frame = frame / 4;
+    // (no GPU: a frame drawn by the CPU now and then, every fourth; a 3DS game's, drawn on its own thread, taken every other)
+    const int every = soft ? 2 : 4;
+    if (launch_banner_soft.Empty() || frame / every != launch_banner_soft_frame) {
+        launch_banner_soft_frame = frame / every;
         b->DrawFrame(frame, launch_banner_soft.px, launch_banner_soft.w, launch_banner_soft.h);
         launch_banner_soft.gpu_stale = true;
     }
     DrawFitted(c, launch_banner_soft, bx, by, bx + w, by + h, alpha, false);
+}
+
+// A banner's sound, while its banner is shown: on the banner screen, or beside its case on the zoom screen.
+void App::UpdateJingle() {
+    std::string want;
+    const Game* game = Selected();
+    if (game && !styles.empty() && CurStyle().launch.banner_sound && launch_banner && launch_banner_for == game->path) {
+        const bool banner_screen = mode == Mode::Launch && !launch_intro;
+        const bool beside = (mode == Mode::Zoom || (mode == Mode::Sheet && zoom > 0.0f)) && CurStyle().launch.banner == "beside";
+        if (banner_screen || beside) {
+            want = game->path;
+        }
+    }
+    if (want == jingle_for) {
+        return;
+    }
+    jingle_for = want;
+    if (want.empty()) {
+        Sound::StopJingle();
+        return;
+    }
+    std::vector<std::int16_t> pcm;
+    int rate = 0;
+    long long loop_from = -1;
+    std::string why;
+    if (Banner::DiscSound(game->path, game->Folder(), pcm, rate, loop_from, why)) {
+        Sound::Jingle(pcm.data(), pcm.size() / 2, rate, loop_from, 1.0f);
+    } else {
+        Sound::StopJingle();
+    }
 }
 
 void App::OpenLaunch() {
@@ -8216,6 +8319,7 @@ void App::OpenZoom() {
     }
     const bool mods_off = Value(ReadSettings(game->Folder() + "/game.cfg"), "mods") == "off";
     zoom_mods = std::string{mods_off ? "Off" : "On"} + (on.empty() ? ", no patches on" : "; patches: " + on);
+    launch_at = time; // (its banner, beside it: from its start)
     mode = Mode::Zoom;
 }
 
@@ -8271,6 +8375,35 @@ Request App::ZoomAt(int x, int y) {
     return {};
 }
 
+namespace {
+// A rectangle with round corners, by the GPU: in its order with the rest it draws (a canvas's is over all of it).
+void GpuRoundRect(GpuSink& gpu, float x, float y, float w, float h, float r, u32 color) {
+    r = std::min({r, w / 2, h / 2});
+    std::vector<float> xy;
+    const auto tri = [&](float ax, float ay, float bx, float by, float cx, float cy) {
+        xy.insert(xy.end(), {ax, ay, bx, by, cx, cy});
+    };
+    const auto rect = [&](float x0, float y0, float x1, float y1) {
+        tri(x0, y0, x1, y0, x0, y1);
+        tri(x1, y0, x1, y1, x0, y1);
+    };
+    rect(x + r, y, x + w - r, y + h);
+    rect(x, y + r, x + r, y + h - r);
+    rect(x + w - r, y + r, x + w, y + h - r);
+    constexpr int kSteps = 6;
+    const float corners[4][3] = {{x + r, y + r, 3.14159265f}, {x + w - r, y + r, 4.71238898f}, {x + w - r, y + h - r, 0.0f},
+                                 {x + r, y + h - r, 1.57079633f}};
+    for (const auto& k : corners) {
+        for (int s = 0; s < kSteps; ++s) {
+            const float a0 = k[2] + 1.57079633f * s / kSteps, a1 = k[2] + 1.57079633f * (s + 1) / kSteps;
+            tri(k[0], k[1], k[0] + r * std::cos(a0), k[1] + r * std::sin(a0), k[0] + r * std::cos(a1), k[1] + r * std::sin(a1));
+        }
+    }
+    std::vector<u32> colors(xy.size() / 2, color);
+    gpu.Triangles(xy.data(), colors.data(), static_cast<int>(colors.size()));
+}
+} // namespace
+
 void App::DrawZoom(Canvas& c) {
     Game* game = Selected();
     if (!game) {
@@ -8280,7 +8413,15 @@ void App::DrawZoom(Canvas& c) {
     const float t = zoom * zoom * (3.0f - 2.0f * zoom);
     const bool own = mode == Mode::Zoom; // (else under the game's options, opened from here)
     const u8 dim = static_cast<u8>(0xD8 * t);
-    c.FillRect(0, 0, W, H, g_theme_light ? MakeColor(0xF2, 0xF2, 0xF2, dim) : MakeColor(0x10, 0x11, 0x13, dim));
+    // (with the GPU: the dimming, the case and the card drawn by it, in order, so the banner can go over the card; the CPU's
+    // drawing of a case this large was what kept this screen under 30 frames a second)
+    GpuSink* gpu = GpuFor(c);
+    const u32 dim_color = g_theme_light ? MakeColor(0xF2, 0xF2, 0xF2, dim) : MakeColor(0x10, 0x11, 0x13, dim);
+    if (gpu) {
+        gpu->Gradient(0, 0, W, H, dim_color, dim_color);
+    } else {
+        c.FillRect(0, 0, W, H, dim_color);
+    }
 
     // the case: from its place on the shelf to the left of the screen, large, turning a little to and fro
     float x0 = zoom_x0, y0 = zoom_y0, x1 = zoom_x1, y1 = zoom_y1;
@@ -8302,9 +8443,11 @@ void App::DrawZoom(Canvas& c) {
     std::vector<std::shared_ptr<const Covers::Art>> held;
     const ShelfItem item = ItemFor(*game, budget, held);
     {
-        // (drawn on the canvas, over the shelf whatever drew it: the GPU's drawing is under the canvas)
+        // (by the GPU when there is one, after the dimming; else on the canvas)
         const Canvas* gpu_canvas = g_gpu_canvas;
-        g_gpu_canvas = nullptr;
+        if (!gpu) {
+            g_gpu_canvas = nullptr;
+        }
         if (g_shelf_cases) {
             DrawCase3D(c, font, item, pose, kColShelfTop, true);
         } else {
@@ -8336,11 +8479,33 @@ void App::DrawZoom(Canvas& c) {
     // beside it: what it is, how it starts, and the two buttons
     const int px = static_cast<int>(W * 0.30f + big * kCaseAspect / 2 + 70 + (1.0f - t) * 140), pw = W - 60 - px;
     // (on a card of its own, so the shelf behind doesn't show through the text)
-    c.FillRoundRect(px - 36, 96, W - 36 - (px - 36), H - 96 - 100, 18, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    if (gpu) {
+        GpuRoundRect(*gpu, static_cast<float>(px - 36), 96.0f, static_cast<float>(W - 36 - (px - 36)), static_cast<float>(H - 96 - 100),
+                     18.0f, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    } else {
+        c.FillRoundRect(px - 36, 96, W - 36 - (px - 36), H - 96 - 100, 18, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    }
     int ty = 150;
+    // (its moving banner, a Wii disc's, at the top of the card, as WiiFlow shows it beside the case: the style says)
+    const bool banner = !styles.empty() && CurStyle().launch.banner == "beside" && LaunchBanner(*game) != nullptr;
+    if (banner) {
+        const int bw = std::min(pw + 24, 400), bh = bw * 9 / 16;
+        const int bx = px - 12 + (pw + 24 - bw) / 2;
+        // (behind it: dark for a Wii disc's, which fills its frame; light for a 3DS game's, a model made to be seen on white)
+        const u32 frame = launch_banner->Soft() ? WithAlpha(0xFFE6E4E4u, static_cast<u8>(0xFF * t))
+                                                : WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t));
+        if (gpu) {
+            GpuRoundRect(*gpu, static_cast<float>(bx - 4), 108.0f, static_cast<float>(bw + 8), static_cast<float>(bh + 8), 12.0f, frame);
+        } else {
+            c.FillRoundRect(bx - 4, 112 - 4, bw + 8, bh + 8, 12, frame);
+        }
+        DrawLaunchBanner(c, bx, 112, bx + bw, 112 + bh, t);
+        ty = 112 + bh + 44;
+    }
     std::vector<std::string> lines = WrapLines(font, game->title, 32, pw);
-    if (lines.size() > 3) {
-        lines.resize(3);
+    const std::size_t most_lines = banner ? 2 : 3;
+    if (lines.size() > most_lines) {
+        lines.resize(most_lines);
         lines.back() = font.Truncate(lines.back() + "...", 32, pw);
     }
     for (const std::string& line : lines) {
@@ -8361,26 +8526,37 @@ void App::DrawZoom(Canvas& c) {
     }
     ty += 18;
     const bool layered = StartsLayered(*game);
-    const std::pair<const char*, std::string> facts[] = {
-        {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
-        {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
-        {"Mods", zoom_mods},
-        {"Size", HumanSize(game->size)},
-    };
+    std::vector<std::pair<const char*, std::string>> facts;
+    if (game->form == Game::Form::Plugin) {
+        // (a plugin's game: the program that starts it, and its file)
+        const Plugins::Plugin* p = Plugins::Find(plugins, game->plugin);
+        facts.push_back({"Starts with", !p ? game->plugin : p->program.empty() || p->program == p->name ? p->name : p->program});
+        facts.push_back({"Size", HumanSize(game->size)});
+    } else {
+        facts = {
+            {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
+            {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
+            {"Mods", zoom_mods},
+            {"Size", HumanSize(game->size)},
+        };
+    }
+    const int facts_top = ty;
     for (const auto& [label, value] : facts) {
         font.Draw(c, px, ty, label, 16, kColTextDim);
-        font.Draw(c, px + 130, ty, font.Truncate(value, 17, pw - 130), 17, kColText);
+        font.Draw(c, px + 130, ty, font.Truncate(value, 17, pw - 130 - (banner ? 300 : 0)), 17, kColText);
         ty += 28;
     }
 
-    const int by = std::max(ty + 90, static_cast<int>(H * 0.70f)), radius = 50;
+    // (under the facts; with the banner over them, at their right, so that the card holds it all)
+    const int radius = banner ? 42 : 50;
+    const int by = banner ? facts_top + 24 : std::max(ty + 90, static_cast<int>(H * 0.70f));
     const struct {
         Icon icon;
         const char* label;
         const char* action;
     } buttons[] = {{Icon::Play, "Start", "zoom_start"}, {Icon::Gear, "Options", "zoom_options"}};
     for (int k = 0; k < 2; ++k) {
-        const int bx = px + radius + 10 + k * 190;
+        const int bx = banner ? px + pw - radius - 6 - (1 - k) * 140 : px + radius + 10 + k * 190;
         const bool lit = own && zoom_focus == k;
         if (lit) {
             FillDisc(c, static_cast<float>(bx), static_cast<float>(by), radius + 7.0f, kColAccent);
@@ -8485,8 +8661,14 @@ void App::ActOnViewRow(int k, const Input& in) {
             settings_changed = true;
             Notice("View: " + v.name + " (" + Count(games.size(), "item", "items") + ")");
         }
-        if (in.x && nv > 1) {
+        if (in.x && nv > 1 && !views[static_cast<std::size_t>(k)].hidden &&
+            std::count_if(views.begin(), views.end(), [](const ViewDef& o) { return !o.hidden; }) <= 1) {
+            Notice("One view at least stays shown", true);
+        } else if (in.x && nv > 1) {
             views.erase(views.begin() + k);
+            if (k < view) {
+                --view; // (the view in use stays the one in use)
+            }
             view = std::min(view, static_cast<int>(views.size()) - 1);
             views_cursor = std::min(views_cursor, static_cast<int>(views.size()) - 1);
             BuildView();
@@ -8551,12 +8733,7 @@ std::vector<App::Row> App::ViewsRows() {
                   (v.hidden ? " (hidden)" : "");
         r.arrows = true;
         r.check = static_cast<int>(k) == view;
-        std::string style_name = "the menu's";
-        for (const Style& st : styles) {
-            if (st.id == v.style) {
-                style_name = st.name;
-            }
-        }
+        const std::string style_name = ViewStyleName(v, false);
         r.help = "A: its page (what it shows, its folders, its layout: " + style_name + "). Y: shown now.";
         rows.push_back(std::move(r));
     }
@@ -8655,16 +8832,8 @@ std::vector<App::Row> App::ViewEditRows() const {
                    true});
     add(kVeHidden, {"In L-Stick's views", v.hidden ? "Hidden" : "Shown",
                     "Hidden: L-Stick passes it over; it stays here, to show again or to open from here.", true});
-    std::string style_name = "The menu's";
+    const std::string style_name = ViewStyleName(v, true);
     const int own_style = OwnStyleFor(view_edit);
-    if (own_style >= 0) {
-        style_name = "Its own: " + styles[static_cast<std::size_t>(own_style)].name;
-    }
-    for (const Style& st : styles) {
-        if (st.id == v.style) {
-            style_name = st.name;
-        }
-    }
     add(kVeLayout, {"Layout", style_name,
                     own_style >= 0 ? "A: chosen from a miniature of each. Its own: " + styles[static_cast<std::size_t>(own_style)].name +
                                          ", made for this kind of view (no other view can have it)."
@@ -9258,6 +9427,70 @@ void App::DrawLook(Canvas& c) {
     }
 }
 
+int App::ViewStyleIndex(const ViewDef& v) const {
+    const auto fits = [&](const Style& st) { return st.only.empty() || st.only == v.source; };
+    if (!v.style.empty()) {
+        for (std::size_t k = 0; k < styles.size(); ++k) {
+            if (styles[k].id == v.style && fits(styles[k])) {
+                return static_cast<int>(k);
+            }
+        }
+        return -1;
+    }
+    // (none chosen: the one made for its kind, the homebrew view's)
+    for (std::size_t k = 0; k < styles.size(); ++k) {
+        if (!styles[k].only.empty() && styles[k].only == v.source && styles[k].problem.empty()) {
+            return static_cast<int>(k);
+        }
+    }
+    // (else its plugin's, when it names one. A full path not among the styles is read from there, once)
+    if (v.source.rfind("plugin:", 0) != 0) {
+        return -1;
+    }
+    const Plugins::Plugin* p = Plugins::Find(plugins, v.source.substr(7));
+    if (!p || p->layout.empty()) {
+        return -1;
+    }
+    const int at = FindStyle(styles, p->layout); // (one of a full path outside the styles' folder: read by AddPluginStyles)
+    return at >= 0 && styles[static_cast<std::size_t>(at)].problem.empty() ? at : -1;
+}
+
+void App::AddPluginStyles() {
+    // (a plugin's layout named by a full path, outside /nx2-flow/styles: read from there, and listed with the others)
+    for (const Plugins::Plugin& p : plugins) {
+        if (p.layout.empty() || FindStyle(styles, p.layout) >= 0) {
+            continue;
+        }
+        Style s;
+        std::string why;
+        if (!LoadStyleAt(p.layout, s, why)) {
+            if (p.layout.find('/') != std::string::npos) {
+                Notice(p.name + "'s layout: " + why, true);
+            }
+            continue;
+        }
+        for (const Style& other : styles) {
+            if (other.id == s.id) {
+                s.id += " (" + p.id + ")";
+            }
+        }
+        styles.push_back(std::move(s));
+    }
+}
+
+std::string App::ViewStyleName(const ViewDef& v, bool capital) const {
+    const int at = ViewStyleIndex(v);
+    if (at < 0) {
+        return capital ? "The menu's" : "the menu's";
+    }
+    const std::string& name = styles[static_cast<std::size_t>(at)].name;
+    if (!v.style.empty()) {
+        return name;
+    }
+    return styles[static_cast<std::size_t>(at)].only.empty() ? (capital ? "Its plugin's: " : "its plugin's: ") + name
+                                                             : (capital ? "Its own: " : "its own: ") + name;
+}
+
 void App::OpenLayouts() {
     layouts_cursor = 0;
     const std::string& want = views[static_cast<std::size_t>(view_edit)].style;
@@ -9432,8 +9665,10 @@ void App::DrawLayouts(Canvas& c) {
     for (int k = first_row * kColumns; k < n && k < (first_row + kRows) * kColumns; ++k) {
         const int col = k % kColumns, row = k / kColumns - first_row;
         const int cx = gx + col * (kCellW + kGapX), cy = gy + row * kStepY;
-        const int own_style = OwnStyleFor(view_edit);
-        const int st = k == 0 ? (own_style >= 0 ? own_style : style) : k - 1;
+        ViewDef bare = views[static_cast<std::size_t>(view_edit)];
+        bare.style.clear(); // (the first: what it is with none chosen, its own kind's, its plugin's or the menu's)
+        const int own = k == 0 ? ViewStyleIndex(bare) : -1;
+        const int st = k == 0 ? (own >= 0 ? own : style) : k - 1;
         if (k == layouts_cursor) {
             c.FillRoundRect(cx - 6, cy - 6, kCellW + 12, kCellH + 12, 12, kColAccent);
         }
@@ -9445,8 +9680,9 @@ void App::DrawLayouts(Canvas& c) {
             const std::string wait = "...";
             font.Draw(c, cx + (kCellW - font.Measure(wait, 22)) / 2, cy + kCellH / 2 + 8, wait, 22, kColTextDim);
         }
-        std::string name = k == 0 ? (own_style >= 0 ? "Its own: " + styles[static_cast<std::size_t>(own_style)].name
-                                                     : "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")")
+        std::string name = own >= 0 ? (styles[static_cast<std::size_t>(own)].only.empty() ? "Its plugin's (" : "Its own (") +
+                                          styles[static_cast<std::size_t>(own)].name + ")"
+                           : k == 0 ? "The menu's (now " + (styles.empty() ? std::string{"-"} : CurStyle().name) + ")"
                                   : styles[static_cast<std::size_t>(k - 1)].name;
         if (k > 0 && !styles[static_cast<std::size_t>(k - 1)].problem.empty()) {
             name += " (error)";
@@ -10790,14 +11026,10 @@ void App::FitStyle(bool entering) {
     const ViewDef& v = views[static_cast<std::size_t>(view)];
     int want = -1;
     if (entering) {
-        // (a view opened: its own layout; with none chosen, the one made for its kind, the homebrew view's)
-        for (std::size_t k = 0; k < styles.size() && !v.style.empty(); ++k) {
-            if (styles[k].id == v.style && styles[k].problem.empty() && StyleFits(static_cast<int>(k), view)) {
-                want = static_cast<int>(k);
-            }
-        }
-        if (want < 0 && v.style.empty()) {
-            want = OwnStyleFor(view);
+        // (a view opened: its own layout; with none chosen, the one made for its kind (the homebrew view's), or its plugin's)
+        want = ViewStyleIndex(v);
+        if (want >= 0 && !styles[static_cast<std::size_t>(want)].problem.empty()) {
+            want = -1;
         }
     }
     if (want < 0 && !StyleFits(style, view)) {
@@ -10824,6 +11056,7 @@ void App::FitStyle(bool entering) {
 void App::LoadAllStyles() {
     layout_thumbs.clear(); // (made again from the styles as read now)
     styles = LoadStyles();
+    AddPluginStyles();
     looks = LoadLooks();
     style = 0;
     const std::string wanted = LowerCase(style_wanted);
@@ -11307,6 +11540,7 @@ void App::UpdateStyles(const Input& in) {
             Notice("Exported to " + to + "/");
             const std::string keep = st.id;
             styles = LoadStyles();
+            AddPluginStyles();
             for (std::size_t k = 0; k < styles.size(); ++k) {
                 if (styles[k].id == keep) {
                     style = static_cast<int>(k);

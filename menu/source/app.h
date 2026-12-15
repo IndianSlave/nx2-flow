@@ -26,7 +26,7 @@
 
 namespace Flow {
 
-inline constexpr const char* kVersion = "0.8.1";
+inline constexpr const char* kVersion = "0.8.2";
 
 /// What was pressed since the last frame (a direction held repeats: the caller sees to it).
 struct Input {
@@ -54,6 +54,7 @@ struct Request {
     // Launch, a game on a USB drive or a PC: nup is "usb:/<folder>" or "net:/<folder>" (not a path of the card), and these
     // are more arguments for the loader, each in quotes: its folder on the card, the PC, the drive's read form.
     std::string args;
+    bool plugin{}; // Homebrew: a plugin's program, which knows nothing of this menu: the stand-in brings it back here after
 };
 
 class App {
@@ -513,6 +514,9 @@ private:
     void ActOnViewRow(int k, const Input& in); // (a row of ViewsRows: A, the arrows, X, Y)
     std::vector<Row> ViewsRows();
     void BackToViews(int k);
+    int ViewStyleIndex(const ViewDef& v) const; // (its layout: the one chosen, or its plugin's; -1: the menu's)
+    std::string ViewStyleName(const ViewDef& v, bool capital) const;
+    void AddPluginStyles();
     void DrawViews(SwitchFrontend::Ui::Canvas& c);
     void OpenPlace();
     void UpdatePlace(const Input& in);
@@ -739,6 +743,8 @@ private:
     SwitchFrontend::Ui::Image launch_banner_soft;
     int launch_banner_soft_frame{-1};
     std::string launch_banner_for;
+    std::string jingle_for; // (the game whose banner's sound plays now; empty: none)
+    void UpdateJingle();
     /// The banner of the game, when it has one (null else); read once a game.
     Banner::Moving* LaunchBanner(const Game& game);
     /// Its frame now inside x0..x1, y0..y1 (as wide as it fits, in the middle), drawn only inside them.

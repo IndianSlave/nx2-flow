@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "plugins.h"
+#include "ctr.h"
 
 #include <algorithm>
 #include <cctype>
@@ -166,7 +167,13 @@ std::vector<Plugin> Load() {
         Plugin p;
         p.id = file.substr(0, file.size() - 4);
         p.name = value("name").empty() ? p.id : value("name");
-        p.nro = value("nro").empty() ? std::string{} : CardPath(value("nro"));
+        // (its program; several, "a.nro | b.nro": the first that is on the card, as one program is named on each console)
+        for (const std::string& nro : Split(value("nro"), '|')) {
+            const std::string at = CardPath(Trim(nro));
+            if (p.nro.empty() || (!Flow::Exists(p.nro) && Flow::Exists(at))) {
+                p.nro = at;
+            }
+        }
         std::set<std::string> seen;
         for (const std::string& folder : Split(value("folders"), '|')) {
             if (seen.insert(Lower(CardPath(folder))).second) {
@@ -176,8 +183,15 @@ std::vector<Plugin> Load() {
         // (the program's own list of folders: the keys of its settings file that start so and end in a number)
         if (const std::vector<std::string> from = Split(value("folders_from"), '|'); from.size() == 2) {
             for (const auto& [key, path] : Flow::ReadSettings(CardPath(from[0]))) {
-                if (key.size() <= from[1].size() || key.rfind(from[1], 0) != 0 ||
-                    !std::all_of(key.begin() + static_cast<long>(from[1].size()), key.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+                // (the key itself, or it with a number after it, or "_" and a number: Source0, roms_dir_2)
+                if (key.size() < from[1].size() || key.rfind(from[1], 0) != 0) {
+                    continue;
+                }
+                std::string rest = key.substr(from[1].size());
+                if (!rest.empty() && rest[0] == '_') {
+                    rest.erase(0, 1);
+                }
+                if (!std::all_of(rest.begin(), rest.end(), [](char c) { return c >= '0' && c <= '9'; })) {
                     continue;
                 }
                 // (only folders of the card: a USB drive's, "ums0:/...", isn't the menu's to read here)
@@ -210,13 +224,16 @@ std::vector<Plugin> Load() {
                 p.case_aspect = 1.136f; // (a jewel case, 142 mm by 125)
             } else if (shape == "square") {
                 p.case_aspect = 1.0f;
+            } else if (shape == "3ds" || (shape.empty() && p.covers == "3ds")) {
+                p.case_aspect = 0.91f; // (a 3DS game's case, 125 mm by 137)
             } else if (!shape.empty() && shape != "switch") {
                 p.case_aspect = std::clamp(static_cast<float>(std::atof(shape.c_str())), 0.0f, 2.0f);
             }
         }
         p.icon = Lower(value("icon"));
+        p.layout = value("layout");
         if (p.icon != "banner" && p.icon != "program" && p.icon != "none") {
-            p.icon = p.read == "disc" ? "banner" : "program";
+            p.icon = p.read == "disc" || p.read == "3ds" ? "banner" : "program";
         }
         // (options, the short form: "option1 = <label> | <Section.Key> | <shown>=<written> | ...")
         const auto choices_of = [](const std::vector<std::string>& parts, std::size_t from) {
@@ -324,6 +341,11 @@ std::vector<Plugin> Load() {
             p.error = "Its plugin file names no program (nro=)";
         } else if (!Flow::Exists(p.nro)) {
             p.error = "Its program isn't on the SD card: " + p.nro;
+        } else {
+            Flow::Game program;
+            if (Flow::NroFacts(p.nro, program)) {
+                p.program = program.title;
+            }
         }
         out.push_back(std::move(p));
     }
@@ -362,10 +384,21 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
             g.icon_bytes = program.icon_bytes;
             g.note = p.name;
             Disc disc;
+            Ctr::Facts ctr;
             if (p.read == "disc" && ReadDisc(g.path, disc)) {
                 g.cover_code = disc.code;
                 g.title = disc.title;
                 g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
+            } else if (p.read == "3ds" && Ctr::IsCtrFile(g.path) && Ctr::ReadFacts(g.path, ctr)) {
+                // (a 3DS game's: its name and publisher from its icon's file, its code for its cover. An update's or a DLC's
+                // CIA isn't a game to start: not listed)
+                const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
+                if (kind == 0x0004000E || kind == 0x0004008C) {
+                    continue;
+                }
+                g.cover_code = ctr.code;
+                g.title = ctr.title;
+                g.publisher = ctr.publisher;
             }
             if (g.title.empty()) {
                 g.title = TitleFromFile(file);
@@ -509,6 +542,13 @@ std::string WriteOptions(const Plugin& plugin, const Flow::Game& game, const Flo
         }
     }
     if (sets.empty() || plugin.options_file.empty()) {
+        if (!plugin.options_file.empty()) {
+            // (nothing chosen now: a file left by an earlier start is taken away, so nothing reads its old options)
+            std::string path = plugin.options_file;
+            Replace(path, "{id}", game.cover_code.empty() ? game.file.substr(0, game.file.rfind('.')) : game.cover_code);
+            Replace(path, "{name}", game.file.substr(0, game.file.rfind('.')));
+            std::remove(Flow::OnCard(CardPath(path)).c_str());
+        }
         return extra;
     }
     const auto fill = [&](std::string path) {
