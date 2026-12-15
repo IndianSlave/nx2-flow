@@ -21,16 +21,16 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | key | what it says |
 | --- | --- |
 | `name` | What its games are: their kind on the shelf, and the name of the view the menu adds for them. |
-| `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). |
+| `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). Several, `a.nro \| b.nro`: the first that is on the card (a program named one way on the Switch 2 and another on the Switch 1). |
 | `folders` | The folders its games are in, `\|` apart. |
-| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that starts so and ends in a number. Only folders of the SD card (`sdmc:/...`) are taken. |
+| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Only folders of the SD card (`sdmc:/...`) are taken. |
 | `extensions` | The endings of its games' files, `\|` apart, no dots needed. |
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
-| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `none` (or not said): the file's name is its title. |
-| `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too), for Settings > Download covers. Only for games whose code was read. |
-| `case` | The shape of its games' cases on the shelf: `switch` (the menu's own), `wii`, `gamecube`, `dvd`, `cd`, `square`, or a width as a share of the height (`0.7`). When not said: `wii` with `covers = wii`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, with no Switch case's lid crease. |
-| `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's; `read = disc`), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc`, else `program`. |
+| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an update's or a DLC's CIA is marked so). `none` (or not said): the file's name is its title. |
+| `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Download covers. Only for games whose code was read. |
+| `case` | The shape of its games' cases on the shelf: `switch` (the menu's own), `wii`, `gamecube`, `dvd`, `cd`, `square`, `3ds`, or a width as a share of the height (`0.7`). When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, with no Switch case's lid crease. |
+| `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
 | `layout` | The layout its view opens in when the user chose none for it (Settings > Views > the view > Layout, where the user can still pick another): a built-in style's id or name (`channels`, `Coverflow`), the folder or `.zip` name of a style in `/nx2-flow/styles` (`my-style`, `my-style.zip`), or the full path of a style's folder or `.zip` anywhere on the card (`/switch/dolphin/nx2-layout` or `/switch/dolphin/nx2-layout.zip`). A layout that can't be found or read is said once, and the menu's own is used. |
 | `start` | `sheet` (when not said): A opens the game's Start page, with its options and START GAME, as for the menu's own games. `direct`: A starts it at once. |
 | `usb` | How the program names a USB drive's root (`ums0:`), for games the menu finds on one. Empty (when not said): the program can't read a USB drive. |
@@ -129,6 +129,35 @@ extensions = iso|gcm|tgc|wbfs|ciso|gcz|rvz|wia|nfs|wad|dol|elf
 arguments = --game "{path}"
 read = disc
 covers = wii
+```
+
+## Example: Toronja (Nintendo 3DS)
+
+[Toronja](https://github.com/Olmectron/toronja) is a 3DS emulator for the Switch (`toronja.nro`) and the Switch 2
+(`toronja-dekopon.nro`). Given `--game "<path>"`, it shows its own launch screen, runs the game, and quits when the game
+ends (to nx2-flow, through the homebrew menu's stand-in). `--game-config "<ini>"` lays the game's options over its own
+settings, for that run only. Its folders are in `sdmc:/switch/toronja/config/config.ini` (`Switch/roms_dir`,
+`Switch/roms_dir_2`).
+
+With `read = 3ds` the menu takes each game's name, publisher and icon from the file. On the launch and zoom screens, it
+also shows the game's 3D banner, drawn by the CPU as a 3DS's HOME Menu draws it, and plays its jingle once. Only an
+unencrypted file can be read this way (a decrypted dump, or a CIA whose content isn't encrypted). An encrypted one is
+listed by its file's name, with Toronja's icon.
+
+[`plugins/toronja.ini`](plugins/toronja.ini), the start of it (its options follow):
+
+```ini
+[PLUGIN]
+name = Nintendo 3DS
+nro = /switch/toronja-dekopon.nro | /switch/toronja.nro
+folders = /switch/toronja/roms
+folders_from = /switch/toronja/config/config.ini|Switch/roms_dir
+extensions = 3ds|cci|cxi|cia|3dsx
+arguments = --game "{path}"
+read = 3ds
+covers = 3ds
+icon = banner
+case = 3ds
 ```
 
 ## Going back to the menu

@@ -50,6 +50,10 @@ struct Moving {
     /// Its pictures, for Piece::texture.
     virtual int Textures() const = 0;
     virtual void Texture(int k, std::vector<std::uint32_t>& px, int& w, int& h) const = 0;
+    /// Drawn by the CPU alone (DrawFrame), with no pieces for the GPU: a 3DS game's 3D banner.
+    virtual bool Soft() const {
+        return false;
+    }
 };
 
 /// A Wii disc's banner (its meta/banner.bin): the whole of its layout, as the Wii's menu shows it once its channel is chosen,

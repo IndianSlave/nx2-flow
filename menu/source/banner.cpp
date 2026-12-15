@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "banner.h"
+#include "ctr.h"
 
 #include <algorithm>
 #include <array>
@@ -1590,6 +1591,9 @@ Kept ReadKept(const std::string& card_path, const std::string& cache) {
 } // namespace
 
 std::shared_ptr<Flow::AnimatedIcon> DiscIcon(const std::string& card_path, const std::string& cache, std::string& why) {
+    if (Ctr::IsCtrFile(card_path)) {
+        return Ctr::Icon(card_path, cache, why); // (a 3DS game's: its SMDH icon)
+    }
     Kept k = ReadKept(card_path, cache);
     if (k.tag == "WIIB") {
         return WiiLayout(k.icon, 128, why);
@@ -1731,6 +1735,9 @@ bool DecodeWav(const Bytes& b, std::vector<std::int16_t>& stereo, int& rate, lon
 
 bool DiscSound(const std::string& card_path, const std::string& cache, std::vector<std::int16_t>& stereo, int& rate,
                long long& loop_from, std::string& why) {
+    if (Ctr::IsCtrFile(card_path)) {
+        return Ctr::Jingle(card_path, cache, stereo, rate, loop_from, why); // (a 3DS game's jingle)
+    }
     Kept k = ReadKept(card_path, cache);
     if (k.tag != "WIIB" || k.sound.size() < 16) {
         why = k.tag == "WIIB" ? "its banner has no sound" : std::string(k.why.begin(), k.why.end());
@@ -1744,6 +1751,9 @@ bool DiscSound(const std::string& card_path, const std::string& cache, std::vect
 }
 
 std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why) {
+    if (Ctr::IsCtrFile(card_path)) {
+        return Ctr::BannerOf(card_path, cache, width, why); // (a 3DS game's 3D banner)
+    }
     Kept k = ReadKept(card_path, cache);
     if (k.tag == "WIIB" && !k.banner.empty()) {
         return WiiLayout(k.banner, width, why, true);

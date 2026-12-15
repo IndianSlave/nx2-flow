@@ -68,6 +68,7 @@ struct Plugin {
     std::string name;
     std::string description, author, version, url;
     std::string nro;        // a path of the card
+    std::string program;    // its program's own name (its NRO's), when it is there
     std::vector<std::string> folders;
     std::vector<std::string> extensions; // lower case, no dots
     int depth{2};

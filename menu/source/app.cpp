@@ -7600,8 +7600,11 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
         }
     }
     LoadIcon(game, budget);
-    if (!item.cover && (game.icon_tried || game.id.empty())) {
-        item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
+    // (a case of its own, from its icon and its name: once its icon was looked for, when it has one to look for; it is kept)
+    const bool has_icon_to_read = !game.id.empty() || game.form == Game::Form::Homebrew || game.form == Game::Form::Group ||
+                                  game.form == Game::Form::Plugin;
+    if (!item.cover && (game.icon_tried || !has_icon_to_read)) {
+        item.cover = MadeCover(game);
     }
     StepIcon(game);
     if (!game.icon.empty()) {
@@ -7710,15 +7713,16 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
     }
     // (60 frames a second from when the screen opened, as the Wii's: its start once, then its loop)
     const int frame = b->Frames() > 0 ? std::max(0, static_cast<int>((time - launch_at) * 60.0f)) : 0;
-    // (as wide as fits: a Wii banner is made for a 16:9 screen, its 608 by 456 widened to it)
-    const float aspect = b->Aspect() * (16.0f / 9.0f) / (4.0f / 3.0f);
+    // (as wide as fits: a Wii banner is made for a 16:9 screen, its 608 by 456 widened to it; a 3DS game's is as it is drawn)
+    const bool soft = b->Soft();
+    const float aspect = soft ? b->Aspect() : b->Aspect() * (16.0f / 9.0f) / (4.0f / 3.0f);
     const float rw = static_cast<float>(x1 - x0), rh = static_cast<float>(y1 - y0);
     float w = rw, h = rw / aspect;
     if (h > rh) {
         h = rh, w = rh * aspect;
     }
     const float bx = (x0 + x1) / 2.0f - w / 2, by = (y0 + y1) / 2.0f - h / 2;
-    if (GpuSink* gpu = GpuFor(c)) {
+    if (GpuSink* gpu = soft ? nullptr : GpuFor(c)) {
         std::vector<Banner::Piece> pieces;
         b->Pieces(frame, pieces);
         const int clip[4] = {static_cast<int>(std::ceil(bx)), static_cast<int>(std::ceil(by)), static_cast<int>(bx + w),
@@ -7736,9 +7740,10 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
         }
         return;
     }
-    // (no GPU: a frame drawn by the CPU now and then, every fourth)
-    if (launch_banner_soft.Empty() || frame / 4 != launch_banner_soft_frame) {
-        launch_banner_soft_frame = frame / 4;
+    // (no GPU: a frame drawn by the CPU now and then, every fourth; a 3DS game's, drawn on its own thread, taken every other)
+    const int every = soft ? 2 : 4;
+    if (launch_banner_soft.Empty() || frame / every != launch_banner_soft_frame) {
+        launch_banner_soft_frame = frame / every;
         b->DrawFrame(frame, launch_banner_soft.px, launch_banner_soft.w, launch_banner_soft.h);
         launch_banner_soft.gpu_stale = true;
     }
@@ -8353,11 +8358,13 @@ void App::DrawZoom(Canvas& c) {
     if (banner) {
         const int bw = std::min(pw + 24, 400), bh = bw * 9 / 16;
         const int bx = px - 12 + (pw + 24 - bw) / 2;
+        // (behind it: dark for a Wii disc's, which fills its frame; light for a 3DS game's, a model made to be seen on white)
+        const u32 frame = launch_banner->Soft() ? WithAlpha(0xFFE6E4E4u, static_cast<u8>(0xFF * t))
+                                                : WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t));
         if (gpu) {
-            GpuRoundRect(*gpu, static_cast<float>(bx - 4), 108.0f, static_cast<float>(bw + 8), static_cast<float>(bh + 8), 12.0f,
-                         WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t)));
+            GpuRoundRect(*gpu, static_cast<float>(bx - 4), 108.0f, static_cast<float>(bw + 8), static_cast<float>(bh + 8), 12.0f, frame);
         } else {
-            c.FillRoundRect(bx - 4, 112 - 4, bw + 8, bh + 8, 12, WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t)));
+            c.FillRoundRect(bx - 4, 112 - 4, bw + 8, bh + 8, 12, frame);
         }
         DrawLaunchBanner(c, bx, 112, bx + bw, 112 + bh, t);
         ty = 112 + bh + 44;
@@ -8390,7 +8397,7 @@ void App::DrawZoom(Canvas& c) {
     if (game->form == Game::Form::Plugin) {
         // (a plugin's game: the program that starts it, and its file)
         const Plugins::Plugin* p = Plugins::Find(plugins, game->plugin);
-        facts.push_back({"Starts with", p ? p->name : game->plugin});
+        facts.push_back({"Starts with", !p ? game->plugin : p->program.empty() || p->program == p->name ? p->name : p->program});
         facts.push_back({"Size", HumanSize(game->size)});
     } else {
         facts = {
