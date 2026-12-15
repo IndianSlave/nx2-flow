@@ -37,9 +37,9 @@ constexpr int kLogVisible = 21;
 
 // The rows of a game's options, of the settings.
 enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole, kSheetAdvanced, kSheetViewLog, kSheetPlace = 40 };
-constexpr int kSheetOverlay = 153;  // (the game loader's overlay: on, off, or as the game's kind says)
-constexpr int kSheetCheck = 154;    // (the NUP file checked: the "Check file" screen)
-constexpr int kSheetNoPatches = 155; // (a game with no patch folder: where they go)
+constexpr int kSheetOverlay = 156;  // (the game loader's overlay: on, off, or as the game's kind says)
+constexpr int kSheetCheck = 157;    // (the NUP file checked: the "Check file" screen)
+constexpr int kSheetNoPatches = 158; // (a game with no patch folder: where they go)
 // The categories of a game's options, in their order: how it starts first.
 // Performance and Overlay are the game loader's: listed only for a game it starts.
 enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCount };
@@ -267,6 +267,24 @@ constexpr int kSheetLanguage = 153;  // (the language the game is told of, game.
 constexpr int kSheetDlc = 154;       // (its add-on content, given to it or not)
 constexpr int kSheetPerfReset = 155; // (the performance options back to their defaults)
 constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: the game's own, or forced; LayeredFS)
+// (each row of a game's options has a number of its own: two with the same one did each other's work, the overlay's
+// switch changing the game's language. The compiler checks it; the rows made in numbers are kSheetModItem and up)
+constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole,
+                             kSheetAdvanced, kSheetViewLog, kSheetPlace, kSheetGo, kSheetSdSaves, kSheetStandin, kSheetGpu, kSheetLanguage,
+                             kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches};
+constexpr bool SheetIdsApart() {
+    for (int a : kSheetIds) {
+        int same = 0;
+        for (int b : kSheetIds) {
+            same += a == b;
+        }
+        if (same != 1 || a >= kSheetModItem) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(SheetIdsApart(), "two rows of a game's options have the same number");
 // (Graphics memory, forced: the numbers offered, in MB; 0 the game's own)
 constexpr int kGpuChoices[] = {0, 32, 48, 64, 96, 128, 192, 256, 384, 512};
 int GpuForced(const std::string& said) {
