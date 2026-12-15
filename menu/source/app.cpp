@@ -1010,8 +1010,11 @@ void App::Rescan() {
     }
     library.insert(library.end(), installed.begin(), installed.end());
 #ifdef NX2FLOW_SWITCH1
-    // (the Switch 1's menu: no Switch 2 game listed, from the card, a USB drive or a PC; a Switch 1 one of theirs is)
-    library.erase(std::remove_if(library.begin(), library.end(), [](const Game& g) { return g.IsGame() && IsSwitch2(g); }),
+    // (the Switch 1's menu: no Switch 2 game listed, from the card, a USB drive or a PC; a Switch 1 one of theirs is. Only what
+    // is surely a Switch 2 game is left out, its id 04..: a NUP of a 0100 id, or of none, is a Switch 1 game converted for the
+    // game loader as often as an edition's, and the loader says which when it opens it)
+    library.erase(std::remove_if(library.begin(), library.end(),
+                                 [](const Game& g) { return g.IsGame() && (g.id.rfind("04", 0) == 0 || g.kind == 2); }),
                   library.end());
 #endif
     Covers::Reset();
@@ -2165,6 +2168,29 @@ Request App::UpdateInner(const Input& in, float dt) {
             return {};
         }
     }
+    if (mode != Mode::Shelf && pointer_on && in.click && row_lists_active == 1 && !row_hits.empty()) {
+        // (a list screen: a click is on the row under it, brought to the focus first; beside the rows it does nothing, so that
+        // a click never does the row that merely had the focus)
+        for (const RowHit& r : row_hits) {
+            if (pointer_x >= r.x0 && pointer_x < r.x1 && pointer_y >= r.y0 && pointer_y < r.y1) {
+                const int steps = r.index - r.cursor;
+                // (the pointer still where it is, as the pad's steps and the press are given: it stays shown)
+                Input still;
+                still.pointer = in.pointer;
+                still.px = in.px, still.py = in.py;
+                for (int k = 0; k < std::abs(steps); ++k) {
+                    Input step = still;
+                    step.down = steps > 0;
+                    step.up = steps < 0;
+                    Update(step, 0.0f);
+                }
+                Input as = still;
+                as.a = true;
+                return Update(as, 0.0f);
+            }
+        }
+        return {};
+    }
     if (mode != Mode::Shelf && pointer_on && (in.click || in.right_click || in.wheel)) {
         // (on the screens over the shelf: a click is A, the other button B, the wheel up and down)
         Input as = in;
@@ -2951,6 +2977,10 @@ bool App::DefaultLayered(const Game& game) const {
 // The console's modules for Switch games, which the game loader needs for one. Not on the card: taken out of this program's own
 // memory when the menu was opened over a Switch game (the only place the console puts them), else how to do it is said.
 bool App::CompatReady(const Game&) {
+#ifdef NX2FLOW_SWITCH1
+    // (on a Switch 1 a Switch game runs on its own SDK, this console's: the game loader there takes none of the Switch 2's modules)
+    return true;
+#endif
     if (std::all_of(std::begin(kCompatFiles), std::end(kCompatFiles), [](const char* file) { return Exists(file); })) {
         return true;
     }
@@ -7172,6 +7202,8 @@ void App::UpdateTransfer(const Input& in, float dt) {
 
 void App::Draw(Canvas& c) {
     hits.clear();
+    row_hits.clear();
+    row_lists_active = 0;
     ++SwitchFrontend::Ui::g_draw_frame;
     if (mode == Mode::Player) {
         DrawPlayer(c);
@@ -7462,11 +7494,13 @@ void App::DrawShelfScreen(Canvas& c) {
         // (a card folder opened in the homebrew view, with nothing in it: said so, and the way back)
         const bool empty_folder = !views.empty() && views[view].source == "homebrew" && !open_group.empty();
         const char* heading = empty_folder ? "This folder is empty"
+                              : media_on ? "No movies found"
                               : view_scanning ? "Reading this view's folders..."
                               : usb_scanning ? (source_pc ? "Looking for the PC's games..." : "Reading the USB drive...")
                               : all_games  ? "No games found"
                                            : "Nothing in this view";
         const std::string sub = empty_folder ? std::string{"B: back to the folder it is in."}
+                                : media_on ? "Add mp4 or mkv files to " + styles[style].media.folder + "; L or R: back to the games."
                                 : view_scanning || usb_scanning ? std::string{}
                                 : own_folders && open_group.empty() ? std::string{"Nothing found in its folders (Settings > Views). L-Stick: another view."}
                                 : !all_games ? std::string{"Press L-Stick to switch views."}
@@ -11831,16 +11865,24 @@ const Image* App::MadeCover(Game& game) {
     return &made.emplace(game.path, std::move(image)).first->second;
 }
 
-void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows, int cursor, int visible) {
+void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows, int cursor, int visible, int hit_cursor, int hit_offset) {
     const int count = static_cast<int>(rows.size());
     if (visible <= 0 || visible > count) {
         visible = count;
     }
     const int first = std::clamp(cursor - visible / 2, 0, count - visible);
+    if (hit_cursor == -2) {
+        hit_cursor = cursor >= 0 && cursor < count ? cursor : -1;
+    }
+    const bool active = hit_cursor >= 0;
+    row_lists_active += active && hit_offset == 0 ? 1 : 0;
     for (int k = 0; k < visible; ++k) {
         const int index = first + k;
         const Row& row = rows[index];
         const int ry = y + k * (kRowH + kRowGap);
+        if (active) {
+            row_hits.push_back({x, ry, x + w, ry + kRowH, hit_offset + index, hit_cursor});
+        }
         const bool focused = index == cursor;
         if (row.primary) {
             // (the screen's action: a button in the accent colour, its label in the middle)
@@ -12082,9 +12124,9 @@ void App::DrawSheet(Canvas& c) {
     const int visible = std::max(3, (bottom - top - help_room - 12) / (kRowH + kRowGap));
     const int cursor = sheet_on_cats ? -1 : sheet_cursor;
     const bool on_button = button && cursor >= static_cast<int>(list.size());
-    DrawRows(c, rx, top, rw, list, on_button ? -1 : cursor, visible);
+    DrawRows(c, rx, top, rw, list, on_button ? -1 : cursor, visible, cursor);
     if (button) {
-        DrawRows(c, rx, button_y, rw, std::vector<Row>{rows.back()}, on_button ? 0 : -1, 1);
+        DrawRows(c, rx, button_y, rw, std::vector<Row>{rows.back()}, on_button ? 0 : -1, 1, cursor, static_cast<int>(list.size()));
     }
     const int shown = std::min(static_cast<int>(list.size()), visible);
     const int help_at = sheet_on_cats || sheet_cursor >= static_cast<int>(rows.size()) ? -1 : sheet_cursor;

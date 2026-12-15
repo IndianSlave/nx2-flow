@@ -100,6 +100,20 @@ public:
             }
         }
     }
+    /// The folder opened in a view (the homebrew view's card folder; the PC's previews).
+    const std::string& OpenFolder() const { return open_group; }
+    /// The rows of the list screen drawn last, for a click: each one's middle and index (the PC's previews).
+    std::vector<std::array<int, 3>> RowTargets() const {
+        std::vector<std::array<int, 3>> out;
+        for (const RowHit& r : row_hits) {
+            out.push_back({(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.index});
+        }
+        return out;
+    }
+    /// The cursor of the list screen drawn last (-1: none).
+    int RowCursor() const { return row_hits.empty() ? -1 : row_hits.front().cursor; }
+    /// The id of the style in use (the PC's previews).
+    std::string StyleInUse() const { return styles.empty() ? std::string{} : styles[static_cast<std::size_t>(style)].id; }
     /// Focuses the first row matching `label` (exact or prefix) in the active list screen (the PC's previews).
     bool SelectRow(std::string_view label);
     /// Settings > USB drive and PC: which of them may be read games from. `welcome`: asked as the menu first starts (a
@@ -311,7 +325,10 @@ private:
     void DrawAsk(SwitchFrontend::Ui::Canvas& c);
     void DrawBusy(SwitchFrontend::Ui::Canvas& c);
     /// `visible`: how many rows fit; more than that scroll, the focused one kept in sight.
-    void DrawRows(SwitchFrontend::Ui::Canvas& c, int x, int y, int w, const std::vector<Row>& rows, int cursor, int visible = 0);
+    // (hit_cursor, hit_offset: for a click on a row, a list drawn in two parts, as a page and its button: the cursor of the whole,
+    // and where this part starts in it; by default the cursor drawn, from 0)
+    void DrawRows(SwitchFrontend::Ui::Canvas& c, int x, int y, int w, const std::vector<Row>& rows, int cursor, int visible = 0,
+                  int hit_cursor = -2, int hit_offset = 0);
     int HelpHeight(const std::string& text, int w);
     void DrawHelp(SwitchFrontend::Ui::Canvas& c, int x, int y, int w, const std::string& text);
     /// `primary`: which of them is the action to use, drawn in the accent colour (-1: none).
@@ -486,6 +503,12 @@ private:
         std::string action; // a button's work (play, flip, options, start_settings, shelf, settings, transfer, exit, views)
     };
     std::vector<Hit> hits;
+    // (the rows of a list screen as last drawn (DrawRows), for a click on one: the row, its list's cursor then)
+    struct RowHit {
+        int x0, y0, x1, y1, index, cursor;
+    };
+    std::vector<RowHit> row_hits;
+    int row_lists_active{}; // (lists drawn with a cursor in them last frame: a click is placed only when there is one)
     bool pointer_on{};
     int pointer_x{}, pointer_y{};
     float pointer_idle{};

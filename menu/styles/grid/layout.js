@@ -39,9 +39,9 @@ function layout(ctx) {
     if (col === 0) {
       // (the row's shelf: a lit edge, and the shade under it)
       var sy = y + ch / 2 + 4, sw = gridW + 72, at = mix(bg, bg2, sy / 720);
-      out.push({ empty: true, place: i, x: ctx.screenWidth / 2, y: sy, h: 2, aspect: 1, z: -2,
+      out.push({ empty: true, place: -1, x: ctx.screenWidth / 2, y: sy, h: 2, aspect: 1, z: -2,
                  plate: { padX: sw / 2, padY: 0.5, radius: 1.5, top: mix(at, text, 0.2), bottom: mix(at, text, 0.1) } });
-      out.push({ empty: true, place: i, x: ctx.screenWidth / 2, y: sy + 12, h: 20, aspect: 1, z: -3,
+      out.push({ empty: true, place: -1, x: ctx.screenWidth / 2, y: sy + 12, h: 20, aspect: 1, z: -3,
                  plate: { padX: sw / 2 - 10, padY: 0.5, radius: 3, top: '#00000060', bottom: '#00000000' } });
     }
     // (its shadow on the shelf under it: wider and softer when lifted)

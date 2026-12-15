@@ -244,6 +244,8 @@ int Bind(const Image& img) {
         if (it != g_textures.end()) {
             it->second.used = g_frame;
             if (img.gpu_stale) {
+                // (what was drawn with it so far this frame is done with it before its pixels change)
+                dkCmdBufBarrier(g_cmd, DkBarrier_Full, 0);
                 Send(it->second, img.px.data());
                 img.gpu_stale = false;
             }

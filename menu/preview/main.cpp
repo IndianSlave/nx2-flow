@@ -620,6 +620,9 @@ int PointerEveryStyle(Run& run, const std::string& card) {
             ids.push_back(own);
         }
     }
+    if (std::getenv("PREVIEW_POINTER_ROWS")) {
+        ids.clear(); // (the list screen's part alone)
+    }
     // (sent every frame, as the console does while a Joy-Con lies on a table)
     const auto hold = [&](Flow::Input in, int frames) {
         for (int k = 0; k < frames; ++k) {
@@ -631,8 +634,22 @@ int PointerEveryStyle(Run& run, const std::string& card) {
     };
     int failed = 0;
     for (const std::string& id : ids) {
+        // (a style made for one kind of view, the homebrew one's, is tried in that view: elsewhere the menu refuses it)
+        const bool homebrew = id == "homebrew";
+        if (homebrew) {
+            run.Act("view:Homebrew");
+            run.Press({}, 60);
+        }
         run.app.UseStyleNamed(id);
         run.Press({}, 60);
+        if (run.app.StyleInUse() != id) {
+            std::printf("pointer %-12s FAIL: the style isn't in use (%s is)\n", id.c_str(), run.app.StyleInUse().c_str());
+            ++failed;
+            if (homebrew) {
+                run.Act("view:All games");
+            }
+            continue;
+        }
         Flow::Input point;
         point.pointer = true;
         point.px = 200, point.py = 200;
@@ -660,16 +677,63 @@ int PointerEveryStyle(Run& run, const std::string& card) {
         // (what is under it now: in a list that scrolls to its selection, another may have slid there)
         const int under = run.app.GameUnderPointer();
         run.Shot(("97-pointer-" + id).c_str());
-        // a click: the game under it is the one chosen (on a shelf, brought to the front)
+        // a click: the game under it is the one chosen (on a shelf, brought to the front); in the homebrew view a folder is
+        // opened by it
+        const std::string folder_was = run.app.OpenFolder();
         point.click = true;
         hold(point, 40);
         const int clicked = run.app.SelectedGame();
+        const bool opened = homebrew && run.app.OpenFolder() != folder_was;
         // (between two, where a list slid it: a click there does nothing)
-        const bool ok = under >= 0 ? clicked == under : clicked == hovered;
-        std::printf("pointer %-12s %s: pointed at game %d at %d,%d (selected %d before), selected %d, under it %d, clicked %d\n",
-                    id.c_str(), ok ? "ok" : "FAIL", pick[2], pick[0], pick[1], was, hovered, under, clicked);
+        const bool ok = opened || (under >= 0 ? clicked == under : clicked == hovered);
+        std::printf("pointer %-12s %s: pointed at game %d at %d,%d (selected %d before), selected %d, under it %d, clicked %d%s\n",
+                    id.c_str(), ok ? "ok" : "FAIL", pick[2], pick[0], pick[1], was, hovered, under, clicked,
+                    opened ? " (a folder: opened)" : "");
         failed += ok ? 0 : 1;
         // (back to the shelf: whatever the click opened, closed)
+        run.Press(Key('b'), 30);
+        run.Press(Key('b'), 30);
+        if (homebrew) {
+            run.Act("view:All games");
+            run.Press({}, 60);
+        }
+    }
+    // a list screen (Settings): a click on a row chooses that row, not the one that had the focus
+    {
+        run.Act("settings");
+        run.Press({}, 30);
+        run.Press(Key('R'), 20); // (from the categories to the page's rows)
+        Flow::Input point;
+        point.pointer = true;
+        point.px = 100, point.py = 100;
+        hold(point, 2);
+        run.Shot("97-pointer-rows-before");
+        const auto rows = run.app.RowTargets();
+        const int before = run.app.RowCursor();
+        int target = -1;
+        std::array<int, 3> at{};
+        for (const auto& r : rows) {
+            if (r[2] == before + 2) {
+                at = r, target = r[2];
+            }
+        }
+        if (target < 0) {
+            std::printf("pointer rows         FAIL: no row two under the focus (%zu rows, focus %d)\n", rows.size(), before);
+            ++failed;
+        } else {
+            point.px = at[0], point.py = at[1];
+            hold(point, 10);
+            point.click = true;
+            hold(point, 1);
+            run.Press({}, 10);
+            run.Shot("97-pointer-rows"); // (what that row opens: on the card, View: Switch 1)
+            run.Press(Key('b'), 20);    // (back on the list: its focus is where the click put it)
+            const int now = run.app.RowCursor();
+            const bool ok = now == target;
+            std::printf("pointer rows         %s: focus %d, clicked row %d at %d,%d, focus then %d\n", ok ? "ok" : "FAIL", before, target,
+                        at[0], at[1], now);
+            failed += ok ? 0 : 1;
+        }
         run.Press(Key('b'), 30);
         run.Press(Key('b'), 30);
     }
@@ -699,6 +763,15 @@ int main(int argc, char** argv) {
     if (std::getenv("PREVIEW_STYLES")) {
         // (that part alone: each built-in style as its layout.js draws it, and as the software draws the native ones)
         StylesAlone(run, argv[1]);
+        return 0;
+    }
+    if (std::getenv("PREVIEW_MEDIA_EMPTY")) {
+        // (that part alone, on a card with no movies: the Media tab says so, and how to get back to the games)
+        run.app.UseStyleNamed("front");
+        run.Press({}, 40);
+        run.Act("media");
+        run.Press({}, 60);
+        run.Shot("94z-media-empty");
         return 0;
     }
     if (std::getenv("PREVIEW_HOMEBREW")) {
@@ -1166,9 +1239,7 @@ int main(int argc, char** argv) {
     scripts.Press(Key('a'), 30);
     scripts.Press(Key('b'), 30);
     scripts.Press(Key('b'), 30);
-    scripts.Act("settings", 30);
-    scripts.ToRow("Views and folders", 10);
-    scripts.Press(Key('a'), 30);
+    scripts.Act("settings", 30); // (Settings opens on its Views section, the first)
     scripts.Shot("53-views");
     scripts.Press(Key('b'), 30);
     scripts.Press(Key('b'), 30);

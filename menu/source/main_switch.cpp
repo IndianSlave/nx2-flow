@@ -843,9 +843,12 @@ struct Mouse {
         } else {
             wheel_held = false;
         }
+#ifndef __SWITCH2__
         if (p.side == PadPointerSide_None) {
             // (a mouse of its own, as a Switch 1's USB one: the pad keeps all its buttons)
-        } else if (p.side == PadPointerSide_Left) {
+        } else
+#endif
+        if (p.side == PadPointerSide_Left) {
             in.l = in.zl = false;
             drop |= HidNpadButton_StickLUp | HidNpadButton_StickLDown | HidNpadButton_StickLLeft | HidNpadButton_StickLRight;
         } else {

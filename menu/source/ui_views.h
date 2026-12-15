@@ -14,7 +14,9 @@
 
 #pragma once
 
+#include <cstring>
 #include <functional>
+#include <unordered_map>
 #include <span>
 
 #include "ui_canvas.h"
@@ -38,6 +40,40 @@ struct Image {
         return w <= 0 || h <= 0 || px.empty();
     }
 };
+
+/// A game's icon as a picture of its own, kept from one frame to the next, so that the GPU's copy of it is made once (not once each
+/// time it is drawn: a shelf of icons would make a new texture each draw, hundreds a second). Found by the icon's pixels in memory
+/// and a sample of them, so that new pixels at the same place (a reloaded library) are its new picture.
+inline const Image& IconPicture(const std::vector<u32>& icon, int size) {
+    struct Kept {
+        Image img;
+        u64 sample{};
+    };
+    static std::unordered_map<const void*, Kept> kept;
+    const auto sample = [&] {
+        u64 h = 1469598103934665603ull ^ icon.size() ^ (static_cast<u64>(size) << 40);
+        const std::size_t step = icon.size() / 61 + 1;
+        for (std::size_t k = 0; k < icon.size(); k += step) {
+            h = (h ^ icon[k]) * 1099511628211ull;
+        }
+        return h;
+    }();
+    if (kept.size() > 512) {
+        kept.clear(); // (their GPU copies, no longer drawn, are let go by the renderer after a while)
+    }
+    Kept& k = kept[icon.data()];
+    if (k.img.w != size || k.img.px.size() != icon.size() || k.sample != sample) {
+        const bool same_size = k.img.w == size && k.img.px.size() == icon.size() && k.img.gpu_id != 0;
+        k.img.w = k.img.h = size;
+        k.img.px = icon;
+        k.sample = sample;
+        k.img.gpu_stale = same_size; // (its GPU copy updated in place; a new size makes a new one)
+        if (!same_size) {
+            k.img.gpu_id = 0;
+        }
+    }
+    return k.img;
+}
 
 struct Quad;
 struct BoxFace;
@@ -805,14 +841,10 @@ inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPo
         pose.h = h;
         pose.aspect = item.case_aspect;
     }
-    static Image icon_face;
     const Image* art = item.cover != nullptr && !item.cover->Empty() ? item.cover : nullptr;
     bool wrap = art != nullptr && item.full_wrap;
     if (art == nullptr && item.icon != nullptr && !item.icon->empty() && item.icon_size > 0) {
-        icon_face.w = icon_face.h = item.icon_size;
-        icon_face.px = *item.icon;
-        icon_face.gpu_id = 0; // (another icon in the same picture)
-        art = &icon_face;
+        art = &IconPicture(*item.icon, item.icon_size);
         wrap = false;
     }
     const u32 plastic = g_theme_light ? MakeColor(214, 218, 224) : MakeColor(226, 229, 234);
@@ -1555,15 +1587,11 @@ struct ShelfPlaced {
 
 /// The picture a model's label shows: the game's cover, else its icon.
 inline const Image* ModelArt(const ShelfItem& item) {
-    static Image icon_face;
     if (item.cover && !item.cover->Empty()) {
         return item.cover;
     }
     if (item.icon && !item.icon->empty() && item.icon_size > 0) {
-        icon_face.w = icon_face.h = item.icon_size;
-        icon_face.px = *item.icon;
-        icon_face.gpu_id = 0;
-        return &icon_face;
+        return &IconPicture(*item.icon, item.icon_size);
     }
     return nullptr;
 }
@@ -1669,7 +1697,6 @@ inline void DrawShelf(Canvas& c, Font& font, const ShelfView& v,
     const int reach = GpuFor(c) ? 10 : 5; // (how many on each side: more when the GPU draws them)
     // Covers darken into the backdrop: towards black on dark, towards the floor on light.
     const u32 shade_to = g_theme_light ? kColShelfHorizon : MakeColor(0, 0, 0);
-    static Image icon_image; // Reused: an icon is copied into it to be drawn like a cover.
 
     const auto draw_one = [&](int index) {
         const float d = index - v.position;
@@ -1737,9 +1764,7 @@ inline void DrawShelf(Canvas& c, Font& font, const ShelfView& v,
             q.h0 = q.h1 = side;
             q.top0 = q.top1 = floor - gap - side - rise;
             if (has_icon) {
-                icon_image.w = icon_image.h = item.icon_size;
-                icon_image.px = *item.icon;
-                icon_image.gpu_id = 0; // (another icon in the same picture)
+                const Image& icon_image = IconPicture(*item.icon, item.icon_size);
                 if (forward < 0.5f) {
                     BlitQuad(c, icon_image, q, 0.0f, 1.0f, p.shade, shade_to, true, false, gap);
                 }
