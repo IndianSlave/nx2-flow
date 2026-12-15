@@ -58,6 +58,12 @@ struct GpuSink {
                          float alpha) = 0;
     /// Triangles of plain colour: `count` corners (x, y each), three a triangle, a colour each (alpha kept).
     virtual void Triangles(const float* xy, const u32* colors, int count) = 0;
+    /// A piece of a Wii layout (a disc's banner): a picture's part (`img`, or none) on four corners of the screen (x, y each: top
+    /// left, top right, bottom left, bottom right), its place in the picture at each (`st`), a colour at each (`colors`, r g b a
+    /// from 0 to 1); a texel's colour taken from `black` to `white` by it, times the corner's. `wrap`: 0 clamped, 1 repeated, 2
+    /// mirrored, across and down. Only inside `clip` (x0, y0, x1, y1).
+    virtual void Piece(const Image* img, const float* xy, const float* st, const float* colors, const float* black,
+                       const float* white, int wrap_s, int wrap_t, const int* clip) = 0;
 };
 inline GpuSink* g_gpu = nullptr;
 inline const Canvas* g_gpu_canvas = nullptr; // (the canvas whose drawing goes to it: the screen's, not a cover being made)

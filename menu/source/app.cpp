@@ -7222,6 +7222,70 @@ std::string App::LaunchScreen(const Game& game) {
     return ZoomStyle() ? "zoom" : "intro";
 }
 
+Banner::Moving* App::LaunchBanner(const Game& game) {
+    if (launch_banner_for != game.path) {
+        launch_banner_for = game.path;
+        launch_banner.reset();
+        launch_banner_tex.clear();
+        launch_banner_soft = {};
+        launch_banner_soft_frame = -1;
+        if (game.form == Game::Form::Plugin && game.banner_icon) {
+            std::string why;
+            launch_banner = Banner::DiscBanner(game.path, game.Folder(), 608, why);
+            if (launch_banner) {
+                launch_banner_tex.resize(static_cast<std::size_t>(launch_banner->Textures()));
+                for (int k = 0; k < launch_banner->Textures(); ++k) {
+                    Image& t = launch_banner_tex[static_cast<std::size_t>(k)];
+                    launch_banner->Texture(k, t.px, t.w, t.h);
+                }
+            }
+        }
+    }
+    return launch_banner.get();
+}
+
+void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alpha) {
+    Banner::Moving* b = launch_banner.get();
+    if (!b) {
+        return;
+    }
+    // (60 frames a second from when the screen opened, as the Wii's: its start once, then its loop)
+    const int frame = b->Frames() > 0 ? std::max(0, static_cast<int>((time - launch_at) * 60.0f)) : 0;
+    // (as wide as fits: a Wii banner is made for a 16:9 screen, its 608 by 456 widened to it)
+    const float aspect = b->Aspect() * (16.0f / 9.0f) / (4.0f / 3.0f);
+    const float rw = static_cast<float>(x1 - x0), rh = static_cast<float>(y1 - y0);
+    float w = rw, h = rw / aspect;
+    if (h > rh) {
+        h = rh, w = rh * aspect;
+    }
+    const float bx = (x0 + x1) / 2.0f - w / 2, by = (y0 + y1) / 2.0f - h / 2;
+    if (GpuSink* gpu = GpuFor(c)) {
+        std::vector<Banner::Piece> pieces;
+        b->Pieces(frame, pieces);
+        const int clip[4] = {static_cast<int>(std::ceil(bx)), static_cast<int>(std::ceil(by)), static_cast<int>(bx + w),
+                             static_cast<int>(by + h)};
+        for (Banner::Piece& p : pieces) {
+            float xy[8];
+            for (int k = 0; k < 4; ++k) {
+                xy[2 * k] = bx + p.xy[2 * k] * w, xy[2 * k + 1] = by + p.xy[2 * k + 1] * h;
+                p.colors[4 * k + 3] *= alpha;
+            }
+            const Image* tex = p.texture >= 0 && p.texture < static_cast<int>(launch_banner_tex.size())
+                                   ? &launch_banner_tex[static_cast<std::size_t>(p.texture)]
+                                   : nullptr;
+            gpu->Piece(tex, xy, p.st, p.colors, p.black, p.white, p.wrap_s, p.wrap_t, clip);
+        }
+        return;
+    }
+    // (no GPU: a frame drawn by the CPU now and then, every fourth)
+    if (launch_banner_soft.Empty() || frame / 4 != launch_banner_soft_frame) {
+        launch_banner_soft_frame = frame / 4;
+        b->DrawFrame(frame, launch_banner_soft.px, launch_banner_soft.w, launch_banner_soft.h);
+        launch_banner_soft.gpu_stale = true;
+    }
+    DrawFitted(c, launch_banner_soft, bx, by, bx + w, by + h, alpha, false);
+}
+
 void App::OpenLaunch() {
     launch_intro = false;
     launch_from_banner = true;
@@ -7425,6 +7489,7 @@ void App::DrawLaunch(Canvas& c) {
             launch_icon.px = game->icon;
         }
     }
+    Banner::Moving* moving = launch_intro ? nullptr : LaunchBanner(*game);
     const Image* face = !launch_icon.Empty() && L.fallback != "cover" ? &launch_icon : item.cover && !item.cover->Empty() ? item.cover
                         : !launch_icon.Empty()                        ? &launch_icon
                                                                       : nullptr;
@@ -7437,7 +7502,12 @@ void App::DrawLaunch(Canvas& c) {
     const float in_t = Ease((time - launch_at) / 0.35f);
     FillGradientV(c, 0, 0, W, H, L.backdrop, L.backdrop);
     const int fx = 22, fy = 16, fw = W - 44, fh = H - 196, fr = 46;
-    if (picture) {
+    if (moving) {
+        // (its disc's banner, as the Wii's menu showed it: on black, the whole of it in the frame)
+        FillGradientV(c, fx, fy, fw, fh, MakeColor(0, 0, 0), MakeColor(0, 0, 0));
+        DrawLaunchBanner(c, fx, fy, fx + fw, fy + fh, in_t);
+        picture = nullptr;
+    } else if (picture) {
         DrawFitted(c, *picture, static_cast<float>(fx), static_cast<float>(fy), static_cast<float>(fx + fw), static_cast<float>(fy + fh), in_t);
     } else {
         FillGradientV(c, fx, fy, fw, fh, L.frame_top, L.frame_bottom);
@@ -7455,7 +7525,9 @@ void App::DrawLaunch(Canvas& c) {
         if (!game->version.empty()) {
             facts += (facts.empty() ? "v" : "   v") + game->version;
         }
-        if (picture) {
+        if (moving) {
+            // (the banner has its own title: nothing over it)
+        } else if (picture) {
             // (on a band at the frame's foot, so that the picture shows above it)
             ShadeV(c, fx + 5, fy + fh - 130, fw - 10, 125, MakeColor(0, 0, 0, 0), MakeColor(0, 0, 0, 0xB0));
             font.Draw(c, fx + 60, fy + fh - 56, font.Truncate(game->title, 30, fw - 120), 30, 0xFFFFFFFFu);

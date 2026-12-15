@@ -26,4 +26,35 @@ std::shared_ptr<Flow::AnimatedIcon> DiscIcon(const std::string& card_path, const
 /// False and `why` when the file has none, or it can't be read.
 bool DiscIcon(const std::string& card_path, std::vector<std::uint32_t>& px, int& side, std::string& why);
 
+/// One piece of a frame of a banner, as the GPU draws it: a part of one of its pictures on four corners.
+struct Piece {
+    int texture{-1};  // (Moving::Texture's; -1: none, its colours alone)
+    float xy[8]{};    // (its corners in the banner, 0 to 1 across and down: top left, top right, bottom left, bottom right)
+    float st[8]{};    // (its picture's place at each)
+    float colors[16]{}; // (each corner's colour, r g b a from 0 to 1, how see-through the piece is in its alpha)
+    float black[4]{}, white[4]{1, 1, 1, 1}; // (its material's: a texel's colour is taken from black to white by it)
+    int wrap_s{}, wrap_t{}; // (0 clamped, 1 repeated, 2 mirrored)
+};
+
+/// A picture that moves, of any shape: a Wii disc's banner.
+struct Moving {
+    virtual ~Moving() = default;
+    /// How many frames it has (60 a second, as the Wii's); 0 when it is still.
+    virtual int Frames() const = 0;
+    /// Its width over its height.
+    virtual float Aspect() const = 0;
+    /// A frame, `w` by `h` pixels (0xAABBGGRR), drawn by the CPU: it takes its time (tens of milliseconds for a banner).
+    virtual void DrawFrame(int frame, std::vector<std::uint32_t>& px, int& w, int& h) = 0;
+    /// A frame as pieces for the GPU, back to front.
+    virtual void Pieces(int frame, std::vector<Piece>& out) = 0;
+    /// Its pictures, for Piece::texture.
+    virtual int Textures() const = 0;
+    virtual void Texture(int k, std::vector<std::uint32_t>& px, int& w, int& h) const = 0;
+};
+
+/// A Wii disc's banner (its meta/banner.bin): the whole of its layout, as the Wii's menu shows it once its channel is chosen,
+/// `width` pixels wide (its layout's own shape: 608 by 456, for a screen of 16:9 it is widened). `cache` as DiscIcon's.
+/// Null and `why` when it has none (a GameCube disc has its icon only).
+std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why);
+
 } // namespace Banner

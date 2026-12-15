@@ -71,6 +71,20 @@ uniform float u_alpha;
 void main() { vec4 c = texture2D(u_tex, v_st); gl_FragColor = vec4(c.rgb, c.a * u_alpha); }
 )";
 
+// A piece of a Wii layout: its material's colour from black to white by the texel, times its corner's colour.
+const char* const kPiece = R"(
+precision mediump float;
+varying vec4 v_col;
+varying vec2 v_st;
+uniform sampler2D u_tex;
+uniform float u_textured;
+uniform vec4 u_black, u_white;
+void main() {
+    vec4 t = u_textured > 0.5 ? texture2D(u_tex, v_st) : vec4(1.0);
+    gl_FragColor = clamp(u_black + (u_white - u_black) * t, 0.0, 1.0) * v_col;
+}
+)";
+
 // BlitQuad.
 const char* const kQuad = R"(
 precision highp float;
@@ -192,7 +206,7 @@ struct Program {
         return loc;
     }
 };
-Program g_color, g_layer, g_quad, g_box, g_picture;
+Program g_color, g_layer, g_quad, g_box, g_picture, g_piece;
 GLuint g_layer_tex;
 
 struct Texture {
@@ -403,6 +417,40 @@ public:
         }
         Draw(g_color, v.data(), count - count % 3);
     }
+
+    void Piece(const Image* img, const float* xy, const float* st, const float* colors, const float* black, const float* white,
+               int wrap_s, int wrap_t, const int* clip) override {
+        if (clip[2] <= clip[0] || clip[3] <= clip[1]) {
+            return;
+        }
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        Program& p = g_piece;
+        glUseProgram(p.id);
+        const bool textured = img != nullptr && !img->Empty();
+        if (textured) {
+            Bind(*img);
+            const auto mode = [](int wrap) { return wrap == 1 ? GL_REPEAT : wrap == 2 ? GL_MIRRORED_REPEAT : GL_CLAMP_TO_EDGE; };
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, mode(wrap_s));
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, mode(wrap_t));
+        }
+        glUniform1f(p.U("u_textured"), textured ? 1.0f : 0.0f);
+        glUniform4f(p.U("u_black"), black[0], black[1], black[2], black[3]);
+        glUniform4f(p.U("u_white"), white[0], white[1], white[2], white[3]);
+        glEnable(GL_SCISSOR_TEST);
+        // (the screen's y goes down, the GL's up)
+        glScissor(clip[0], kPanelH - clip[3], clip[2] - clip[0], clip[3] - clip[1]);
+        Vertex v[4];
+        for (int k = 0; k < 4; ++k) {
+            v[k] = {xy[2 * k], xy[2 * k + 1], colors[4 * k], colors[4 * k + 1], colors[4 * k + 2], colors[4 * k + 3], st[2 * k], st[2 * k + 1], 0};
+        }
+        const Vertex tri[6] = {v[0], v[1], v[3], v[0], v[3], v[2]};
+        Draw(p, tri, 6);
+        glDisable(GL_SCISSOR_TEST);
+        if (textured) {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+    }
 };
 Sink g_sink;
 
@@ -477,7 +525,7 @@ bool Start(std::string& why) {
     Log("GL: %s, %s, %s\n", (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
     eglSwapInterval(g_display, 1);
     if (!Link(g_color, kColor, why) || !Link(g_layer, kLayer, why) || !Link(g_quad, kQuad, why) || !Link(g_box, kBox, why) ||
-        !Link(g_picture, kPicture, why)) {
+        !Link(g_picture, kPicture, why) || !Link(g_piece, kPiece, why)) {
         Log("failed: %s\n", why.c_str());
         Stop();
         return false;

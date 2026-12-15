@@ -230,11 +230,11 @@ kindtest:
 
 # Plugins (source/plugins.cpp) on a pretend card: their files, their games' disc images in each form, their arguments.
 # A disc image's banner icon, on the computer: `make bannertest DISC_DIR=<folder> DISC=<file>` writes out/preview/banner.pam
-# (eight of its frames side by side).
+# (eight of its frames side by side); WHAT=banner: its banner, four frames one below another, and how long one takes.
 bannertest: $(PREVIEW_ZSTD)
 	mkdir -p $(OUT)/preview
 	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource -I$(PARTS) -I$(ZSTD) preview/banner_test.cpp source/banner.cpp source/library.cpp source/nup.cpp source/images.cpp $(PREVIEW_ZSTD) -o $(OUT)/preview/banner_test$(EXE)
-	$(OUT)/preview/banner_test$(EXE) "$(DISC_DIR)" "$(DISC)" $(OUT)/preview/banner.pam
+	$(OUT)/preview/banner_test$(EXE) "$(DISC_DIR)" "$(DISC)" $(OUT)/preview/banner.pam $(WHAT)
 
 plugintest:
 	mkdir -p $(OUT)/preview

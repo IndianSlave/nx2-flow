@@ -3,6 +3,7 @@
 #include "banner.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -760,10 +761,11 @@ void ToSquare(const std::vector<float>& canvas, int cw, int ch, std::vector<u32>
     }
 }
 
-class Layout final : public Flow::AnimatedIcon {
+class Layout final : public Flow::AnimatedIcon, public Moving {
 public:
-    /// `width`: how wide the area is drawn (an icon's 128; a banner's larger).
-    bool Load(const Archive& files, int width, std::string& why) {
+    /// `width`: how wide the area is drawn (an icon's 128; a banner's larger). `whole`: the whole layout is drawn (a banner's),
+    /// not the part its pictures cover (an icon's).
+    bool Load(const Archive& files, int width, std::string& why, bool whole = false) {
         width_ = width;
         std::string blyt;
         for (const auto& [name, data] : files) {
@@ -821,7 +823,9 @@ public:
         float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
         bool area = false;
         Walk(state, drawn, &area, &bx0, &by0, &bx1, &by1);
-        if (!area) {
+        if (whole) {
+            ax0_ = -lw_ / 2, ax1_ = lw_ / 2, ay0_ = -lh_ / 2, ay1_ = lh_ / 2;
+        } else if (!area) {
             ax0_ = std::max(bx0, -lw_ / 2), ax1_ = std::min(bx1, lw_ / 2), ay0_ = std::max(by0, -lh_ / 2), ay1_ = std::min(by1, lh_ / 2);
         }
         if (drawn.empty() || ax1_ - ax0_ < 1 || ay1_ - ay0_ < 1) {
@@ -842,14 +846,78 @@ public:
         ToSquare(canvas, cw, ch, px, side);
     }
 
+    void DrawFrame(int frame, std::vector<u32>& px, int& w, int& h) override {
+        DrawArea(frame, canvas_, w, h);
+        px.resize(static_cast<std::size_t>(w) * h);
+        for (std::size_t i = 0; i < px.size(); ++i) {
+            const float* c = &canvas_[i * 4];
+            const auto b = [](float v) { return static_cast<u32>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255)); };
+            // (the canvas is premultiplied: its colour taken back from it where it isn't opaque)
+            const float a = c[3];
+            const float k = a > 0.0f ? 1.0f / a : 0.0f;
+            px[i] = b(c[0] * k) | b(c[1] * k) << 8 | b(c[2] * k) << 16 | b(a) << 24;
+        }
+    }
+
+    float Aspect() const override {
+        return (ax1_ - ax0_) / std::max(ay1_ - ay0_, 1.0f);
+    }
+
+    int Textures() const override {
+        return static_cast<int>(pictures_.size());
+    }
+
+    void Texture(int k, std::vector<u32>& px, int& w, int& h) const override {
+        px.clear();
+        w = h = 0;
+        if (k < 0 || k >= static_cast<int>(pictures_.size())) {
+            return;
+        }
+        const Texel& t = pictures_[static_cast<std::size_t>(k)];
+        w = t.w, h = t.h;
+        px.resize(static_cast<std::size_t>(w) * h);
+        for (std::size_t i = 0; i < px.size(); ++i) {
+            const u8* c = &t.px[i * 4];
+            px[i] = c[0] | static_cast<u32>(c[1]) << 8 | static_cast<u32>(c[2]) << 16 | static_cast<u32>(c[3]) << 24;
+        }
+    }
+
+    void Pieces(int frame, std::vector<Piece>& out) override {
+        out.clear();
+        Frame state = Pose(frame);
+        std::vector<Drawn> drawn;
+        Walk(state, drawn, nullptr, nullptr, nullptr, nullptr, nullptr);
+        const float aw = ax1_ - ax0_, ah = ay1_ - ay0_;
+        for (const Drawn& d : drawn) {
+            const Pane& p = state.panes[static_cast<std::size_t>(d.pane)];
+            const Material& mat = state.materials[p.material];
+            Piece piece;
+            piece.texture = mat.texture >= 0 && mat.texture < static_cast<int>(pictures_.size()) &&
+                                    pictures_[static_cast<std::size_t>(mat.texture)].w
+                                ? mat.texture
+                                : -1;
+            const float x0 = p.origin % 3 == 0 ? 0 : p.origin % 3 == 1 ? -p.w / 2 : -p.w;
+            const float y0 = p.origin / 3 == 0 ? 0 : p.origin / 3 == 1 ? p.h / 2 : p.h;
+            for (int k = 0; k < 4; ++k) {
+                const float x = x0 + (k & 1 ? p.w : 0), y = y0 - (k & 2 ? p.h : 0);
+                piece.xy[2 * k] = (d.m.a * x + d.m.b * y + d.m.c - ax0_) / aw;
+                piece.xy[2 * k + 1] = (ay1_ - (d.m.d * x + d.m.e * y + d.m.f)) / ah;
+                piece.st[2 * k] = p.coords[2 * k], piece.st[2 * k + 1] = p.coords[2 * k + 1];
+                for (int i = 0; i < 4; ++i) {
+                    piece.colors[4 * k + i] = p.colors[k][i] * (i == 3 ? d.alpha : 1.0f);
+                }
+            }
+            for (int i = 0; i < 4; ++i) {
+                piece.black[i] = mat.black[i], piece.white[i] = mat.white[i];
+            }
+            piece.wrap_s = mat.wrap_s, piece.wrap_t = mat.wrap_t;
+            out.push_back(piece);
+        }
+    }
+
     /// A frame as it is, `cw` by `ch` (no square round it): a banner's.
     void DrawArea(int frame, std::vector<float>& canvas, int& cw, int& ch) {
-        Frame state = Base();
-        if (loop_.frames == 0 || frame < start_.frames) {
-            Apply(state, frame, start_.frames > 0 ? &start_ : &loop_);
-        } else {
-            Apply(state, (frame - start_.frames) % loop_.frames, &loop_);
-        }
+        Frame state = Pose(frame);
         std::vector<Drawn> drawn;
         Walk(state, drawn, nullptr, nullptr, nullptr, nullptr, nullptr);
         const float scale = static_cast<float>(width_) / (ax1_ - ax0_);
@@ -864,6 +932,9 @@ private:
     struct M {
         float a, b, c, d, e, f; // (x' = a x + b y + c; y' = d x + e y + f: the layout's own, its middle 0 and y up)
     };
+    struct Frame;
+    /// Its panes and materials at a frame: its start's, then its loop's round and round.
+    Frame Pose(int frame) const;
     struct Drawn {
         int pane;
         M m;
@@ -992,6 +1063,9 @@ private:
         px0 = std::max(px0, 0), py0 = std::max(py0, 0), px1 = std::min(px1, cw - 1), py1 = std::min(py1, ch - 1);
         const float inv_w = 1.0f / p.w, inv_h = 1.0f / p.h;
         const auto wrap = [](int i, int n, u8 mode) {
+            if (static_cast<unsigned>(i) < static_cast<unsigned>(n)) {
+                return i;
+            }
             if (mode == 1) {
                 return ((i % n) + n) % n;
             }
@@ -1001,36 +1075,105 @@ private:
             }
             return std::clamp(i, 0, n - 1);
         };
+        // (u and v, the place inside the pane, go up by the same steps from pixel to pixel along a row)
+        const float sx_step = 1.0f / scale;
+        const float du = ia * sx_step * inv_w, dv = -id * sx_step * inv_h;
+        // (its texture's place: a plane of u and v when its corners are a parallelogram, as nearly always)
+        const float* q = p.coords;
+        const bool affine = std::abs(q[6] - (q[2] + q[4] - q[0])) < 1e-4f && std::abs(q[7] - (q[3] + q[5] - q[1])) < 1e-4f;
+        // (its colour: one, when its corners have the same)
+        bool flat = true;
+        for (int k = 1; k < 4 && flat; ++k) {
+            for (int i = 0; i < 4; ++i) {
+                flat = flat && p.colors[k][i] == p.colors[0][i];
+            }
+        }
+        float lo[4], span[4]; // (the material's colour from black to white, by the texel)
+        for (int i = 0; i < 4; ++i) {
+            lo[i] = mat.black[i];
+            span[i] = mat.white[i] - mat.black[i];
+        }
+        static const auto unit = [] {
+            std::array<float, 256> u{};
+            for (int i = 0; i < 256; ++i) {
+                u[static_cast<std::size_t>(i)] = i / 255.0f;
+            }
+            return u;
+        }();
         for (int y = py0; y <= py1; ++y) {
-            for (int x = px0; x <= px1; ++x) {
-                const float lx = ax0_ + (x + 0.5f) / scale - mm.c, ly = ay1_ - (y + 0.5f) / scale - mm.f;
-                const float u = (ia * lx + ib * ly - x0) * inv_w, v = (y0 - (id * lx + ie * ly)) * inv_h;
+            const float ly = ay1_ - (y + 0.5f) / scale - mm.f;
+            const float lx0 = ax0_ + (px0 + 0.5f) * sx_step - mm.c;
+            float u = (ia * lx0 + ib * ly - x0) * inv_w, v = (y0 - (id * lx0 + ie * ly)) * inv_h;
+            // (the pixels of the row inside the pane: 0 <= u < 1 and 0 <= v < 1)
+            float first = 0.0f, last = static_cast<float>(px1 - px0);
+            const auto keep = [&](float at, float step) {
+                if (std::abs(step) < 1e-9f) {
+                    if (at < 0 || at >= 1) {
+                        last = -1;
+                    }
+                    return;
+                }
+                float k0 = (0 - at) / step, k1 = (1 - at) / step;
+                if (k0 > k1) {
+                    std::swap(k0, k1);
+                }
+                first = std::max(first, std::floor(k0));
+                last = std::min(last, std::ceil(k1));
+            };
+            keep(u, du);
+            keep(v, dv);
+            if (last < first) {
+                continue;
+            }
+            const int xa = px0 + static_cast<int>(first), xb = px0 + static_cast<int>(last);
+            u += du * first, v += dv * first;
+            float* dst = &canvas[(static_cast<std::size_t>(y) * cw + xa) * 4];
+            for (int x = xa; x <= xb; ++x, u += du, v += dv, dst += 4) {
                 if (u < 0 || u >= 1 || v < 0 || v >= 1) {
                     continue;
                 }
-                const float w00 = (1 - u) * (1 - v), w10 = u * (1 - v), w01 = (1 - u) * v, w11 = u * v;
-                float out[4];
                 float texel[4] = {1, 1, 1, 1};
                 if (tex) {
-                    const float ts = w00 * p.coords[0] + w10 * p.coords[2] + w01 * p.coords[4] + w11 * p.coords[6];
-                    const float tt = w00 * p.coords[1] + w10 * p.coords[3] + w01 * p.coords[5] + w11 * p.coords[7];
-                    const int ix = wrap(static_cast<int>(std::floor(ts * tex->w)), tex->w, mat.wrap_s);
-                    const int iy = wrap(static_cast<int>(std::floor(tt * tex->h)), tex->h, mat.wrap_t);
-                    const u8* t = &tex->px[(static_cast<std::size_t>(iy) * tex->w + ix) * 4];
+                    float ts, tt;
+                    if (affine) {
+                        ts = q[0] + (q[2] - q[0]) * u + (q[4] - q[0]) * v;
+                        tt = q[1] + (q[3] - q[1]) * u + (q[5] - q[1]) * v;
+                    } else {
+                        const float w00 = (1 - u) * (1 - v), w10 = u * (1 - v), w01 = (1 - u) * v, w11 = u * v;
+                        ts = w00 * q[0] + w10 * q[2] + w01 * q[4] + w11 * q[6];
+                        tt = w00 * q[1] + w10 * q[3] + w01 * q[5] + w11 * q[7];
+                    }
+                    const float fs = ts * tex->w, ft = tt * tex->h;
+                    const int ix = wrap(fs >= 0 ? static_cast<int>(fs) : static_cast<int>(std::floor(fs)), tex->w, mat.wrap_s);
+                    const int iy = wrap(ft >= 0 ? static_cast<int>(ft) : static_cast<int>(std::floor(ft)), tex->h, mat.wrap_t);
+                    const u8* tp = &tex->px[(static_cast<std::size_t>(iy) * tex->w + ix) * 4];
+                    texel[0] = unit[tp[0]], texel[1] = unit[tp[1]], texel[2] = unit[tp[2]], texel[3] = unit[tp[3]];
+                }
+                float col[4];
+                if (flat) {
+                    col[0] = p.colors[0][0], col[1] = p.colors[0][1], col[2] = p.colors[0][2], col[3] = p.colors[0][3];
+                } else {
+                    const float w00 = (1 - u) * (1 - v), w10 = u * (1 - v), w01 = (1 - u) * v, w11 = u * v;
                     for (int i = 0; i < 4; ++i) {
-                        texel[i] = t[i] / 255.0f;
+                        col[i] = w00 * p.colors[0][i] + w10 * p.colors[1][i] + w01 * p.colors[2][i] + w11 * p.colors[3][i];
                     }
                 }
-                for (int i = 0; i < 4; ++i) {
-                    const float col = w00 * p.colors[0][i] + w10 * p.colors[1][i] + w01 * p.colors[2][i] + w11 * p.colors[3][i];
-                    out[i] = std::clamp((mat.black[i] + (mat.white[i] - mat.black[i]) * texel[i]) * col, 0.0f, 1.0f);
+                const float a = std::clamp((lo[3] + span[3] * texel[3]) * col[3], 0.0f, 1.0f) * d.alpha;
+                if (a <= 0.0f) {
+                    continue;
                 }
-                out[3] *= d.alpha;
-                float* dst = &canvas[(static_cast<std::size_t>(y) * cw + x) * 4];
+                float out[3];
                 for (int i = 0; i < 3; ++i) {
-                    dst[i] = out[i] * out[3] + dst[i] * (1 - out[3]);
+                    out[i] = std::clamp((lo[i] + span[i] * texel[i]) * col[i], 0.0f, 1.0f);
                 }
-                dst[3] = out[3] + dst[3] * (1 - out[3]);
+                if (a >= 1.0f) {
+                    dst[0] = out[0], dst[1] = out[1], dst[2] = out[2], dst[3] = 1.0f;
+                    continue;
+                }
+                for (int i = 0; i < 3; ++i) {
+                    dst[i] = out[i] * a + dst[i] * (1 - a);
+                }
+                dst[3] = a + dst[3] * (1 - a);
             }
         }
     }
@@ -1208,6 +1351,7 @@ private:
     }
 
     int width_{128};
+    std::vector<float> canvas_; // (a banner's, kept from frame to frame)
     float lw_{608}, lh_{456};
     std::vector<std::string> textures_;
     std::vector<Texel> pictures_;
@@ -1217,6 +1361,16 @@ private:
     Animation start_, loop_;
     float ax0_{}, ay0_{}, ax1_{}, ay1_{}; // (the area drawn, in the layout's own)
 };
+
+Layout::Frame Layout::Pose(int frame) const {
+    Frame state = Base();
+    if (loop_.frames == 0 || frame < start_.frames) {
+        Apply(state, frame, start_.frames > 0 ? &start_ : &loop_);
+    } else {
+        Apply(state, (frame - start_.frames) % loop_.frames, &loop_);
+    }
+    return state;
+}
 
 /// A GameCube disc's banner: one picture.
 class Still final : public Flow::AnimatedIcon {
@@ -1252,14 +1406,14 @@ std::shared_ptr<Flow::AnimatedIcon> CubeIcon(const Bytes& bnr, std::string& why)
     return still;
 }
 
-std::shared_ptr<Layout> WiiLayout(const Bytes& u8_archive, int width, std::string& why) {
+std::shared_ptr<Layout> WiiLayout(const Bytes& u8_archive, int width, std::string& why, bool whole = false) {
     Archive files;
     if (!ReadU8(u8_archive, files)) {
         why = "its banner's archive isn't readable";
         return nullptr;
     }
     auto layout = std::make_shared<Layout>();
-    if (!layout->Load(files, width, why)) {
+    if (!layout->Load(files, width, why, whole)) {
         return nullptr;
     }
     return layout;
@@ -1437,6 +1591,19 @@ std::shared_ptr<Flow::AnimatedIcon> DiscIcon(const std::string& card_path, const
         return CubeIcon(k.icon, why);
     }
     why.assign(k.why.begin(), k.why.end());
+    return nullptr;
+}
+
+std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why) {
+    Kept k = ReadKept(card_path, cache);
+    if (k.tag == "WIIB" && !k.banner.empty()) {
+        return WiiLayout(k.banner, width, why, true);
+    }
+    if (k.tag == "NONE") {
+        why.assign(k.why.begin(), k.why.end());
+    } else {
+        why = k.tag == "GCBN" ? "a GameCube disc's banner is its icon" : "its banner has no banner.bin";
+    }
     return nullptr;
 }
 

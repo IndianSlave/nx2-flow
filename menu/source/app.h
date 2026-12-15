@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "banner.h"
 #include "covers.h"
 #include "diagnostics.h"
 #include "extract.h"
@@ -661,6 +662,17 @@ private:
     int launch_focus{1}; // (0 Back, 1 Start, 2 its options)
     SwitchFrontend::Ui::Image launch_icon; // (the game's icon as a picture, for the GPU)
     std::string launch_icon_for;
+    // (a plugin's game's disc banner, moving as the Wii's menu shows it once a channel is chosen: its pictures for the GPU, and
+    // a frame drawn by the CPU when there is no GPU)
+    std::shared_ptr<Banner::Moving> launch_banner;
+    std::vector<SwitchFrontend::Ui::Image> launch_banner_tex;
+    SwitchFrontend::Ui::Image launch_banner_soft;
+    int launch_banner_soft_frame{-1};
+    std::string launch_banner_for;
+    /// The banner of the game, when it has one (null else); read once a game.
+    Banner::Moving* LaunchBanner(const Game& game);
+    /// Its frame now inside x0..x1, y0..y1 (as wide as it fits, in the middle), drawn only inside them.
+    void DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alpha);
     std::string zoom_mods;                            // (what is on of its mods, said beside it)
     /// What the shelf shows of a game (its cover, its icon, its facts on its back); `held` keeps its cover until it is drawn.
     SwitchFrontend::Ui::ShelfItem ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<const Covers::Art>>& held);
