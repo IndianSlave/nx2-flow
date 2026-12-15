@@ -498,6 +498,7 @@ Game ReadFolderGame(const std::string& card_path) {
         }
         game.mtime = st.st_mtime;
         game.note = "Prepared (reads its NSP)";
+        game.prepared = true;
     }
 #endif
     return game;
@@ -942,7 +943,10 @@ std::vector<Game> ScanGames(const std::string& games_folder, bool only_there) {
         for (Game& other : games) {
             if (other.form != Game::Form::Folder && other.title_id && other.error.empty() && !other.want &&
                 (other.title_id & ~0xFFFull) == (folder.title_id & ~0xFFFull)) {
-                folder.dups.push_back(other);
+                // (a prepared game's NSP is the one its files are read from: shown as the folder, never offered for deleting)
+                if (!folder.prepared) {
+                    folder.dups.push_back(other);
+                }
                 other.title_id = ~0ull; // (taken: dropped below)
             }
         }

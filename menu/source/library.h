@@ -90,6 +90,7 @@ struct Game {
     // Folder: the same game's NUP, NSP or game card's dump, also on the card (listed with it, not by itself): to be deleted
     // when the user says so, or (a NUP) run by the game loader where LayeredFS can't be used.
     std::vector<Game> dups;
+    bool prepared{};              // Folder: a 32-bit game prepared on Switch 1 (rom32.map): its files are read from its NSP, kept apart from dups.
     bool Nx2Layered() const { return form == Form::Folder && path.rfind("/nx2/", 0) == 0; } // nx2-layered's own folder
     // Folder, on a USB drive (Settings > Games from): its RomFS image there ("usb:/<path>/romfs.bin") and its exefs/ there. `path`
     // is then its small folder on the card (kUsbGames/<name>): its code, name and icon, copied from the drive.

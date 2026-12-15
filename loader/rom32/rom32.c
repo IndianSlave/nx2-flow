@@ -180,7 +180,7 @@ typedef struct {
     u32 a_addr, a_size;  // a buffer sent
     u32 b_addr, b_size;  // a buffer received
 } Bufs;
-static u32 fs_call(u32 obj, u32 cmd, const void *in, u32 in_size, const Bufs *bf, u32 *out_obj, void *out, u32 out_size) {
+static u32 fs_call_here(u32 obj, u32 cmd, const void *in, u32 in_size, const Bufs *bf, u32 *out_obj, void *out, u32 out_size) {
     u8 *m = tls();
     memset(m, 0, 0x100);
     const u32 nx = bf && bf->x_size, na = bf && bf->a_size, nb = bf && bf->b_size;
@@ -208,6 +208,16 @@ static u32 fs_call(u32 obj, u32 cmd, const void *in, u32 in_size, const Bufs *bf
     memcpy(out, r + 16, out_size);
     if (out_obj) *out_obj = objects ? rd32(r + 16 + out_size) : 0;
     return 0;
+}
+// A request of this module's own, in the thread's buffer: what was there (the game's message, when one is on its way, as when the
+// log is written in the middle of it) put back after. Without it a line of the log took the place of the game's request, and
+// its save wasn't opened (the game stopped at its title screen, 2026-12-15)
+static u32 fs_call(u32 obj, u32 cmd, const void *in, u32 in_size, const Bufs *bf, u32 *out_obj, void *out, u32 out_size) {
+    u8 kept[0x100];
+    memcpy(kept, tls(), sizeof kept);
+    const u32 rc = fs_call_here(obj, cmd, in, in_size, bf, out_obj, out, out_size);
+    memcpy(tls(), kept, sizeof kept);
+    return rc;
 }
 static char path_buf[0x301];
 static void set_path(const char *s) {

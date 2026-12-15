@@ -981,6 +981,40 @@ static int paths_in(const char *at, int image, int loose) {
     return 1;
 }
 
+#ifdef NX2FLOW_SWITCH1
+// The 32-bit module built into the menu (loader/rom32, menu/source/rom32_nso.S): a prepared game's own copy, written when it was
+// prepared, is made this one at each start, so a menu with a newer module needs no new preparing
+extern const unsigned char kRom32Nso[], kRom32NsoEnd[];
+static void rom32_refresh(const char *exefs) {
+    static const char mark[] = "/nx2-flow/rom32.map";  // (a string only the module has)
+    static unsigned char was[0x10000];
+    const size_t size = (size_t)(kRom32NsoEnd - kRom32Nso);
+    for (int k = 0; k <= 9; k++) {
+        char path[400];
+        snprintf(path, sizeof path, "%s/subsdk%d", exefs, k);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        const size_t n = fread(was, 1, sizeof was, f);
+        const int full = fgetc(f) == EOF;
+        fclose(f);
+        int ours = 0;
+        for (size_t i = 0; full && i + sizeof mark - 1 <= n && !ours; i++) ours = !memcmp(was + i, mark, sizeof mark - 1);
+        if (!ours) continue;
+        if (n == size && !memcmp(was, kRom32Nso, size)) {
+            say("the 32-bit module (subsdk%d) is the menu's own\n", k);
+            return;
+        }
+        f = fopen(path, "wb");
+        const int good = f && fwrite(kRom32Nso, 1, size, f) == size;
+        if (f && fclose(f)) say("subsdk%d couldn't be closed\n", k);
+        say(good ? "the 32-bit module (subsdk%d) made the menu's own (%u bytes)\n" : "the 32-bit module (subsdk%d) couldn't be written\n", k,
+            (unsigned)size);
+        return;
+    }
+    say("the game's exefs has no 32-bit module: prepare it again\n");
+}
+#endif
+
 static int saves_on_card;  // (set by move_in: the stand-in module serves the game's saves from the card, so none are swapped)
 static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     saves_on_card = 0;
@@ -1161,6 +1195,7 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             }
             say("prepared, not unpacked: rom32.map (%u KB) copied to sdmc:/nx2-flow/; the game's files are read from its NSP "
                 "(sdmc:/nx2-flow/rom32-log.txt says how)\n", (unsigned)(all >> 10));
+            rom32_refresh(ex);
         }
         // (a romfs.bin written in parts, romfs.bin/00, 01...: marked as one file, the console's own way of a file larger than FAT32
         // takes, which Atmosphère then reads as the one image)
