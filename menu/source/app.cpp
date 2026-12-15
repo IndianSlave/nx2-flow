@@ -44,10 +44,15 @@ enum SheetRow { kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, k
 constexpr int kSheetOverlay = 156;  // (the game loader's overlay: on, off, or as the game's kind says)
 constexpr int kSheetCheck = 157;    // (the NUP file checked: the "Check file" screen)
 constexpr int kSheetNoPatches = 158; // (a game with no patch folder: where they go)
+constexpr int kSheetName = 160;       // (its name on the shelf: its own, or one the user gave it)
+constexpr int kSheetCoverNow = 161;   // (its cover: what there is)
+constexpr int kSheetCoverCode = 162;  // (GameTDB's code for it, in covers/ids.txt)
+constexpr int kSheetCoverGet = 163;   // (its cover downloaded, if it has none)
+constexpr int kSheetCoverForce = 164; // (its cover downloaded again)
 // The categories of a game's options, in their order: how it starts first.
 // Performance and Overlay are the game loader's: listed only for a game it starts.
-enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCount };
-constexpr const char* kCatNames[kCatCount] = {"Start", "Performance", "Overlay", "Mods", "Saved data", "Troubleshooting", "Library"};
+enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCovers, kCatCount };
+constexpr const char* kCatNames[kCatCount] = {"Start", "Performance", "Overlay", "Mods", "Saved data", "Troubleshooting", "Library", "Covers"};
 constexpr int kSheetCfgItem = 500;   // (a row for each of kCfgOptions: kSheetCfgItem + its place)
 constexpr int kSheetPluginItem = 700; // (a row for each of a plugin's options, for one of its games: kSheetPluginItem + its place)
 
@@ -130,6 +135,20 @@ constexpr CfgOption kCfgOptions[] = {
      "The style's screen and intro when this game is chosen. Skipped: A on it starts it at once.", false},
 };
 constexpr int kCfgCount = static_cast<int>(sizeof kCfgOptions / sizeof *kCfgOptions);
+// (an option the game loader has on this console: a Switch 1's has no FSR or compat memory, which are for Switch games on a
+// Switch 2, and its screen no 120 Hz, no variable refresh and no docked speeds on a charger; game.c leaves them out there)
+bool OnThisConsole(const CfgOption& o) {
+#ifdef NX2FLOW_SWITCH1
+    for (const char* key : {"refresh", "handheldboost", "fsr", "compat_memory", "vrr"}) {
+        if (std::strcmp(o.key, key) == 0) {
+            return false;
+        }
+    }
+#else
+    (void)o;
+#endif
+    return true;
+}
 
 // Where a choice of kCfgOptions stands in game.cfg: the place of its value (0, the default, when the key is left out).
 int CfgChoice(const Settings& cfg, const CfgOption& o) {
@@ -276,7 +295,8 @@ constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: 
 // switch changing the game's language. The compiler checks it; the rows made in numbers are kSheetModItem and up)
 constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole,
                              kSheetAdvanced, kSheetViewLog, kSheetPlace, kSheetGo, kSheetSdSaves, kSheetStandin, kSheetGpu, kSheetLanguage,
-                             kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches};
+                             kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches, kSheetName, kSheetCoverNow,
+                             kSheetCoverCode, kSheetCoverGet, kSheetCoverForce};
 constexpr bool SheetIdsApart() {
     for (int a : kSheetIds) {
         int same = 0;
@@ -365,12 +385,14 @@ enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
 enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
-                  kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetRowCount };
+                  kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
 constexpr int kSetViewRow = 1000;  // (a row of Views: kSetViewRow + its row in ViewsRows)
 // The settings' categories, and where each row is
-enum SetCat { kSetCatViews, kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatLook, kSetCatSound, kSetCatTransfer, kSetCatCount };
-constexpr const char* kSetCatNames[kSetCatCount] = {"Views", "Library", "USB drive and PC", "Starting games", "Look", "Sound", "Transfer"};
+// (what the games are, where they come from and how they start first; then how the menu looks and sounds, from kSetCatFirstLook)
+enum SetCat { kSetCatViews, kSetCatLibrary, kSetCatSources, kSetCatStart, kSetCatCovers, kSetCatTransfer, kSetCatLook, kSetCatSound, kSetCatCount };
+constexpr int kSetCatFirstLook = kSetCatLook;
+constexpr const char* kSetCatNames[kSetCatCount] = {"Views", "Library", "USB drive and PC", "Starting games", "Covers", "Transfer", "Look", "Sound"};
 constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatLibrary,  // kSetFolder
     kSetCatSources,  // kSetSource
@@ -380,10 +402,10 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatStart,    // kSetLanguage
     kSetCatStart,    // kSetWhole
     kSetCatLook,     // kSetShelf
-    kSetCatLook,     // kSetCovers
-    kSetCatLook,     // kSetCases
+    kSetCatCovers,   // kSetCovers
+    kSetCatCovers,   // kSetCases
     kSetCatLook,     // kSetTheme
-    kSetCatLibrary,  // kSetDownload
+    kSetCatCovers,   // kSetDownload
     kSetCatTransfer, // kSetTransfer
     kSetCatTransfer, // kSetCap
     kSetCatLibrary,  // kSetRescan
@@ -401,6 +423,10 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatStart,    // kSetOverlayKeys
     kSetCatStart,    // kSetReturn
     kSetCatLook,     // kSetLookEdit
+    kSetCatCovers,   // kSetCoverForce
+    kSetCatCovers,   // kSetCoverMatch
+    kSetCatCovers,   // kSetCoverRegion
+    kSetCatCovers,   // kSetCoverKind
 };
 
 // The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
@@ -718,6 +744,13 @@ void App::LoadSettings() {
     start_layered = start1_layered = false;
 #endif
     game_language = Value(cfg, "language");
+    {
+        Covers::Options co;
+        co.region = Value(cfg, "cover_region").empty() ? std::string{"auto"} : Value(cfg, "cover_region");
+        co.front_only = Value(cfg, "cover_kind") == "front";
+        co.match_names = Value(cfg, "cover_match") != "off";
+        Covers::SetOptions(co);
+    }
     source_usb = Value(cfg, "source") == "usb";
     source_pc = Value(cfg, "source") == "pc";
     pc_host = Value(cfg, "pc_host");
@@ -799,6 +832,9 @@ void App::SaveSettings() {
     }
     cfg["styles_off"] = off;
     cfg["covers"] = covers_shown ? "shown" : "hidden";
+    cfg["cover_region"] = Covers::GetOptions().region;
+    cfg["cover_kind"] = Covers::GetOptions().front_only ? "front" : "full";
+    cfg["cover_match"] = Covers::GetOptions().match_names ? "on" : "off";
     cfg["cases"] = cases ? "on" : "off";
     cfg["theme"] = light ? "light" : "dark";
     // The receiver's four numbers are always written, so that whoever opens the file finds them.
@@ -867,9 +903,21 @@ static void NspFacts(std::vector<Game>& games) {
         if (Value(facts, "bits") == "32") {
             game.kind = 4;
             game.aspace = std::atoi(Value(facts, "aspace").c_str());
+#ifdef NX2FLOW_SWITCH1
+            // (the Switch 1's menu starts games with the game loader only, which runs 64-bit code only: said here, before it is
+            // started and refused)
+            if (game.error.empty()) {
+                game.error = "a 32-bit game: the game loader runs 64-bit games only (the Switch 1's nx2-flow has no other way to start it yet)";
+            }
+#endif
         }
         if (game.publisher.empty()) {
             game.publisher = Value(facts, "publisher");
+        }
+        // (its name as its own control data says it, read with the keys; the file's name, without its ending and its tags,
+        // until then or when it has none)
+        if (!Value(facts, "title").empty() && !game.want) {
+            game.title = Value(facts, "title");
         }
         // (the version an update beside it brings, read once and kept with the rest: the base's alone said 1.0.0)
         if (!game.update.empty() && keys && Value(facts, "update_of") != game.update) {
@@ -959,14 +1007,58 @@ namespace {
 bool IsSwitch2(const Game& g);
 } // namespace
 
+// The names the user gave games (a game's settings, Name), kept in /nx2-flow/names.txt: <key>=<name>, the key its title id (one
+// game wherever its file is), else its path (a plugin's game, a folder).
+constexpr const char* kNamesFile = "/nx2-flow/names.txt";
+static Settings g_names;
+static bool g_names_read;
+static std::string NameKey(const Game& game) {
+    if (!game.id.empty() && game.form != Game::Form::Plugin && game.form != Game::Form::Homebrew && game.form != Game::Form::Group) {
+        return game.id + (game.want ? "#" + std::to_string(game.want) : std::string{});
+    }
+    return game.path;
+}
+void App::GivenNames(std::vector<Game>& list) {
+    if (!g_names_read) {
+        g_names = ReadSettings(kNamesFile);
+        g_names_read = true;
+    }
+    if (g_names.empty()) {
+        return;
+    }
+    for (Game& game : list) {
+        if (const auto it = g_names.find(NameKey(game)); it != g_names.end() && !it->second.empty() && it->second != game.title) {
+            if (game.own_title.empty()) {
+                game.own_title = game.title;
+            }
+            game.title = it->second;
+        }
+    }
+}
+bool App::GiveName(const Game& game, const std::string& name) {
+    if (!g_names_read) {
+        g_names = ReadSettings(kNamesFile);
+        g_names_read = true;
+    }
+    const std::string own = game.own_title.empty() ? game.title : game.own_title;
+    if (name.empty() || name == own) {
+        g_names.erase(NameKey(game)); // (its own name back)
+    } else {
+        g_names[NameKey(game)] = name;
+    }
+    return WriteSettings(kNamesFile, g_names);
+}
+
 void App::Rescan() {
     const std::string keep = Selected() ? Selected()->path : std::string{};
     if (source_usb || source_pc) {
         library = UsbGames(); // (its files' facts were read by the scan's thread, while it had the drive)
+        GivenNames(library);
     } else {
         library = ScanGames(games_folder);
         CardGames(library);
         NspFacts(library);
+        GivenNames(library);
         std::sort(library.begin(), library.end(), [](const Game& a, const Game& b) {
             const std::string x = LowerCase(a.title), y = LowerCase(b.title);
             return x != y ? x < y : a.path < b.path;
@@ -1983,6 +2075,9 @@ void App::BuildView(const std::string& keep) {
             }
         }
     }
+    if (!media_on) {
+        GivenNames(games); // (a view's own folders' games, a plugin's: the names given them too)
+    }
     selected = 0;
     for (std::size_t k = 0; k < games.size(); ++k) {
         if (games[k].path == keep) {
@@ -2429,6 +2524,9 @@ Request App::UpdateShelf(const Input& in) {
         StepView(in.r ? 1 : -1); // (L and R: the views, always: all games, Switch 2, Switch 1, installed...)
         return {};
     }
+    if (in.minus && carry < 0) {
+        return DoAction("settings"); // (Minus: the menu's own settings, wherever the focus is)
+    }
     if (focus_buttons) {
         return UpdateButtonFocus(in);
     }
@@ -2500,7 +2598,7 @@ Request App::UpdateShelf(const Input& in) {
             Jump(in.zr ? page : -page);
         }
         if (in.x || in.y) {
-            const std::string act = styles.empty() ? std::string{in.x ? "start_settings" : "options"}
+            const std::string act = styles.empty() ? std::string{in.x ? "options" : "flip"}
                                                    : (in.x ? CurStyle().key_x : CurStyle().key_y);
             return DoAction(act);
         }
@@ -4806,6 +4904,9 @@ std::vector<App::Row> App::SheetRows() {
         go.help = p && !p->error.empty() ? p->error : "Starts it with " + game->launcher + ".";
         add(kCatStart, kSheetGo, std::move(go));
         add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this game from custom views and folders."});
+        for (Row& row : NameAndCoverRows(*game)) {
+            rows.push_back(std::move(row));
+        }
         return rows;
     }
     if (game->form == Game::Form::Installed) {
@@ -4831,6 +4932,9 @@ std::vector<App::Row> App::SheetRows() {
              "Console saves: the title's own, as they are. Or copy them to the card as a slot, and start the title with a slot "
              "swapped in (the console's own come back when nx2-flow opens again)."});
         add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this title from custom views and folders."});
+        for (Row& row : NameAndCoverRows(*game)) {
+            rows.push_back(std::move(row));
+        }
         return rows;
     }
     const std::string folder = game->Folder();
@@ -4918,7 +5022,7 @@ std::vector<App::Row> App::SheetRows() {
         const std::string ov = Value(game_cfg, "overlay");
         for (int k = 0; k < kCfgCount; ++k) {
             const CfgOption& o = kCfgOptions[k];
-            if (o.cat == kCatPerf && (s1 || !o.switch1_only)) {
+            if (o.cat == kCatPerf && (s1 || !o.switch1_only) && OnThisConsole(o)) {
                 const int at = CfgChoice(game_cfg, o);
                 add(kCatPerf, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], o.help, true});
             }
@@ -5101,6 +5205,55 @@ std::vector<App::Row> App::SheetRows() {
 
     // ---- Library
     add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this game from custom views and folders."});
+    for (Row& row : NameAndCoverRows(*game)) {
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+// A game's name (Library) and its cover (Covers), in every game's options.
+std::vector<App::Row> App::NameAndCoverRows(const Game& game) {
+    std::vector<Row> rows;
+    const auto add = [&](int cat, int id, Row row) {
+        row.cat = cat;
+        row.id = id;
+        rows.push_back(std::move(row));
+    };
+    const std::string own = game.own_title.empty() ? game.title : game.own_title;
+    add(kCatLibrary, kSheetName,
+        {"Name", game.title,
+         std::string{"Its name on the shelf. A to type another; an empty one gives it back its own"} +
+             (game.own_title.empty() ? std::string{" (it has it now)."} : ": " + own + ".") +
+             " Its own is the one its data says (read with the keys for an NSP), else its file's name.",
+         false});
+    bool wrap = false;
+    const std::string file = Covers::FileOf(game, wrap);
+    add(kCatCovers, kSheetCoverNow,
+        {"Cover", file.empty() ? std::string{"None (its icon)"} : wrap ? std::string{"Whole case"} : std::string{"Front"},
+         file.empty() ? std::string{"No cover file for it in /nx2-flow/covers: its icon is shown."} : "The file: " + file + ".", false});
+    if (game.form != Game::Form::Plugin) {
+        const std::string code = Covers::CodeFor(game);
+        add(kCatCovers, kSheetCoverCode,
+            {"GameTDB code", code.empty() ? std::string{"Not known"} : code,
+             "The code GameTDB files its covers under (five letters and digits, as in art.gametdb.com/switch/cover/US/<code>.jpg), "
+             "kept in /nx2-flow/covers/ids.txt. Not known: looked up by its name when covers are downloaded (Settings, Covers: Find by "
+             "name). A to type it; an empty one forgets it.",
+             false});
+    } else {
+        add(kCatCovers, kSheetCoverCode,
+            {"GameTDB code", game.cover_code.empty() ? std::string{"Not known"} : game.cover_code,
+             game.cover_site.empty() ? std::string{"Its plugin says of no GameTDB site for its games' covers."}
+                                     : "Read from its file (its plugin's games are filed by it on GameTDB's " + game.cover_site + " site).",
+             false});
+    }
+    const std::string status = Covers::Status();
+    add(kCatCovers, kSheetCoverGet,
+        {"Download its cover", Covers::Downloading() ? "Working..." : "A",
+         file.empty() ? "Its cover from GameTDB, if it has one. " + status : "It has one: Download it again, below, to replace it. " + status, false});
+    add(kCatCovers, kSheetCoverForce,
+        {"Download it again", Covers::Downloading() ? "Working..." : "A",
+         "Its cover from GameTDB again, over the one it has (also one put there by hand), as Settings, Covers says (region, kind).",
+         false});
     return rows;
 }
 
@@ -5440,6 +5593,55 @@ void App::ChangeSheet(int row, int dir, bool press) {
     case kSheetPlace:
         if (press) {
             OpenPlace();
+        }
+        break;
+    case kSheetName:
+        if (press) {
+            if (Game* g = Selected()) {
+                std::string name;
+                if (Platform::AskText("Game name", g->title, name) && name != g->title) {
+                    const std::string own = g->own_title.empty() ? g->title : g->own_title;
+                    if (!GiveName(*g, name)) {
+                        Notice("Could not save the name on the SD card", true);
+                        break;
+                    }
+                    const std::string keep = g->path;
+                    Rescan(); // (its new name everywhere it is listed, and its place in the order by name)
+                    Notice(name.empty() || name == own ? "Its own name back: " + own : "Renamed to " + name);
+                    (void)keep;
+                }
+            }
+        }
+        break;
+    case kSheetCoverCode:
+        if (press) {
+            if (Game* g = Selected(); g && g->form != Game::Form::Plugin) {
+                std::string code;
+                if (Platform::AskText("GameTDB code", Covers::CodeFor(*g), code)) {
+                    std::string clean;
+                    for (const char ch : code) {
+                        if (std::isalnum(static_cast<unsigned char>(ch))) {
+                            clean += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                        }
+                    }
+                    Notice(!Covers::SetCode(*g, clean) ? std::string{"Could not save it in /nx2-flow/covers/ids.txt"}
+                           : clean.empty()             ? std::string{"Code forgotten: looked up by its name next time"}
+                                                       : "GameTDB code " + clean + ": Download it again for its cover");
+                }
+            }
+        }
+        break;
+    case kSheetCoverGet:
+    case kSheetCoverForce:
+        if (press) {
+            if (Game* g = Selected()) {
+                if (!Covers::StartDownload({*g}, row == kSheetCoverForce)) {
+                    const std::string said = Covers::Status();
+                    Notice(said, said.rfind("Every game", 0) != 0);
+                } else {
+                    Notice("Downloading its cover...");
+                }
+            }
         }
         break;
     case kSheetOverlay: {
@@ -6273,11 +6475,21 @@ std::vector<App::Row> App::SettingsRows() {
     rows.push_back({"Style", styles.empty() ? std::string{"-"} : CurStyle().name,
                     "Library layout and theme. Press A to manage styles or export one to /nx2-flow/styles/.", true});
     rows.push_back({"Covers", covers_shown ? "Shown" : "Hidden", "Show box art from /nx2-flow/covers/ or game icons only.", true});
-    rows.push_back({"Cases", cases ? "On" : "Off", "Render covers as 3D cases or flat cards.", true});
+    rows.push_back({"Covers as cases", cases ? "On" : "Off", "Render covers as 3D cases or flat cards.", true});
     rows.push_back({"Theme", light ? "Light" : "Dark", "", true});
     const std::string status = Covers::Status();
-    rows.push_back({"Download covers", Covers::Downloading() ? "Working..." : "A",
-                    status.empty() ? std::string{"Download cover art from GameTDB using /nx2-flow/covers/ids.txt."} : status, false});
+    std::size_t with_cover = 0, listed = 0;
+    for (const Game& g : library) {
+        if (g.IsGame() || g.form == Game::Form::Plugin) {
+            ++listed;
+            with_cover += Covers::HasFile(g) ? 1 : 0;
+        }
+    }
+    rows.push_back({"Download missing covers", Covers::Downloading() ? "Working..." : std::to_string(with_cover) + " of " + std::to_string(listed),
+                    status.empty() ? std::string{"Download from GameTDB the covers the games don't have yet. A game GameTDB's code isn't "
+                                                 "known for is looked up by its name (Find by name, below)."}
+                                   : status,
+                    false});
     rows.push_back({"Receive files from a computer", "A", "Receive files over Wi-Fi on port 28302.", false});
     rows.push_back({"Transfer speed limit", CapText(transfer_kbps), "Cap Wi-Fi receive speed if SD card writes stall.", true});
     rows.push_back({"Rescan library", "A", Count(games.size(), "item", "items") + " in " + games_folder + ".", false});
@@ -6344,6 +6556,24 @@ std::vector<App::Row> App::SettingsRows() {
                         "The layout in use with colours of your own (its background, accent, text, panels), its font and the size "
                         "of its text, and its glass, without making a layout of your own: the layout itself stays as it is. A to open.",
                         false});
+    }
+    {
+        const Covers::Options& co = Covers::GetOptions();
+        rows.push_back({"Download all covers again", Covers::Downloading() ? "Working..." : "A",
+                        "Every game's cover downloaded again, over the one it has (one put there by hand too), and GameTDB's list of "
+                        "names read again. For covers of the wrong game or region, or a smaller one than GameTDB has now.",
+                        false});
+        rows.push_back({"Find by name", co.match_names ? "On" : "Off",
+                        "GameTDB files covers under a code of its own, which a game's file doesn't have. On: a game with no code in "
+                        "/nx2-flow/covers/ids.txt is looked up by its name in GameTDB's list of games (downloaded once), and the code "
+                        "found is kept. A game's own settings (Covers) can give its code by hand.",
+                        true});
+        rows.push_back({"Cover region", co.region == "auto" ? std::string{"By the game"} : co.region,
+                        "The region GameTDB's art is tried in first. By the game: as its code says (US, then Europe, then Japan).", true});
+        rows.push_back({"Cover kind", co.front_only ? "Front only" : "Whole case, else front",
+                        "Whole case: the back, the spine and the front, which a case on the shelf turns to; the front alone when GameTDB "
+                        "has no more. Front only: never the whole case.",
+                        true});
     }
     // (pushed in SettingRow's order: each its id and its category; Games from and USB drive and PC give way to the rows of
     // the sources, in their own category)
@@ -6479,19 +6709,39 @@ void App::ChangeSetting(int row, int dir, bool press) {
         made_under.clear();
         break;
     case kSetDownload:
+    case kSetCoverForce:
         if (press) {
             std::vector<Game> all;
             for (const Game& g : library) {
-                if (g.IsGame()) {
+                if (g.IsGame() || g.form == Game::Form::Plugin) {
                     all.push_back(g);
                 }
             }
-            if (!Covers::StartDownload(all)) {
+            if (!Covers::StartDownload(all, row == kSetCoverForce)) {
                 const std::string said = Covers::Status();
                 Notice(said, said.rfind("Every game", 0) != 0);
             }
         }
         return;
+    case kSetCoverMatch:
+    case kSetCoverRegion:
+    case kSetCoverKind: {
+        Covers::Options co = Covers::GetOptions();
+        if (row == kSetCoverMatch) {
+            co.match_names = !co.match_names;
+        } else if (row == kSetCoverKind) {
+            co.front_only = !co.front_only;
+        } else {
+            const std::vector<std::string>& regions = Covers::Regions();
+            const auto it = std::find(regions.begin(), regions.end(), co.region);
+            const int n = static_cast<int>(regions.size());
+            const int at = it == regions.end() ? 0 : static_cast<int>(it - regions.begin());
+            co.region = regions[static_cast<std::size_t>(((at + (dir < 0 ? -1 : 1)) % n + n) % n)];
+        }
+        Covers::SetOptions(co);
+        settings_changed = true;
+        return;
+    }
     case kSetTransfer:
         if (press) {
             OpenTransfer();
@@ -7602,8 +7852,8 @@ void App::DrawShelfScreen(Canvas& c) {
                 std::string action;
             };
             static const std::pair<const char*, std::pair<const char*, const char*>> kActions[] = {
-                {"play", {"A", "Play"}}, {"flip", {"X", "Flip"}}, {"options", {"Y", "Options"}},
-                {"start_settings", {"ZR", "Start settings"}}, {"shelf", {"RS", "Style"}}, {"style", {"RS", "Style"}}, {"settings", {"-", "Settings"}},
+                {"play", {"A", "Play"}}, {"flip", {"Y", "Flip"}}, {"options", {"X", "Game settings"}},
+                {"start_settings", {"X", "Game settings"}}, {"shelf", {"RS", "Style"}}, {"style", {"RS", "Style"}}, {"settings", {"-", "Settings"}},
                 {"transfer", {"ZL", "Receive"}}, {"exit", {"+", "Exit"}}, {"views", {"L R", "Views"}}, {"dump", {"D", "Back up card"}},
                 {"extraction", {"E", "Extraction"}}, {"source", {"@source", "SD / USB / PC"}}};
             std::vector<Pill> pills;
@@ -7616,8 +7866,8 @@ void App::DrawShelfScreen(Canvas& c) {
                     }
                 }
             } else {
-                pills = {{"A", "Play", "play"},          {"X", "Flip", "flip"},      {"Y", "Options", "options"},
-                         {"ZR", "Start settings", "start_settings"}, {"L R", "Views", "views"}, {"RS", "Style", "shelf"}};
+                pills = {{"A", "Play", "play"},          {"X", "Game settings", "options"}, {"Y", "Flip", "flip"},
+                         {"L R", "Views", "views"}, {"RS", "Style", "shelf"}};
             }
             // (no button's name on them: the pad moves onto them, A does their work)
             int total = 0;
@@ -7642,7 +7892,7 @@ void App::DrawShelfScreen(Canvas& c) {
             Icon icon;
             const char* hint;
         } kRow[] = {{"settings", Icon::Gear, "-"},        {"transfer", Icon::Link, "ZL"}, {"style", Icon::Shelf, "RS"},
-                    {"options", Icon::Info, "Y"},         {"start_settings", Icon::Check, "ZR"}, {"flip", Icon::Flip, "X"},
+                    {"options", Icon::Info, "X"},         {"start_settings", Icon::Info, "X"}, {"flip", Icon::Flip, "Y"},
                     {"exit", Icon::Power, "+"},           {"shelf", Icon::Shelf, "RS"}, {"play", Icon::Check, "A"},
                     {"views", Icon::Search, "L R"},        {"dump", Icon::Refresh, "D"},
                     {"extraction", Icon::More, "E"},     {"source", Icon::Refresh, "@source"}};
@@ -7739,7 +7989,7 @@ void App::DrawShelfScreen(Canvas& c) {
             const char* action;
             Icon icon;
             const char* hint;
-        } kNeeded[] = {{"exit", Icon::Power, "+"}, {"settings", Icon::Gear, "-"}, {"options", Icon::Info, "Y"}};
+        } kNeeded[] = {{"exit", Icon::Power, "+"}, {"settings", Icon::Gear, "-"}, {"options", Icon::Info, "X"}};
         int nx = W - 40;
         for (const auto& need : kNeeded) {
             const bool has = std::any_of(hits.begin(), hits.end(), [&](const Hit& h) { return h.action == need.action; });
@@ -7812,6 +8062,9 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
             if (game.form == Game::Form::Plugin) {
                 if (const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin)) {
                     item.case_aspect = p->case_aspect; // (its cases' own shape: a Wii case's, a CD's...)
+                    item.case_depth = p->case_depth;
+                    item.case_depth_own = Plugins::OwnCaseDepth();
+                    item.case_color = p->case_color;
                 }
             }
             held.push_back(std::move(art));
@@ -8081,7 +8334,7 @@ Request App::UpdateLaunch(const Input& in) {
         ++launch_focus;
         Sound::Effect("focus");
     }
-    if (in.y || (in.a && launch_focus == 2)) {
+    if (in.x || (in.a && launch_focus == 2)) {
         OpenSheet(); // (its options; B there comes back here)
         return {};
     }
@@ -8427,10 +8680,10 @@ Request App::UpdateZoom(const Input& in) {
     if (in.right || in.down) {
         zoom_focus = 1;
     }
-    if (in.x) {
+    if (in.y) {
         zoom_flipped = !zoom_flipped;
     }
-    if (in.y || (in.a && zoom_focus == 1)) {
+    if (in.x || (in.a && zoom_focus == 1)) {
         OpenSheet(); // (its options; B there comes back here)
         return {};
     }
@@ -8639,7 +8892,7 @@ void App::DrawZoom(Canvas& c) {
         Icon icon;
         const char* label;
         const char* action;
-    } buttons[] = {{Icon::Play, "Start", "zoom_start"}, {Icon::Gear, "Options", "zoom_options"}};
+    } buttons[] = {{Icon::Play, "Start", "zoom_start"}, {Icon::Gear, "Game settings", "zoom_options"}};
     for (int k = 0; k < 2; ++k) {
         const int bx = banner ? px + pw - radius - 6 - (1 - k) * 140 : px + radius + 10 + k * 190;
         const bool lit = own && zoom_focus == k;
@@ -8654,7 +8907,7 @@ void App::DrawZoom(Canvas& c) {
         }
     }
     if (own) {
-        DrawHints(c, {{"A", zoom_focus == 0 ? "Start" : "Options"}, {"< >", "Choose"}, {"Y", "Options"}, {"X", "Flip"}, {"B", "Back"}}, 0);
+        DrawHints(c, {{"A", zoom_focus == 0 ? "Start" : "Game settings"}, {"< >", "Choose"}, {"X", "Game settings"}, {"Y", "Flip"}, {"B", "Back"}}, 0);
     }
 }
 
@@ -9873,7 +10126,7 @@ void App::DrawPlace(Canvas& c) {
 // The pointer: a Joy-Con 2 slid on a table as a mouse
 
 void App::AddButtonHit(float x0, float y0, float x1, float y1, const std::string& hint) {
-    static const std::pair<const char*, const char*> kByHint[] = {{"A", "play"},       {"X", "flip"},    {"Y", "options"}, {"ZR", "start_settings"},
+    static const std::pair<const char*, const char*> kByHint[] = {{"A", "play"},       {"X", "options"}, {"Y", "flip"},
                                                                   {"RS", "shelf"},      {"-", "settings"}, {"ZL", "transfer"}, {"+", "exit"},
                                                                   {"L R", "views"},     {"D", "dump"},          {"E", "extraction"}};
     if (hint.size() > 1 && hint[0] == '@') {  // (a button no pad button does the work of: its action itself)
@@ -10023,12 +10276,8 @@ Request App::DoAction(const std::string& action) {
             OpenPlace(); // (a folder: its views and folders)
         }
     } else if (action == "start_settings") {
-        // the game's options on their Start page: how it starts, and its Start button
-        if (!game || (!game->IsGame() && game->form != Game::Form::Plugin)) {
-            Notice("Start settings apply to games only");
-        } else {
-            OpenPrestart();
-        }
+        // (a style's own Start settings button: the game's one list of settings, as X opens it)
+        return DoAction("options");
     } else if (action == "page_prev" || action == "page_next" || action == "prev" || action == "next") {
         // (a page of a grid back or on; one game in a line)
         const int sign = action == "page_prev" || action == "prev" ? -1 : 1;
@@ -11308,6 +11557,12 @@ std::string App::KeyFor(const std::string& action) {
     if (action == "views") {
         return "L R";
     }
+    if (action == "settings") {
+        return "-"; // (Minus on the shelf)
+    }
+    if (action == "start_settings") {
+        return styles.empty() || CurStyle().key_x == "options" ? "X" : std::string{};
+    }
     if (!styles.empty()) {
         if (action == CurStyle().key_x) {
             return "X";
@@ -12172,7 +12427,8 @@ void App::DrawSheet(Canvas& c) {
     }
     const int id = help_at >= 0 ? rows[help_at].id : -1;
     const bool arrows = help_at >= 0 && rows[help_at].arrows;
-    const bool opens = id == kSheetAdvanced || id == kSheetViewLog || id == kSheetPlace || id == kSheetCheck;
+    const bool opens = id == kSheetAdvanced || id == kSheetViewLog || id == kSheetPlace || id == kSheetCheck || id == kSheetName ||
+                       id == kSheetCoverCode || id == kSheetCoverGet || id == kSheetCoverForce;
     if (id == kSheetGo) {
         hints.push_back({"A", "Start game"});
     } else {
@@ -12442,9 +12698,14 @@ void App::DrawSettings(Canvas& c) {
 
     // The categories, on the left: the one shown marked, ringed while the focus is on them
     const std::vector<int> cats = SettingsCats();
-    const int cx = x + 16, cw = 252, ch = 54;
-    int cy = y + 96 + 16;
+    const int cx = x + 16, cw = 252, ch = 52;
+    int cy = y + 96 + 12;
     for (const int cat : cats) {
+        if (cat == kSetCatFirstLook && cat != cats.front()) {
+            // (the menu's own look and sound, apart from the games and how they start)
+            c.FillRect(cx + 12, cy + 4, cw - 24, 1, kColLine);
+            cy += 12;
+        }
         const bool shown = cat == settings_cat;
         if (shown && settings_on_cats && mode == Mode::Settings) {
             DrawFocusRing(c, cx, cy, cw, ch - 6, 10, time, kColSurfaceHi);

@@ -507,6 +507,9 @@ struct ShelfItem {
     // (another console's case: its width as a share of its height, 0 for this console's; drawn as wide as this console's,
     // shorter, standing on the same floor, with no lid crease)
     float case_aspect{};
+    float case_depth{}; // (its thickness as a share of its height, in proportion to case_depth_own; 0: this console's)
+    float case_depth_own{};
+    u32 case_color{}; // (its plastic; 0: this console's)
 };
 
 /// A Wii or GameCube case: 135 mm by 191.
@@ -841,14 +844,21 @@ inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPo
         pose.h = h;
         pose.aspect = item.case_aspect;
     }
+    if (item.case_depth > 0.0f && item.case_depth_own > 0.0f && !pose.plain) {
+        // (as thick, beside this console's, as it really is: a style's own thickness kept in proportion)
+        pose.depth = pose_in.depth * item.case_depth / item.case_depth_own;
+    }
     const Image* art = item.cover != nullptr && !item.cover->Empty() ? item.cover : nullptr;
     bool wrap = art != nullptr && item.full_wrap;
     if (art == nullptr && item.icon != nullptr && !item.icon->empty() && item.icon_size > 0) {
         art = &IconPicture(*item.icon, item.icon_size);
         wrap = false;
     }
-    const u32 plastic = g_theme_light ? MakeColor(214, 218, 224) : MakeColor(226, 229, 234);
-    const u32 plastic_dark = MakeColor(150, 155, 164);
+    const u32 plastic = item.case_color ? item.case_color : g_theme_light ? MakeColor(214, 218, 224) : MakeColor(226, 229, 234);
+    const u32 plastic_dark =
+        item.case_color ? MakeColor(static_cast<u8>((item.case_color & 0xFF) * 2 / 3), static_cast<u8>(((item.case_color >> 8) & 0xFF) * 2 / 3),
+                                    static_cast<u8>(((item.case_color >> 16) & 0xFF) * 2 / 3))
+                        : MakeColor(150, 155, 164);
     // The face of a case with nothing printed on it: the style's surface, so that its letter (in the text colour) reads on it
     // whatever the colours (a fixed slate was dark under dark letters in a light look).
     u32 card = kColSurface != 0 ? (kColSurface | 0xFF000000u) : MakeColor(58, 64, 78);

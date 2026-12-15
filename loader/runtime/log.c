@@ -34,6 +34,7 @@ static volatile int quit, written;
 static volatile u64 flushed;   // bytes on the card (the writer's)
 static volatile int waiting;   // the game has started: a line's caller waits until the card has it
 static Thread writer;
+static int writer_on;  // (started: it is stopped before the program goes back, nx2_log_end)
 
 static void put(char *line, int *n, char c) {
     if (*n < 510) line[(*n)++] = c;
@@ -250,7 +251,9 @@ static void writer_main(void *arg) {
             if (crash_why) crash_file(crash_why, NULL, NX2_F("log.txt"));
             remove(NX2_F("running"));
             written = 1;
-            for (;;) svcSleepThread(1000000000);
+            return;  // (its thread ends: nothing of this program may run once it has gone back to the homebrew menu, which
+                     // takes its code away. Left asleep, it woke there into code that was no longer mapped: an Instruction Abort,
+                     // 2168-0001, after a game that couldn't be started, on a Switch 1)
         }
     }
 }
@@ -300,7 +303,7 @@ void nx2_log_start(void) {
         fprintf(mark, "%lld" "\n", (long long)time(NULL));
         fclose(mark);
     }
-    if (R_SUCCEEDED(threadCreate(&writer, writer_main, NULL, NULL, 0x10000, 0x2C, -2))) threadStart(&writer);
+    if (R_SUCCEEDED(threadCreate(&writer, writer_main, NULL, NULL, 0x10000, 0x2C, -2))) writer_on = R_SUCCEEDED(threadStart(&writer));
     if (before) nx2_log("%s", before);
 }
 
@@ -310,6 +313,13 @@ void nx2_log_end(void) {
     nx2_told_short_flush();
 #endif
     flush();
+    if (writer_on) {
+        // (the writer thread stopped, its last lines and a crash file on the card first: main's return takes this program's code away)
+        writer_on = 0;
+        quit = 1;
+        if (R_SUCCEEDED(svcWaitSynchronizationSingle(writer.handle, 3000000000ull))) threadClose(&writer);
+        quit = 0, waiting = 0;  // (lines logged after this are written by the caller's own flushes: nx2_log_flush)
+    }
     remove(NX2_F("running"));
 }
 

@@ -28,14 +28,43 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
 | `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an update's or a DLC's CIA isn't listed). `none` (or not said): the file's name is its title. |
-| `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Download covers. Only for games whose code was read. |
-| `case` | The shape of its games' cases on the shelf: `switch` (the menu's own), `wii`, `gamecube`, `dvd`, `cd`, `square`, `3ds`, or a width as a share of the height (`0.7`). When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, with no Switch case's lid crease. |
+| `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Covers > Download missing covers. Only for games whose code was read. |
+| `case` | The shape of its games' cases on the shelf: a platform's name (the table below), or its own measures in mm, `width x height x thickness` (`case = 135x190x14`; `135x190` is as thick as a DVD case). The old form, a width as a share of the height (`0.7`), still works. When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, and as thick as it really is, with no Switch case's lid crease. |
+| `case_color` | Its cases' plastic, as `#RRGGBB`, over the platform's own colour (`case_color = #2a6ebe`). |
 | `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
 | `layout` | The layout its view opens in when the user chose none for it (Settings > Views > the view > Layout, where the user can still pick another): a built-in style's id or name (`channels`, `Coverflow`), the folder or `.zip` name of a style in `/nx2-flow/styles` (`my-style`, `my-style.zip`), or the full path of a style's folder or `.zip` anywhere on the card (`/switch/dolphin/nx2-layout` or `/switch/dolphin/nx2-layout.zip`). A layout that can't be found or read is said once, and the menu's own is used. |
 | `start` | `sheet` (when not said): A opens the game's Start page, with its options and START GAME, as for the menu's own games. `direct`: A starts it at once. |
 | `usb` | How the program names a USB drive's root (`ums0:`), for games the menu finds on one. Empty (when not said): the program can't read a USB drive. |
 | `pc` | The same for a PC's folders. Empty: the program can't read them. |
 | `description`, `author`, `version`, `url` | Shown in the menu about the plugin; nothing else. |
+
+Cases by platform's name (`case = ...`; spaces, hyphens and capitals don't matter). Measures are width x height x thickness, in mm, the
+hinge on the left:
+
+| `case` | Measures | Plastic |
+|---|---|---|
+| `switch` | 104 x 170 x 10 | the menu's own |
+| `switch2` | 104 x 170 x 10 | red |
+| `3ds`, `2ds` | 122 x 135 x 12 | white |
+| `ds` | 122 x 135 x 15 | black |
+| `wii` | 135 x 190 x 14 | white |
+| `wiiu` | 135 x 190 x 14 | blue |
+| `gamecube`, `gc` | 135 x 190 x 14 | black |
+| `ps1`, `playstation`, `cd` | 142 x 125 x 10 | jewel case, dark tray |
+| `ps2` | 135 x 190 x 14 | black |
+| `ps3` | 135 x 171 x 14 | clear |
+| `ps4` | 135 x 171 x 13 | blue |
+| `ps5` | 135 x 171 x 13 | blue |
+| `psp` | 104 x 177 x 14 | clear |
+| `vita` | 105 x 135 x 12 | blue |
+| `xbox` | 135 x 190 x 14 | green |
+| `xbox360` | 135 x 190 x 14 | lime green |
+| `xboxone`, `xboxseries` | 135 x 171 x 12 | green |
+| `dvd` | 135 x 190 x 14 | black |
+| `bluray` | 135 x 171.5 x 13 | blue |
+| `square` | 140 x 140 x 10 | the menu's own |
+
+For any other platform, give its measures: `case = 128x182x14` and, if it has one, `case_color = #1e1e22`.
 
 Placeholders in `arguments`, as WiiFlow's:
 
@@ -102,7 +131,7 @@ and CISO keep its files encrypted, and the key isn't the menu's to have: those s
 ## Covers
 
 A plugin's game with a code uses the same folder as the rest: `/nx2-flow/covers/<code>.png` (or `.jpg`) for the front,
-`/nx2-flow/covers/full/<code>.png` for the whole case. With `covers = wii`, Settings > Download covers fetches them from
+`/nx2-flow/covers/full/<code>.png` for the whole case. With `covers = wii`, Settings > Covers > Download missing covers fetches them from
 `art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`. A game with no cover shows its icon (above).
 
 ## Views

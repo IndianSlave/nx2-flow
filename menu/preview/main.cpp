@@ -791,7 +791,7 @@ int main(int argc, char** argv) {
     run.Press(Key('a'), 30); // (its options, over it; Y closes them, back to it)
     run.Shot("01a-zoom-options-open");
     run.Press(Key('y'), 30);
-    run.Press(Key('x'), 60);
+    run.Press(Key('y'), 60); // (Y: the case turned round; X opens its options)
     run.Shot("01a-zoom-flipped");
     run.Press(Key('b'), 60);
     run.Shot("01a-zoom-back");
@@ -953,7 +953,7 @@ int main(int argc, char** argv) {
     // the menu's own settings, and the folder picker
     run.Act("settings");
     run.Shot("24-settings");
-    run.ToRow("Download covers", 20);
+    run.ToRow("Download missing covers", 20);
     run.Press(Key('a'), 30);
     run.Shot("25-settings-download");
     run.Wait();

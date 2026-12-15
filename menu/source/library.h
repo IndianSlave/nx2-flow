@@ -114,6 +114,7 @@ struct Game {
     std::uint64_t title_id{};
     std::string id;        // The title id, 16 hex digits, lower case: the game's folder's name.
     std::string title;
+    std::string own_title; // (its own name, when the user gave it another: /nx2-flow/names.txt)
     std::string publisher;
     std::string version;
     std::string note;      // "1 update, 2 added contents" and the like.

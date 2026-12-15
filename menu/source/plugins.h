@@ -76,6 +76,8 @@ struct Plugin {
     std::string read;       // "disc" or "none"
     std::string covers;     // a GameTDB site, or empty
     float case_aspect{};    // (its cases' width as a share of their height; 0: the menu's own)
+    float case_depth{};     // (their thickness as a share of their height; 0: as thick as the menu's own)
+    std::uint32_t case_color{}; // (their plastic, 0xAABBGGRR as the canvas takes it; 0: the menu's own)
     std::string icon;       // banner, program or none
     std::string usb, pc;    // (how the program names a USB drive's root and a PC's; empty: it can't read them)
     bool direct{};          // (A starts a game at once, with no Start page)
@@ -134,5 +136,7 @@ std::string WriteOptions(const Plugin& plugin, const Flow::Game& game, const Flo
 
 /// A plugin by id; null when there is none.
 const Plugin* Find(const std::vector<Plugin>& plugins, const std::string& id);
+/// The menu's own case's real thickness as a share of its height (a plugin's case_depth is drawn in proportion to it).
+float OwnCaseDepth();
 
 } // namespace Plugins

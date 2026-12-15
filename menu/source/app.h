@@ -175,6 +175,9 @@ private:
     bool StartsLayered(const Game& game) const;
     bool DefaultLayered(const Game& game) const;
     bool CompatReady(const Game& game);
+    std::vector<Row> NameAndCoverRows(const Game& game); // (a game's options: its name, its cover)
+    void GivenNames(std::vector<Game>& list);                 // (the names the user gave games, over their own)
+    bool GiveName(const Game& game, const std::string& name); // (empty, or its own: its own name back)
     /// A press of A on the shelf: the game started, or what it needs first asked.
     Request StartGame(Game& game);
     Platform::LayeredStart LayeredFor(const Game& game) const;

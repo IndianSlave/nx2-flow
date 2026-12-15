@@ -221,7 +221,7 @@ struct Style {
     u32 title_color{}, subtitle_color{};
     bool show_pills{true}, show_corners{true};
     bool focus_sides{};
-    std::string key_x{"start_settings"}, key_y{"options"}; // (what X and Y do on the shelf: any button's action)
+    std::string key_x{"options"}, key_y{"flip"}; // (what X and Y do on the shelf: any button's action; X: the game's settings)
     bool labels{true};           // (the pad's button on each of the menu's buttons, where one does its work)          // (left and right past the games' ends reach buttons at the sides: only a style that has them there)
     std::vector<StylePill> pills; // empty: the menu's own
     // (its sounds: an effect's name to a WAV file of its folder, in place of the menu's own; its music, a WAV file of its folder)

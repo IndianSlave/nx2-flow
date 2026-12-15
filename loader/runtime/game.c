@@ -2131,8 +2131,9 @@ int nx2_game_open(const char *path) {
                 nx2_res_force = atoi(said);
                 if (nx2_res_force < 240 || nx2_res_force > 2160) nx2_res_force = 0;
 #ifndef __SWITCH2__
-                // (a Switch 1: the 3D's targets made another size are a Switch 2's, not tried on this console's graphics processor)
-                if (nx2_res_force) nx2_log("[force] game.cfg says resolution=%s: not on a Switch 1 yet, left out\n", said), nx2_res_force = 0;
+                // (a Switch 1: the same twins, through the game's own NVN, in as little memory as on a Switch 2 for its own games (the
+                // console has 4 GB in all). EXPERIMENTAL there too: first run on a Switch 1's graphics processor, 2026-12-15)
+                if (nx2_res_force) nx2_log("[force] on a Switch 1: the 3D's targets given another size there too (experimental)\n");
 #endif
                 // (a Switch 2 game needs the loader's memory for itself: 704 MB taken, one ended at once. Its twins get less)
                 // (and what it is given comes off what the game is told of: as little as the size chosen needs, the most for 4K)
