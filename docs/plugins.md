@@ -27,7 +27,7 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `extensions` | The endings of its games' files, `\|` apart, no dots needed. |
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
-| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an update's or a DLC's CIA is marked so). `none` (or not said): the file's name is its title. |
+| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an update's or a DLC's CIA isn't listed). `none` (or not said): the file's name is its title. |
 | `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Download covers. Only for games whose code was read. |
 | `case` | The shape of its games' cases on the shelf: `switch` (the menu's own), `wii`, `gamecube`, `dvd`, `cd`, `square`, `3ds`, or a width as a share of the height (`0.7`). When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, with no Switch case's lid crease. |
 | `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
@@ -152,7 +152,7 @@ name = Nintendo 3DS
 nro = /switch/toronja-dekopon.nro | /switch/toronja.nro
 folders = /switch/toronja/roms
 folders_from = /switch/toronja/config/config.ini|Switch/roms_dir
-extensions = 3ds|cci|cxi|cia|3dsx
+extensions = 3ds|cci|cxi|3dsx
 arguments = --game "{path}"
 read = 3ds
 covers = 3ds

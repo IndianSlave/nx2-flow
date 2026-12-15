@@ -390,13 +390,15 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
                 g.title = disc.title;
                 g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
             } else if (p.read == "3ds" && Ctr::IsCtrFile(g.path) && Ctr::ReadFacts(g.path, ctr)) {
-                // (a 3DS game's: its name and publisher from its icon's file, its code for its cover; an update's or a DLC's
-                // CIA is marked as such)
+                // (a 3DS game's: its name and publisher from its icon's file, its code for its cover. An update's or a DLC's
+                // CIA isn't a game to start: not listed)
+                const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
+                if (kind == 0x0004000E || kind == 0x0004008C) {
+                    continue;
+                }
                 g.cover_code = ctr.code;
                 g.title = ctr.title;
                 g.publisher = ctr.publisher;
-                const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
-                g.note = p.name + (kind == 0x0004000E ? " - update" : kind == 0x0004008C ? " - DLC" : "");
             }
             if (g.title.empty()) {
                 g.title = TitleFromFile(file);
