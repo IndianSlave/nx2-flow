@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <ctime>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,7 +46,18 @@ std::vector<std::string> ListFolders(const std::string& card_path,
 /// A settings file: lines of key=value. Reading a file that isn't there gives nothing.
 using Settings = std::map<std::string, std::string>;
 Settings ReadSettings(const std::string& card_path);
+/// The keys of a settings file in the order the file has them (each once).
+std::vector<std::string> SettingsOrder(const std::string& card_path);
 bool WriteSettings(const std::string& card_path, const Settings& values);
+
+/// A picture that moves: a Wii channel's icon, as its banner animates it.
+struct AnimatedIcon {
+    virtual ~AnimatedIcon() = default;
+    /// Its length in frames of 60 a second: a start and a loop after it (0: still).
+    virtual int Frames() const = 0;
+    /// The picture at a frame (counted from when it was first shown; the loop goes round), square, `side` a side.
+    virtual void Draw(int frame, std::vector<SwitchFrontend::Ui::u32>& px, int& side) = 0;
+};
 
 struct Game {
     /// One of the files the container is in.
@@ -115,13 +127,21 @@ struct Game {
     // files the game under with the site of GameTDB's that has it ("wii"), when its file tells it.
     std::string plugin, launcher;
     std::string cover_code, cover_site;
+    bool banner_icon{}; // (Plugin: its icon is its disc's banner's, as a Wii channel's)
     bool IsGame() const { return form == Form::Nup || form == Form::Nsp || form == Form::Folder; }
     // The container's own icon: decoded when first shown.
     std::vector<SwitchFrontend::Ui::u32> icon;
     int icon_size{};
     bool icon_tried{};
+    // (an icon that moves: what draws it, and the frame `icon` has)
+    std::shared_ptr<AnimatedIcon> anim;
+    int anim_frame{-1};
 
     std::string Folder() const {
+        if (form == Form::Plugin) {
+            // (a plugin's game: its options and the like, by its code, or its file's name when it has none)
+            return std::string{kHome} + "/plugins/" + plugin + "/" + (cover_code.empty() ? file : cover_code);
+        }
         return std::string{kHome} + "/" + id;
     }
 };
@@ -151,6 +171,8 @@ int CountGames(const std::string& card_path);
 /// the title, author, version and icon its NRO holds (its file's name when it has none). The game loader and this menu
 /// are left out.
 std::vector<Game> ScanHomebrew();
+/// The same of another folder of the card (a view's own): its NROs and those of the folders in it, one level down.
+std::vector<Game> ScanHomebrewIn(const std::string& folder);
 /// An NRO's title, author, version and where its icon is in it (Game::icon_at, icon_bytes). False when it can't be read.
 bool NroFacts(const std::string& card_path, Game& out);
 
@@ -163,6 +185,10 @@ bool RemoveWithParts(const std::string& card_path);
 
 /// Decodes a game's icon if it hasn't been yet (from kCache/<id>.jpg). At most `budget` a call.
 void LoadIcon(Game& game, int& budget);
+/// What reads a plugin's disc's icon from its banner (Banner::DiscIcon, set by the menu; none: the program's icon is shown).
+/// `cache`: the game's folder, where what it needs of the disc is kept.
+using DiscIconReader = std::shared_ptr<AnimatedIcon> (*)(const std::string& card_path, const std::string& cache, std::string& why);
+void SetDiscIconReader(DiscIconReader read);
 /// Where a folder's picture is put (by hand, or by the companion): <this>/<its name>.png or .jpg, square (256x256 is plenty).
 constexpr const char* kFolderIcons = "/nx2-flow/folders";
 /// The colours a folder can be given (its name and 0xRRGGBB), the first the one it has until it is given another.

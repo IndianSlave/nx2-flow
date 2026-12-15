@@ -195,6 +195,131 @@ std::vector<Plugin> Load() {
         p.arguments = value("arguments");
         p.read = Lower(value("read"));
         p.covers = Lower(value("covers"));
+        p.description = value("description");
+        p.author = value("author");
+        p.version = value("version");
+        p.url = value("url");
+        p.usb = value("usb");
+        p.pc = value("pc");
+        p.direct = Lower(value("start")) == "direct";
+        {
+            const std::string shape = Lower(value("case"));
+            if (shape == "wii" || shape == "gamecube" || shape == "dvd" || (shape.empty() && p.covers == "wii")) {
+                p.case_aspect = 0.707f; // (135 mm by 191)
+            } else if (shape == "cd") {
+                p.case_aspect = 1.136f; // (a jewel case, 142 mm by 125)
+            } else if (shape == "square") {
+                p.case_aspect = 1.0f;
+            } else if (!shape.empty() && shape != "switch") {
+                p.case_aspect = std::clamp(static_cast<float>(std::atof(shape.c_str())), 0.0f, 2.0f);
+            }
+        }
+        p.icon = Lower(value("icon"));
+        if (p.icon != "banner" && p.icon != "program" && p.icon != "none") {
+            p.icon = p.read == "disc" ? "banner" : "program";
+        }
+        // (options, the short form: "option1 = <label> | <Section.Key> | <shown>=<written> | ...")
+        const auto choices_of = [](const std::vector<std::string>& parts, std::size_t from) {
+            std::vector<std::pair<std::string, std::string>> out;
+            for (std::size_t c = from; c < parts.size(); ++c) {
+                const std::size_t eq = parts[c].find('=');
+                const std::string shown = Trim(eq == std::string::npos ? parts[c] : parts[c].substr(0, eq));
+                const std::string written = Trim(eq == std::string::npos ? parts[c] : parts[c].substr(eq + 1));
+                if (!shown.empty()) {
+                    out.emplace_back(shown, written);
+                }
+            }
+            return out;
+        };
+        for (int k = 1; k <= 60; ++k) {
+            const std::vector<std::string> parts = Split(value(("option" + std::to_string(k)).c_str()), '|');
+            const std::size_t dot = parts.size() >= 3 ? parts[1].find('.') : std::string::npos;
+            if (dot == std::string::npos || dot == 0 || dot + 1 >= parts[1].size()) {
+                continue; // (a label, Section.Key and a choice at least)
+            }
+            Plugin::Option o;
+            o.key = parts[1];
+            o.label = parts[0];
+            o.section = parts[1].substr(0, dot);
+            o.ini_key = parts[1].substr(dot + 1);
+            o.choices = choices_of(parts, 2);
+            if (!o.choices.empty()) {
+                p.options.push_back(std::move(o));
+            }
+        }
+        // (options, the long form: "option.<key>.<what> = ...", in the order their keys first come in the file)
+        std::vector<std::string> keys;
+        for (const auto& [name, v] : s) {
+            if (name.rfind("option.", 0) != 0) {
+                continue;
+            }
+            const std::size_t dot = name.find('.', 7);
+            const std::string key = name.substr(7, dot == std::string::npos ? std::string::npos : dot - 7);
+            if (!key.empty() && std::find(keys.begin(), keys.end(), key) == keys.end()) {
+                keys.push_back(key);
+            }
+        }
+        const std::vector<std::string> order = Flow::SettingsOrder(std::string{kFolder} + "/" + file);
+        std::stable_sort(keys.begin(), keys.end(), [&](const std::string& x, const std::string& y) {
+            const auto at = [&](const std::string& key) {
+                for (std::size_t i = 0; i < order.size(); ++i) {
+                    if (order[i].rfind("option." + key + ".", 0) == 0) {
+                        return i;
+                    }
+                }
+                return order.size();
+            };
+            return at(x) < at(y);
+        });
+        for (const std::string& key : keys) {
+            const auto of = [&](const char* what) { return value(("option." + key + "." + what).c_str()); };
+            Plugin::Option o;
+            o.key = key;
+            o.label = of("label");
+            if (o.label.empty()) {
+                continue;
+            }
+            o.type = Lower(of("type"));
+            if (o.type != "toggle" && o.type != "number" && o.type != "text") {
+                o.type = "choice";
+            }
+            o.help = of("help");
+            o.group = of("group");
+            o.argument = of("argument");
+            o.fallback = of("default");
+            if (const std::string ini = of("ini"); !ini.empty()) {
+                const std::size_t dot = ini.find('.');
+                if (dot != std::string::npos && dot > 0 && dot + 1 < ini.size()) {
+                    o.section = Trim(ini.substr(0, dot));
+                    o.ini_key = Trim(ini.substr(dot + 1));
+                }
+            }
+            o.choices = choices_of(Split(of("choices"), '|'), 0);
+            if (o.type == "toggle" && o.choices.size() != 2) {
+                o.choices = {{"Off", "False"}, {"On", "True"}};
+            }
+            if (o.type == "number") {
+                o.min = of("min").empty() ? 0 : std::atof(of("min").c_str());
+                o.max = of("max").empty() ? 100 : std::atof(of("max").c_str());
+                o.step = of("step").empty() ? 1 : std::atof(of("step").c_str());
+                if (o.max < o.min) {
+                    std::swap(o.min, o.max);
+                }
+                if (o.step <= 0) {
+                    o.step = 1;
+                }
+            }
+            if (o.type == "choice" && o.choices.empty()) {
+                continue; // (a choice with nothing to choose)
+            }
+            if (o.section.empty() && o.argument.empty()) {
+                continue; // (given to the program in no way)
+            }
+            p.options.push_back(std::move(o));
+        }
+        p.options_file = value("options_file");
+        p.options_base = value("options_base");
+        p.options_arguments = value("options_arguments");
         if (p.nro.empty()) {
             p.error = "Its plugin file names no program (nro=)";
         } else if (!Flow::Exists(p.nro)) {
@@ -206,65 +331,77 @@ std::vector<Plugin> Load() {
     return out;
 }
 
+std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::string>& folders, int depth) {
+    std::vector<Flow::Game> out;
+    // (the program's own icon, shown for a game that has no cover)
+    Flow::Game program;
+    if (p.error.empty() && p.icon != "none") {
+        Flow::NroFacts(p.nro, program);
+    }
+    std::set<std::string> listed;
+    const auto look = [&](const auto& self, const std::string& folder, int left) -> void {
+        std::vector<std::string> files;
+        const std::vector<std::string> inner_folders = Flow::ListFolders(folder, &files);
+        for (const std::string& file : files) {
+            const std::size_t dot = file.rfind('.');
+            if (file[0] == '.' || dot == std::string::npos ||
+                std::find(p.extensions.begin(), p.extensions.end(), Lower(file.substr(dot + 1))) == p.extensions.end()) {
+                continue;
+            }
+            Flow::Game g;
+            g.form = Flow::Game::Form::Plugin;
+            g.path = (folder == "/" ? std::string{} : folder) + "/" + file;
+            if (!listed.insert(Lower(g.path)).second) {
+                continue;
+            }
+            g.file = file;
+            g.plugin = p.id;
+            g.launcher = p.nro;
+            g.error = p.error;
+            g.icon_at = program.icon_at;
+            g.icon_bytes = program.icon_bytes;
+            g.note = p.name;
+            Disc disc;
+            if (p.read == "disc" && ReadDisc(g.path, disc)) {
+                g.cover_code = disc.code;
+                g.title = disc.title;
+                g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
+            }
+            if (g.title.empty()) {
+                g.title = TitleFromFile(file);
+            }
+            g.cover_site = g.cover_code.empty() ? std::string{} : p.covers;
+            g.banner_icon = p.icon == "banner";
+            struct stat st {};
+            if (stat(Flow::OnCard(g.path).c_str(), &st) == 0) {
+                g.size = static_cast<std::uint64_t>(st.st_size);
+                g.mtime = static_cast<std::int64_t>(st.st_mtime);
+            }
+            out.push_back(std::move(g));
+        }
+        if (left > 0) {
+            for (const std::string& inner : inner_folders) {
+                if (inner[0] != '.') {
+                    self(self, (folder == "/" ? std::string{} : folder) + "/" + inner, left - 1);
+                }
+            }
+        }
+    };
+    for (const std::string& folder : folders) {
+        look(look, CardPath(folder), depth);
+    }
+    std::sort(out.begin(), out.end(), [](const Flow::Game& a, const Flow::Game& b) {
+        const std::string x = Lower(a.title), y = Lower(b.title);
+        return x != y ? x < y : a.path < b.path;
+    });
+    return out;
+}
+
 std::vector<Flow::Game> Scan(const std::vector<Plugin>& plugins) {
     std::vector<Flow::Game> out;
     for (const Plugin& p : plugins) {
-        // (the program's own icon, shown for a game that has no cover)
-        Flow::Game program;
-        if (p.error.empty()) {
-            Flow::NroFacts(p.nro, program);
-        }
-        std::set<std::string> listed;
-        const auto look = [&](const auto& self, const std::string& folder, int depth) -> void {
-            std::vector<std::string> files;
-            const std::vector<std::string> folders = Flow::ListFolders(folder, &files);
-            for (const std::string& file : files) {
-                const std::size_t dot = file.rfind('.');
-                if (file[0] == '.' || dot == std::string::npos ||
-                    std::find(p.extensions.begin(), p.extensions.end(), Lower(file.substr(dot + 1))) == p.extensions.end()) {
-                    continue;
-                }
-                Flow::Game g;
-                g.form = Flow::Game::Form::Plugin;
-                g.path = (folder == "/" ? std::string{} : folder) + "/" + file;
-                if (!listed.insert(Lower(g.path)).second) {
-                    continue;
-                }
-                g.file = file;
-                g.plugin = p.id;
-                g.launcher = p.nro;
-                g.error = p.error;
-                g.icon_at = program.icon_at;
-                g.icon_bytes = program.icon_bytes;
-                g.note = p.name;
-                Disc disc;
-                if (p.read == "disc" && ReadDisc(g.path, disc)) {
-                    g.cover_code = disc.code;
-                    g.title = disc.title;
-                    g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
-                }
-                if (g.title.empty()) {
-                    g.title = TitleFromFile(file);
-                }
-                g.cover_site = g.cover_code.empty() ? std::string{} : p.covers;
-                struct stat st {};
-                if (stat(Flow::OnCard(g.path).c_str(), &st) == 0) {
-                    g.size = static_cast<std::uint64_t>(st.st_size);
-                    g.mtime = static_cast<std::int64_t>(st.st_mtime);
-                }
-                out.push_back(std::move(g));
-            }
-            if (depth > 0) {
-                for (const std::string& inner : folders) {
-                    if (inner[0] != '.') {
-                        self(self, (folder == "/" ? std::string{} : folder) + "/" + inner, depth - 1);
-                    }
-                }
-            }
-        };
-        for (const std::string& folder : p.folders) {
-            look(look, folder, p.depth);
-        }
+        std::vector<Flow::Game> found = ScanFolders(p, p.folders, p.depth);
+        out.insert(out.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
     }
     std::sort(out.begin(), out.end(), [](const Flow::Game& a, const Flow::Game& b) {
         const std::string x = Lower(a.title), y = Lower(b.title);
@@ -288,6 +425,173 @@ std::string Arguments(const Plugin& plugin, const Flow::Game& game, const std::s
     Replace(args, "{nro}", quoted(Flow::OnCard(plugin.nro)));
     Replace(args, "{menu}", quoted(menu));
     return args;
+}
+
+std::string OptionKey(const Plugin::Option& option) {
+    return "o:" + option.key;
+}
+
+std::string OptionValue(const Plugin::Option& option, const Flow::Settings& chosen) {
+    if (const auto it = chosen.find(OptionKey(option)); it != chosen.end() && !it->second.empty()) {
+        return it->second;
+    }
+    return option.fallback;
+}
+
+namespace {
+std::string NumberText(double v) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.6g", v);
+    return text;
+}
+} // namespace
+
+std::string OptionShown(const Plugin::Option& option, const std::string& value) {
+    if (value.empty()) {
+        return "Program's own";
+    }
+    for (const auto& [shown, written] : option.choices) {
+        if (written == value) {
+            return shown;
+        }
+    }
+    return value;
+}
+
+std::string OptionNext(const Plugin::Option& option, const std::string& value, int dir) {
+    if (option.type == "text") {
+        return value;
+    }
+    if (option.type == "number") {
+        // (Program's own, then min, min + step... max, round)
+        if (value.empty()) {
+            return NumberText(dir > 0 ? option.min : option.max);
+        }
+        const double v = std::atof(value.c_str()) + (dir > 0 ? option.step : -option.step);
+        if (v > option.max + option.step * 1e-6 || v < option.min - option.step * 1e-6) {
+            return {};
+        }
+        return NumberText(std::clamp(v, option.min, option.max));
+    }
+    const int n = static_cast<int>(option.choices.size()) + 1;
+    int at = 0;
+    for (int c = 0; c + 1 < n; ++c) {
+        if (option.choices[static_cast<std::size_t>(c)].second == value) {
+            at = c + 1;
+        }
+    }
+    at = (at + (dir < 0 ? n - 1 : 1)) % n;
+    return at == 0 ? std::string{} : option.choices[static_cast<std::size_t>(at - 1)].second;
+}
+
+std::string WriteOptions(const Plugin& plugin, const Flow::Game& game, const Flow::Settings& chosen, std::string& why) {
+    struct Set {
+        std::string section, key, value;
+    };
+    std::vector<Set> sets;
+    std::string extra; // (the arguments of the options given so)
+    const auto quoted = [](std::string s) {
+        std::replace(s.begin(), s.end(), '"', '\'');
+        return s;
+    };
+    for (const Plugin::Option& o : plugin.options) {
+        const std::string v = OptionValue(o, chosen);
+        if (v.empty()) {
+            continue;
+        }
+        if (!o.section.empty()) {
+            sets.push_back({o.section, o.ini_key, v});
+        }
+        if (!o.argument.empty()) {
+            std::string arg = o.argument;
+            Replace(arg, "{value}", quoted(v));
+            extra += " " + arg;
+        }
+    }
+    if (sets.empty() || plugin.options_file.empty()) {
+        return extra;
+    }
+    const auto fill = [&](std::string path) {
+        Replace(path, "{id}", game.cover_code.empty() ? game.file.substr(0, game.file.rfind('.')) : game.cover_code);
+        Replace(path, "{name}", game.file.substr(0, game.file.rfind('.')));
+        return CardPath(path);
+    };
+    const std::string file = fill(plugin.options_file);
+    // (the program's own settings for the game first, line by line: the options chosen are put in their sections over them)
+    std::vector<std::string> lines;
+    if (!plugin.options_base.empty()) {
+        if (std::FILE* f = std::fopen(Flow::OnCard(fill(plugin.options_base)).c_str(), "rb")) {
+            std::string text;
+            char block[4096];
+            std::size_t n = 0;
+            while ((n = std::fread(block, 1, sizeof block, f)) > 0) {
+                text.append(block, n);
+            }
+            std::fclose(f);
+            std::size_t at = 0;
+            while (at < text.size()) {
+                std::size_t end = text.find('\n', at);
+                std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                lines.push_back(std::move(line));
+                if (end == std::string::npos) {
+                    break;
+                }
+                at = end + 1;
+            }
+        }
+    }
+    for (const Set& s : sets) {
+        const std::string header = "[" + s.section + "]";
+        std::size_t start = lines.size();
+        for (std::size_t k = 0; k < lines.size(); ++k) {
+            if (Lower(Trim(lines[k])) == Lower(header)) {
+                start = k;
+                break;
+            }
+        }
+        if (start == lines.size()) {
+            lines.push_back(header);
+        }
+        std::size_t end = start + 1; // (the section's lines: up to the next section)
+        while (end < lines.size() && Trim(lines[end]).rfind('[', 0) != 0) {
+            ++end;
+        }
+        const std::string line = s.key + " = " + s.value;
+        bool put = false;
+        for (std::size_t k = start + 1; k < end; ++k) {
+            const std::size_t eq = lines[k].find('=');
+            if (eq != std::string::npos && Lower(Trim(lines[k].substr(0, eq))) == Lower(s.key)) {
+                lines[k] = line;
+                put = true;
+            }
+        }
+        if (!put) {
+            std::size_t at = end;
+            while (at > start + 1 && Trim(lines[at - 1]).empty()) {
+                --at; // (before the empty lines that end the section)
+            }
+            lines.insert(lines.begin() + static_cast<long>(at), line);
+        }
+    }
+    Flow::MakeFolders(file.substr(0, file.rfind('/')));
+    std::FILE* f = std::fopen(Flow::OnCard(file).c_str(), "wb");
+    bool ok = f != nullptr;
+    for (const std::string& line : lines) {
+        ok = ok && std::fputs((line + "\n").c_str(), f) >= 0;
+    }
+    if (f) {
+        ok = std::fclose(f) == 0 && ok;
+    }
+    if (!ok) {
+        why = "Couldn't write " + file;
+        return {};
+    }
+    std::string args = plugin.options_arguments;
+    Replace(args, "{options}", quoted(Flow::OnCard(file)));
+    return (args.empty() ? std::string{} : " " + args) + extra;
 }
 
 const Plugin* Find(const std::vector<Plugin>& plugins, const std::string& id) {

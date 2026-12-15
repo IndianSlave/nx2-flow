@@ -155,6 +155,28 @@ Settings ReadSettings(const std::string& card_path) {
     return out;
 }
 
+std::vector<std::string> SettingsOrder(const std::string& card_path) {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    std::FILE* f = std::fopen(OnCard(card_path).c_str(), "rb");
+    if (!f) {
+        return out;
+    }
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        const std::string text = Trim(line);
+        const std::size_t eq = text.find('=');
+        if (text.empty() || text[0] == '#' || eq == std::string::npos) {
+            continue;
+        }
+        if (std::string key = Trim(text.substr(0, eq)); seen.insert(key).second) {
+            out.push_back(std::move(key));
+        }
+    }
+    std::fclose(f);
+    return out;
+}
+
 bool WriteSettings(const std::string& card_path, const Settings& values) {
     const std::size_t slash = card_path.rfind('/');
     if (slash != std::string::npos && slash > 0) {
@@ -995,6 +1017,29 @@ std::string FolderIconName(const std::string& folder) {
     return name;
 }
 
+namespace {
+DiscIconReader g_disc_icon = nullptr;
+
+/// A plugin's disc's icon, from its banner (what it needs of the disc kept in the game's folder by the reader).
+bool DiscIconCached(Game& game) {
+    if (!g_disc_icon) {
+        return false;
+    }
+    std::string why;
+    game.anim = g_disc_icon(game.path, game.Folder(), why);
+    if (!game.anim) {
+        return false;
+    }
+    game.anim->Draw(0, game.icon, game.icon_size);
+    game.anim_frame = 0;
+    return !game.icon.empty();
+}
+} // namespace
+
+void SetDiscIconReader(DiscIconReader read) {
+    g_disc_icon = read;
+}
+
 void LoadIcon(Game& game, int& budget) {
     if (game.icon_tried || budget <= 0 ||
         (game.id.empty() && game.form != Game::Form::Homebrew && game.form != Game::Form::Group && game.form != Game::Form::Plugin)) {
@@ -1018,6 +1063,9 @@ void LoadIcon(Game& game, int& budget) {
         FolderPicture(game.tint, game.icon, 128);
         game.icon_size = 128;
         return;
+    }
+    if (game.form == Game::Form::Plugin && game.banner_icon && DiscIconCached(game)) {
+        return; // (a disc's: its banner's icon)
     }
     if (game.form == Game::Form::Homebrew || game.form == Game::Form::Plugin) {
         // (its icon, a JPEG in its NRO's assets; a plugin's game: its program's)
@@ -1081,6 +1129,11 @@ bool NroFacts(const std::string& card_path, Game& out) {
 }
 
 std::vector<Game> ScanHomebrew() {
+    return ScanHomebrewIn("/switch");
+}
+
+std::vector<Game> ScanHomebrewIn(const std::string& in) {
+    const std::string folder = in.size() > 1 && in.back() == '/' ? in.substr(0, in.size() - 1) : in;
     std::vector<Game> out;
     const auto add = [&](const std::string& path, const std::string& name) {
         if (name.size() < 5 || Lower(name.substr(name.size() - 4)) != ".nro") {
@@ -1106,16 +1159,17 @@ std::vector<Game> ScanHomebrew() {
         }
         out.push_back(std::move(g));
     };
+    const std::string base = folder == "/" ? std::string{} : folder;
     std::vector<std::string> files;
-    const std::vector<std::string> folders = ListFolders("/switch", &files);
+    const std::vector<std::string> folders = ListFolders(folder, &files);
     for (const std::string& f : files) {
-        add("/switch/" + f, f);
+        add(base + "/" + f, f);
     }
     for (const std::string& d : folders) {
         std::vector<std::string> inner;
-        ListFolders("/switch/" + d, &inner);
+        ListFolders(base + "/" + d, &inner);
         for (const std::string& f : inner) {
-            add("/switch/" + d + "/" + f, f);
+            add(base + "/" + d + "/" + f, f);
         }
     }
     std::sort(out.begin(), out.end(), [](const Game& a, const Game& b) { return Lower(a.title) < Lower(b.title); });

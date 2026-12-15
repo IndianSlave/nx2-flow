@@ -28,7 +28,7 @@ endif
 TARGET   := nx2-flow
 VERSION  := 0.8.1
 OUT      := out
-SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media plugins standin
+SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media plugins standin banner
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
@@ -68,6 +68,7 @@ HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
 .DEFAULT_GOAL := all
 
 $(OUT)/extract.o: CXXFLAGS += -I$(ZSTD)
+$(OUT)/banner.o: CXXFLAGS += -I$(ZSTD)
 $(OUT)/style.o: CXXFLAGS += -I$(QJS)
 $(OUT)/style.o: source/styles_builtin.h
 
@@ -109,7 +110,7 @@ $(OUT)/zstd/%.o: $(ZSTD)/%.c
 HOSTCXX  ?= g++
 PYTHON   ?= python
 
-.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck kindtest savetest plugintest
+.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest initest font stylecheck kindtest savetest plugintest bannertest
 all: $(OUT)/$(TARGET).nro
 
 # The test of the table of contents is built with the address and undefined-behaviour sanitizers, as the C side of the loader
@@ -132,17 +133,25 @@ $(OUT)/$(TARGET).nacp: Makefile | $(OUT)
 $(OUT)/$(TARGET).nro: $(OUT)/$(TARGET).elf $(OUT)/$(TARGET).nacp icon.jpg
 	$(TOOLS)/elf2nro $< $@ --nacp=$(OUT)/$(TARGET).nacp --icon=icon.jpg
 
-PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp source/media.cpp source/plugins.cpp source/standin.cpp
+PREVIEW_SOURCES := preview/main.cpp source/app.cpp source/covers.cpp source/diagnostics.cpp source/images.cpp source/library.cpp source/nup.cpp source/nup_health.cpp source/style.cpp source/sound.cpp source/parts.cpp source/media.cpp source/plugins.cpp source/standin.cpp source/banner.cpp
 HOSTCC   ?= gcc
 PREVIEW_QJS := $(foreach q,$(QJS_C),$(OUT)/preview/qjs/$(q).o)
+# (the zstd that reads RVZ files, for a disc's banner: its decompression only)
+ZSTD_DEC := common/entropy_common common/error_private common/fse_decompress common/zstd_common common/xxhash \
+            decompress/huf_decompress decompress/zstd_ddict decompress/zstd_decompress decompress/zstd_decompress_block
+PREVIEW_ZSTD := $(foreach z,$(ZSTD_DEC),$(OUT)/preview/zstd/$(z).o)
+
+$(OUT)/preview/zstd/%.o: $(ZSTD)/%.c
+	mkdir -p $(dir $@)
+	$(HOSTCC) -O2 -w -DZSTD_DISABLE_ASM -c $< -I$(ZSTD) -o $@
 
 $(OUT)/preview/qjs/%.o: $(QJS)/%.c
 	mkdir -p $(dir $@)
 	$(HOSTCC) -O2 -w -c $< -o $@
 
-$(OUT)/preview/preview$(EXE): $(PREVIEW_SOURCES) $(HEADERS) $(PREVIEW_QJS) source/styles_builtin.h
+$(OUT)/preview/preview$(EXE): $(PREVIEW_SOURCES) $(HEADERS) $(PREVIEW_QJS) $(PREVIEW_ZSTD) source/styles_builtin.h
 	mkdir -p $(OUT)/preview
-	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Isource -I$(PARTS) -I$(QJS) $(PREVIEW_SOURCES) $(PREVIEW_QJS) -o $@
+	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Isource -I$(PARTS) -I$(QJS) -I$(ZSTD) $(PREVIEW_SOURCES) $(PREVIEW_QJS) $(PREVIEW_ZSTD) -o $@
 
 preview: $(OUT)/preview/preview$(EXE)
 	rm -rf $(OUT)/preview/card $(OUT)/preview/*.ppm $(OUT)/preview/*.png
@@ -220,6 +229,13 @@ kindtest:
 	$(OUT)/preview/kind_test$(EXE)
 
 # Plugins (source/plugins.cpp) on a pretend card: their files, their games' disc images in each form, their arguments.
+# A disc image's banner icon, on the computer: `make bannertest DISC_DIR=<folder> DISC=<file>` writes out/preview/banner.pam
+# (eight of its frames side by side).
+bannertest: $(PREVIEW_ZSTD)
+	mkdir -p $(OUT)/preview
+	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource -I$(PARTS) -I$(ZSTD) preview/banner_test.cpp source/banner.cpp source/library.cpp source/nup.cpp source/images.cpp $(PREVIEW_ZSTD) -o $(OUT)/preview/banner_test$(EXE)
+	$(OUT)/preview/banner_test$(EXE) "$(DISC_DIR)" "$(DISC)" $(OUT)/preview/banner.pam
+
 plugintest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource -I$(PARTS) preview/plugins_test.cpp source/plugins.cpp source/library.cpp source/nup.cpp source/images.cpp -o $(OUT)/preview/plugins_test$(EXE)

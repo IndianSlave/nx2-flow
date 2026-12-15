@@ -110,7 +110,7 @@ const char* const kBox = R"(
 precision highp float;
 varying vec2 v_st;
 uniform sampler2D u_tex;
-uniform float u_textured, u_kind, u_shade, u_mirror_floor, u_mirror_span, u_screen_h, u_radius, u_pixel;
+uniform float u_textured, u_kind, u_shade, u_mirror_floor, u_mirror_span, u_screen_h, u_radius, u_pixel, u_hinge;
 uniform vec2 u_texsize;
 uniform vec2 u_face;     // its size, in case heights
 uniform vec2 u_urange;   // the part of the picture across it
@@ -135,9 +135,9 @@ void main() {
             bare = true;
             float e = y < rim ? rim - y : (y > u_face.y - rim ? y - (u_face.y - rim) : rim - from_open);
             dark = e < 0.004 ? 0.22 : 0.0;
-        } else if (from_spine > 0.030 && from_spine < 0.036) {
+        } else if (u_hinge > 0.5 && from_spine > 0.030 && from_spine < 0.036) {
             dark = 0.20;
-        } else if (from_spine < 0.030) {
+        } else if (u_hinge > 0.5 && from_spine < 0.030) {
             dark = 0.06;
         }
     } else if (u_kind < 2.5) {
@@ -356,6 +356,7 @@ public:
         glUniform1f(p.U("u_textured"), textured ? 1.0f : 0.0f);
         glUniform1f(p.U("u_kind"), static_cast<float>(face.kind));
         glUniform1f(p.U("u_radius"), face.radius);
+        glUniform1f(p.U("u_hinge"), face.hinge ? 1.0f : 0.0f);
         glUniform2f(p.U("u_face"), face.w, face.h);
         glUniform2f(p.U("u_urange"), face.u0, face.u1);
         glUniform2f(p.U("u_vrange"), face.v0, face.v1);

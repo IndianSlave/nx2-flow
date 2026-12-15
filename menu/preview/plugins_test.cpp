@@ -80,7 +80,31 @@ int main() {
             "depth = 1\n"
             "arguments = --game \"{path}\" --by \"{menu}\"\n"
             "read = disc\n"
-            "covers = wii\n");
+            "covers = wii\n"
+            "option1 = Renderer | Core.GFXBackend | Vulkan=Vulkan | OpenGL=OGL\n"
+            "option2 = Resolution | Video_Settings.InternalResolution | Native=1 | 2x=2\n"
+            "option3 = broken, no key | NoDot | A=1\n"
+            "option4 = Widescreen | Video_Settings.wideScreenHack | Off=False | On=True\n"
+            "options_file = /nx2-flow/plugins/dolphin/{id}.ini\n"
+            "options_base = /switch/dolphin/GameSettings/{id}.ini\n"
+            "options_arguments = --game-config \"{options}\"\n"
+            "option.fps.label = Show frame rate\n"
+            "option.fps.type = toggle\n"
+            "option.fps.argument = --fps {value}\n"
+            "option.fps.choices = Off=0 | On=1\n"
+            "option.speed.type = number\n"
+            "option.speed.label = Speed\n"
+            "option.speed.min = 50\n"
+            "option.speed.max = 200\n"
+            "option.speed.step = 25\n"
+            "option.speed.ini = Core.EmulationSpeed\n"
+            "option.nowhere.label = Given in no way\n"
+            "option.cpu.label = CPU\n"
+            "option.cpu.choices = JIT=1 | Interpreter=0\n"
+            "option.cpu.ini = Core.CPUCore\n"
+            "option.cpu.default = 1\n"
+            "case = cd\n"
+            "usb = ums0:\n");
     PutText(card / "nx2-flow/plugins/other.ini", "name = Other\nnro = /switch/other/other.nro\nfolders = /games/other\nextensions = bin\n");
     PutText(card / "switch/dolphin/dolphin-nx2.nro", "not really an nro");
     PutText(card / "switch/dolphin/launcher.ini",
@@ -152,6 +176,64 @@ int main() {
         std::printf("     arguments: %s\n", args.c_str());
         const std::string want_path = Flow::OnCard("/games/wii/Plain Wii (USA).iso");
         Check(args == "--game \"" + want_path + "\" --by \"sdmc:/switch/nx2-flow/nx2-flow.nro\"", "its arguments");
+    }
+    for (const Plugins::Plugin::Option& o : d ? d->options : std::vector<Plugins::Plugin::Option>{}) {
+        std::printf("     option %-28s %-7s [%s] %s  %s\n", o.key.c_str(), o.type.c_str(), o.section.c_str(), o.ini_key.c_str(),
+                    o.argument.c_str());
+    }
+    Check(d && d->options.size() == 6, "six options (the short one with no Section.Key and the long one given in no way left out)");
+    Check(d && d->options.size() == 6 && d->options[0].section == "Core" && d->options[0].ini_key == "GFXBackend" &&
+              d->options[0].choices.size() == 2 && d->options[0].choices[1].second == "OGL",
+          "an option's place and choices");
+    Check(d && d->options.size() == 6 && d->options[3].key == "fps" && d->options[4].key == "speed" && d->options[5].key == "cpu",
+          "the long ones after the short ones, in the file's order");
+    Check(d && d->case_aspect > 1.1f && d->usb == "ums0:", "its case's shape and its USB drive's name");
+    if (d && d->options.size() == 6) {
+        const Plugins::Plugin::Option& speed = d->options[4];
+        Check(Plugins::OptionNext(speed, "", 1) == "50" && Plugins::OptionNext(speed, "175", 1) == "200" &&
+                  Plugins::OptionNext(speed, "200", 1).empty() && Plugins::OptionNext(speed, "", -1) == "200",
+              "a number goes round from the program's own");
+        const Plugins::Plugin::Option& fps = d->options[3];
+        Check(Plugins::OptionNext(fps, "", 1) == "0" && Plugins::OptionShown(fps, "1") == "On" && Plugins::OptionShown(fps, "") == "Program's own",
+              "a toggle's values and names");
+        Check(Plugins::OptionValue(d->options[5], {}) == "1", "a default when none is chosen");
+    }
+    if (plain && d) {
+        std::string why;
+        Check(Plugins::WriteOptions(*d, *plain, {}, why) == " --game-config \"" + Flow::OnCard("/nx2-flow/plugins/dolphin/RAAE01.ini") + "\"" &&
+                  why.empty(),
+              "no option chosen: the one with a default given all the same");
+        // (the program's own settings for the game, kept; a chosen one put in its section, another in a new section)
+        PutText(card / "switch/dolphin/GameSettings/RAAE01.ini",
+                "[Core]\r\nCPUThread = False\r\nGFXBackend = Vulkan\r\n\r\n[Controls]\r\nPadType0 = 6\r\n");
+        const Flow::Settings chosen = {{"o:Core.GFXBackend", "OGL"}, {"o:Video_Settings.wideScreenHack", "True"}, {"o:fps", "1"},
+                                       {"o:cpu", "0"}, {"other", "x"}};
+        const std::string extra = Plugins::WriteOptions(*d, *plain, chosen, why);
+        std::printf("     options: %s\n", extra.c_str());
+        Check(why.empty(), "options written");
+        Check(extra == " --game-config \"" + Flow::OnCard("/nx2-flow/plugins/dolphin/RAAE01.ini") + "\" --fps 1", "the options' arguments");
+        std::FILE* f = std::fopen(Flow::OnCard("/nx2-flow/plugins/dolphin/RAAE01.ini").c_str(), "rb");
+        std::string text;
+        if (f) {
+            char block[512];
+            std::size_t n = 0;
+            while ((n = std::fread(block, 1, sizeof block, f)) > 0) {
+                text.append(block, n);
+            }
+            std::fclose(f);
+        }
+        std::printf("%s", text.c_str());
+        Check(text == "[Core]\nCPUThread = False\nGFXBackend = OGL\nCPUCore = 0\n\n[Controls]\nPadType0 = 6\n[Video_Settings]\nwideScreenHack = True\n",
+              "the program's own settings kept, the chosen ones over them");
+    }
+    // (the plugin docs/ gives for dolphin-nx: read whole, every option of its)
+    if (fs::exists("../docs/plugins/dolphin.ini")) {
+        fs::copy_file("../docs/plugins/dolphin.ini", card / "nx2-flow/plugins/dolphin.ini", fs::copy_options::overwrite_existing);
+        const std::vector<Plugins::Plugin> shipped = Plugins::Load();
+        const Plugins::Plugin* sd = Plugins::Find(shipped, "dolphin");
+        std::printf("     shipped: %d options, icon %s, case %.3f\n", sd ? static_cast<int>(sd->options.size()) : -1, sd ? sd->icon.c_str() : "", sd ? sd->case_aspect : 0.0f);
+        Check(sd && sd->options.size() == 10 && sd->icon == "banner" && sd->case_aspect > 0.7f && sd->options[0].group == "Graphics",
+              "docs/plugins/dolphin.ini: its 10 options, its icon and its case");
     }
     fs::remove_all(card);
     std::printf("%s\n", failures ? "FAILED" : "all passed");

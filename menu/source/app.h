@@ -313,7 +313,13 @@ private:
     // A front made here for a game that has no cover (or when covers are hidden): its icon and
     // its name on a case's shape, by the container's path.
     std::unordered_map<std::string, SwitchFrontend::Ui::Image> made;
+    // (a moving icon's case: what is under its icon, to draw the icon's next frame over)
+    std::unordered_map<std::string, std::vector<SwitchFrontend::Ui::u32>> made_under;
     float time{};
+    float anim_time{-1};
+    int anim_budget{};
+    /// A moving icon brought to the frame the time says (and its case's picture with it), when this frame has room for it.
+    void StepIcon(Game& game);
 
     // The settings (menu.cfg).
     std::string renderer{"auto"};

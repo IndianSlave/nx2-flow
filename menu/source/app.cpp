@@ -2,6 +2,7 @@
 
 #include "app.h"
 #include "standin.h"
+#include "banner.h"
 #include "sound.h"
 
 #include <algorithm>
@@ -46,6 +47,7 @@ constexpr int kSheetNoPatches = 155; // (a game with no patch folder: where they
 enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCount };
 constexpr const char* kCatNames[kCatCount] = {"Start", "Performance", "Overlay", "Mods", "Saved data", "Troubleshooting", "Library"};
 constexpr int kSheetCfgItem = 500;   // (a row for each of kCfgOptions: kSheetCfgItem + its place)
+constexpr int kSheetPluginItem = 700; // (a row for each of a plugin's options, for one of its games: kSheetPluginItem + its place)
 
 // The game loader's choices kept in a game's game.cfg, each a key and its values ("" is the default: the key left out).
 // A key "show:<item>" is one item of the comma list show= (on or off). (loader/runtime/game.c reads them all at the start.)
@@ -606,6 +608,10 @@ void App::PreStart() {
         return;
     }
     pre_started = true;
+    // (a plugin's disc's icon, from its banner)
+    SetDiscIconReader([](const std::string& path, const std::string& cache, std::string& why) {
+        return Banner::DiscIcon(path, cache, why);
+    });
     font.InitLibrary();
     LoadSettings();
     ApplyTheme(light);
@@ -967,6 +973,7 @@ void App::Rescan() {
     library.insert(library.end(), installed.begin(), installed.end());
     Covers::Reset();
     made.clear();
+    made_under.clear();
     if (views.empty()) {
         LoadViews();
     }
@@ -2451,6 +2458,9 @@ static std::string OverlayRiskSeen(const Game& game) {
 }
 
 bool App::StartsLayered(const Game& game) const {
+    if (game.form == Game::Form::Plugin) {
+        return false; // (its own program starts it)
+    }
     if (game.Remote()) {
         return false; // (a file of a USB drive or a PC: read where it is)
     }
@@ -2517,8 +2527,14 @@ Request App::StartGame(Game& game) {
             Notice(p && !p->error.empty() ? p->error : "Its program isn't on the SD card: " + game.launcher, true);
             return {};
         }
+        std::string why;
+        const std::string options = Plugins::WriteOptions(*p, game, ReadSettings(game.Folder() + "/game.cfg"), why);
+        if (!why.empty()) {
+            Notice(why, true);
+            return {};
+        }
         Finish();
-        const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro));
+        const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro)) + options;
         return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args};
     }
     if (game.form == Game::Form::Installed) {
@@ -4018,7 +4034,7 @@ Request App::UpdateAsk(const Input& in) {
 
 void App::OpenSheet(int cat, bool on_start) {
     Game* game = Selected();
-    if (!game || game->id.empty()) {
+    if (!game || (game->id.empty() && game->form != Game::Form::Plugin)) {
         Notice("Unreadable game file", true);
         return;
     }
@@ -4194,6 +4210,47 @@ std::vector<App::Row> App::SheetRows() {
         return row;
     };
 
+    if (game->form == Game::Form::Plugin) {
+        // (a plugin's game: the options its plugin offers, written for its program as it starts; and its Start button)
+        const Plugins::Plugin* p = Plugins::Find(plugins, game->plugin);
+        if (p) {
+            std::string group;
+            for (std::size_t k = 0; k < p->options.size() && k < 100; ++k) {
+                const Plugins::Plugin::Option& o = p->options[k];
+                const std::string now = Plugins::OptionValue(o, game_cfg);
+                // (where it goes: the file of the game's options, or the program's arguments)
+                std::string where;
+                if (!o.section.empty()) {
+                    where = "[" + o.section + "] " + o.ini_key;
+                }
+                if (!o.argument.empty()) {
+                    where += (where.empty() ? "" : ", and ") + o.argument;
+                }
+                std::string help = o.help.empty() ? std::string{} : o.help + " ";
+                help += o.type == "text"     ? "A types it; nothing: "
+                        : o.type == "number" ? "Left and right change it, A types it (" + Plugins::OptionShown(o, std::to_string(static_cast<long long>(o.min))) + " to " +
+                                                   std::to_string(static_cast<long long>(o.max)) + "); "
+                                             : "";
+                help += "Program's own: what " + p->name + "'s program has for it. Another value is given to it for this game only (" +
+                        where + ").";
+                // (a group's heading: its first option's label says it)
+                const std::string in = o.group.empty() ? std::string{} : o.group;
+                std::string label = o.label;
+                if (!in.empty() && in != group) {
+                    label = in + ": " + label;
+                }
+                group = in;
+                add(kCatStart, kSheetPluginItem + static_cast<int>(k),
+                    {label, Plugins::OptionShown(o, now), help, o.type != "text"});
+            }
+        }
+        Row go{"START GAME", "", "", false};
+        go.primary = true;
+        go.help = p && !p->error.empty() ? p->error : "Starts it with " + game->launcher + ".";
+        add(kCatStart, kSheetGo, std::move(go));
+        add(kCatLibrary, kSheetPlace, {"Views and folders", "A", "Add or remove this game from custom views and folders."});
+        return rows;
+    }
     if (game->form == Game::Form::Installed) {
         // (a title installed on the console: it starts as itself, so only its mods and its saved data are to choose)
         const bool on = Value(game_cfg, "mods") != "off";
@@ -4501,6 +4558,46 @@ void App::ChangeSheet(int row, int dir, bool press) {
     }
     if (row >= kSheetKaiItem && row < kSheetKaiItem + 100) {
         SwitchPatch(true, row - kSheetKaiItem);
+        return;
+    }
+    if (row >= kSheetPluginItem && row < kSheetPluginItem + 100 && game->form == Game::Form::Plugin) {
+        // (a plugin's option: "Program's own", then each of its choices, round)
+        const Plugins::Plugin* p = Plugins::Find(plugins, game->plugin);
+        const std::size_t k = static_cast<std::size_t>(row - kSheetPluginItem);
+        if (!p || k >= p->options.size()) {
+            return;
+        }
+        const Plugins::Plugin::Option& o = p->options[k];
+        const std::string key = Plugins::OptionKey(o);
+        std::string now = Value(game_cfg, key.c_str());
+        if (press && (o.type == "text" || o.type == "number")) {
+            // (typed: nothing is the program's own again)
+            std::string typed;
+            if (!Platform::AskText(o.label, now, typed)) {
+                return;
+            }
+            if (o.type == "number" && !typed.empty()) {
+                char* end = nullptr;
+                const double v = std::strtod(typed.c_str(), &end);
+                if (end == typed.c_str() || v < o.min || v > o.max) {
+                    Notice(o.label + ": a number from " + std::to_string(static_cast<long long>(o.min)) + " to " +
+                               std::to_string(static_cast<long long>(o.max)),
+                           true);
+                    return;
+                }
+            }
+            now = typed;
+        } else if (o.type != "text") {
+            now = Plugins::OptionNext(o, now, dir < 0 ? -1 : 1);
+        } else {
+            return;
+        }
+        if (now.empty()) {
+            game_cfg.erase(key);
+        } else {
+            game_cfg[key] = now;
+        }
+        WriteGameCfg();
         return;
     }
     if (row >= kSheetCfgItem && row < kSheetCfgItem + kCfgCount) {
@@ -5782,6 +5879,7 @@ void App::ChangeSetting(int row, int dir, bool press) {
         light = !light;
         ApplyLook();
         made.clear();
+        made_under.clear();
         break;
     case kSetDownload:
         if (press) {
@@ -7034,16 +7132,22 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
         if (auto art = Covers::Get(game, budget)) {
             item.cover = &art->image;
             item.full_wrap = art->full_wrap;
+            if (game.form == Game::Form::Plugin) {
+                if (const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin)) {
+                    item.case_aspect = p->case_aspect; // (its cases' own shape: a Wii case's, a CD's...)
+                }
+            }
             held.push_back(std::move(art));
         }
     }
     LoadIcon(game, budget);
+    if (!item.cover && (game.icon_tried || game.id.empty())) {
+        item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
+    }
+    StepIcon(game);
     if (!game.icon.empty()) {
         item.icon = &game.icon;
         item.icon_size = game.icon_size;
-    }
-    if (!item.cover && (game.icon_tried || game.id.empty())) {
-        item.cover = MadeCover(game); // (a case of its own, from its icon and its name)
     }
     item.title = game.title;
     item.publisher = game.publisher;
@@ -7081,7 +7185,9 @@ Request App::ChooseGame(Game& game) {
     if (game.form == Game::Form::Movie) {
         return OpenPlayer(game);
     }
-    if ((!game.IsGame() && game.form != Game::Form::Installed) || !game.error.empty()) {
+    const Plugins::Plugin* plugged = game.form == Game::Form::Plugin ? Plugins::Find(plugins, game.plugin) : nullptr;
+    if ((!game.IsGame() && game.form != Game::Form::Installed && game.form != Game::Form::Plugin) || !game.error.empty() ||
+        (plugged && plugged->direct)) {
         return StartGame(game); // (a folder opened, a program started, a game that can't be: said)
     }
     const std::string screen = LaunchScreen(game);
@@ -7184,7 +7290,8 @@ Request App::UpdateLaunch(const Input& in) {
         }
         launch_at = time;
         Sound::Effect("move");
-        if (Game* now = Selected(); now && ((!now->IsGame() && now->form != Game::Form::Installed) || !now->error.empty())) {
+        if (Game* now = Selected(); now && ((!now->IsGame() && now->form != Game::Form::Installed && now->form != Game::Form::Plugin) ||
+                                            !now->error.empty())) {
             mode = Mode::Shelf; // (a folder, a program: not one of the games)
         }
         return {};
@@ -8094,14 +8201,14 @@ Request App::DoAction(const std::string& action) {
     } else if (action == "options" && game && game->form == Game::Form::Movie) {
         Notice(game->file + "   " + HumanSize(game->size));
     } else if (action == "options") {
-        if (game && (game->IsGame() || game->form == Game::Form::Installed)) {
+        if (game && (game->IsGame() || game->form == Game::Form::Installed || game->form == Game::Form::Plugin)) {
             OpenSheet();
         } else if (game) {
             OpenPlace(); // (a homebrew program or a folder: its views and folders)
         }
     } else if (action == "start_settings") {
         // the game's options on their Start page: how it starts, and its Start button
-        if (!game || !game->IsGame()) {
+        if (!game || (!game->IsGame() && game->form != Game::Form::Plugin)) {
             Notice("Start settings apply to games only");
         } else {
             OpenPrestart();
@@ -8862,7 +8969,8 @@ void App::ApplyLook() {
     g_shelf_reflections = st.reflection;
     g_shelf_floating = st.floating;
     g_pixelate = st.pixelate;
-    made.clear(); // (the covers made here take the theme's colours)
+    made.clear();
+    made_under.clear(); // (the covers made here take the theme's colours)
 }
 
 ShelfStyle App::NativeStyle() const {
@@ -9132,6 +9240,41 @@ void App::DrawStyles(Canvas& c) {
     DrawHints(c, {{"A", "Apply"}, {"< >", "In L / R"}, {"X", "Export copy"}, {"Y", "Reload"}, {"B", "Back"}});
 }
 
+void App::StepIcon(Game& game) {
+    if (!game.anim || game.anim->Frames() <= 0) {
+        return;
+    }
+    if (time != anim_time) {
+        anim_time = time;
+        anim_budget = 6; // (icons drawn again a frame, at most: each is drawn by the CPU)
+    }
+    const int frame = static_cast<int>(time * 30.0f) * 2; // (30 a second, of its 60)
+    if (frame == game.anim_frame || anim_budget <= 0) {
+        return;
+    }
+    --anim_budget;
+    game.anim->Draw(frame, game.icon, game.icon_size);
+    game.anim_frame = frame;
+    // (its case: the icon's square drawn again over what is under it)
+    const auto it = made.find(game.path);
+    const auto under = made_under.find(game.path);
+    if (it == made.end() || under == made_under.end() || game.icon.empty()) {
+        return;
+    }
+    constexpr int side = 256, top = 40;
+    Image& image = it->second;
+    const int left = (image.w - side) / 2;
+    Canvas canvas;
+    canvas.Resize(side, side);
+    std::copy(under->second.begin(), under->second.end(), canvas.Data());
+    canvas.BlitIcon(game.icon, game.icon_size, 0, 0, side);
+    for (int y = 0; y < side; ++y) {
+        std::copy(canvas.Data() + static_cast<std::size_t>(y) * side, canvas.Data() + static_cast<std::size_t>(y + 1) * side,
+                  image.px.begin() + static_cast<long>(static_cast<std::size_t>(top + y) * image.w + left));
+    }
+    image.gpu_stale = true;
+}
+
 const Image* App::MadeCover(Game& game) {
     if (const auto it = made.find(game.path); it != made.end()) {
         return &it->second;
@@ -9164,6 +9307,16 @@ const Image* App::MadeCover(Game& game) {
     const u32 base = MakeColor(static_cast<u8>(sum[0]), static_cast<u8>(sum[1]), static_cast<u8>(sum[2]));
     FillGradientV(canvas, 0, 0, W, H, MixColor(base, MakeColor(0, 0, 0), 0.30f), MixColor(base, MakeColor(0, 0, 0), 0.78f));
     constexpr int side = 256, top = 40;
+    if (game.anim && game.anim->Frames() > 0) {
+        // (an icon that moves: what is under it kept, for its next frames)
+        std::vector<u32>& under = made_under[game.path];
+        under.resize(static_cast<std::size_t>(side) * side);
+        for (int y = 0; y < side; ++y) {
+            std::copy(canvas.Data() + static_cast<std::size_t>(top + y) * W + (W - side) / 2,
+                      canvas.Data() + static_cast<std::size_t>(top + y) * W + (W - side) / 2 + side,
+                      under.begin() + static_cast<long>(static_cast<std::size_t>(y) * side));
+        }
+    }
     if (!game.icon.empty()) {
         canvas.BlitIcon(game.icon, game.icon_size, (W - side) / 2, top, side);
     } else {

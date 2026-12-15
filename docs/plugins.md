@@ -29,6 +29,12 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `arguments` | The program's arguments after its own path. Placeholders below. |
 | `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `none` (or not said): the file's name is its title. |
 | `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too), for Settings > Download covers. Only for games whose code was read. |
+| `case` | The shape of its games' cases on the shelf: `switch` (the menu's own), `wii`, `gamecube`, `dvd`, `cd`, `square`, or a width as a share of the height (`0.7`). When not said: `wii` with `covers = wii`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, with no Switch case's lid crease. |
+| `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's; `read = disc`), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc`, else `program`. |
+| `start` | `sheet` (when not said): A opens the game's Start page, with its options and START GAME, as for the menu's own games. `direct`: A starts it at once. |
+| `usb` | How the program names a USB drive's root (`ums0:`), for games the menu finds on one. Empty (when not said): the program can't read a USB drive. |
+| `pc` | The same for a PC's folders. Empty: the program can't read them. |
+| `description`, `author`, `version`, `url` | Shown in the menu about the plugin; nothing else. |
 
 Placeholders in `arguments`, as WiiFlow's:
 
@@ -48,11 +54,55 @@ name or title is given as `'`.
 A game's title is its disc's own when the header has one in plain letters, else its file's name with what comes from the
 first ` (` or ` [` on taken off and `_` as spaces (`Game_Name (USA) [v1].iso` is "Game Name").
 
+## Options
+
+A plugin can give its games options of the program's: the game's Start page (A, or Y on the shelf) lists them, each kept
+for that game only (in its folder, `/nx2-flow/plugins/<plugin>/<code or file>/game.cfg`) and given to the program as the
+game starts. Every option starts as **Program's own**: then nothing is given, and the program does as its own settings say.
+
+An option is a group of lines `option.<key>.<what> = ...`, `<key>` any name of letters, digits and `_`:
+
+| line | what it says |
+| --- | --- |
+| `option.<key>.label` | What it is called on the Start page. Needed. |
+| `option.<key>.type` | `choice` (when not said), `toggle`, `number` or `text`. |
+| `option.<key>.choices` | A choice's: `<shown>=<given> \| <shown>=<given> \| ...`. A toggle's: its off and on, `Off=False \| On=True` when not said. |
+| `option.<key>.min`, `.max`, `.step` | A number's: from, to, and by how much left and right change it (0, 100 and 1 when not said). A types one. |
+| `option.<key>.help` | Told under it. |
+| `option.<key>.group` | A heading: the first option of a group has it before its label. |
+| `option.<key>.ini` | `Section.Key`: written into `options_file` as `[Section]` `Key = <value>`. |
+| `option.<key>.argument` | Added to the program's arguments, `{value}` its value: `--fps {value}`. |
+| `option.<key>.default` | What it is when the game has nothing chosen. Not said: the program's own (nothing given). |
+
+An option needs `ini`, `argument`, or both; one with neither is skipped. The options are listed in the order of the file.
+
+| key | what it says |
+| --- | --- |
+| `options_file` | Where a game's `ini` options are written just before it starts: a path of the card, with `{id}` and `{name}` as in `arguments` (`/nx2-flow/plugins/dolphin/{id}.ini`). |
+| `options_base` | A file of the program's own copied into `options_file` first, when it is there: its own settings for the game are kept, the options chosen go over them. |
+| `options_arguments` | Arguments added when `options_file` was written: `{options}` is that file (`--game-config "{options}"`). |
+
+The short form of a choice written to the file is one line, `optionN = <label> | <Section.Key> | <shown>=<given> | ...`
+(`option1`, `option2`...), listed before the long ones.
+
+What a plugin's options can be depends on its program: one that reads a settings file for a game (`ini`), one that takes
+its settings in arguments (`argument`), or both. Nothing is given that the plugin doesn't say.
+
+## Icons
+
+A game with no cover shows an icon: with `icon = banner`, its disc's banner, the menu's own reading of the disc's
+`opening.bnr`. A Wii disc's is its channel's icon, moving as the Wii's menu shows it (its layout and its animation, BRLYT
+and BRLAN, drawn by the menu); a GameCube disc's is its 96 by 32 banner. It is read once and kept in the game's folder
+(`banner.cache`), so the disc isn't read again.
+
+Read from: a GameCube disc's ISO or GCM, and RVZ (zstd or none) and WIA (none) of either console. A Wii disc's ISO, WBFS
+and CISO keep its files encrypted, and the key isn't the menu's to have: those show the program's icon.
+
 ## Covers
 
 A plugin's game with a code uses the same folder as the rest: `/nx2-flow/covers/<code>.png` (or `.jpg`) for the front,
 `/nx2-flow/covers/full/<code>.png` for the whole case. With `covers = wii`, Settings > Download covers fetches them from
-`art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`. A game with no cover shows its program's icon.
+`art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`. A game with no cover shows its icon (above).
 
 ## Views
 
@@ -108,6 +158,6 @@ goes to its launcher; its "Exit" (B) then comes back to nx2-flow, in the view th
 
 ## Not yet
 
-- Games on a USB drive or a PC (Settings > Games from): only the SD card's folders are listed. dolphin-nx reads USB drives
-  itself (`ums0:/...` in its settings), which the menu skips.
-- Per-game options (the Y menu) don't apply to a plugin's game; saves, mods and settings are the program's.
+- Games on a USB drive or a PC (Settings > Games from): only the SD card's folders are listed. dolphin-nx's Switch 2 build
+  (`dolphin-nx2.nro`) has no USB drives at all: its own code says kaiHEN's USB host service never answers there.
+- Saves and mods are the program's own; the menu gives a game only the options its plugin says.

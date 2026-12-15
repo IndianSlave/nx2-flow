@@ -456,7 +456,13 @@ struct ShelfItem {
     std::string_view publisher;
     std::string_view badge;             // File type and the like.
     std::vector<std::string> back_text; // Shown on the back when there is no artwork for it.
+    // (another console's case: its width as a share of its height, 0 for this console's; drawn as wide as this console's,
+    // shorter, standing on the same floor, with no lid crease)
+    float case_aspect{};
 };
+
+/// A Wii or GameCube case: 135 mm by 191.
+constexpr float kDiscCaseAspect = 0.707f;
 
 /// A game case of this console is taller than wide: 104 mm by 169.
 constexpr float kCaseAspect = 0.615f;
@@ -587,6 +593,7 @@ struct BoxFace {
     float v0{}, v1{1};  // ...and down it.
     u32 plastic{};      // The case itself, where no print covers it.
     float radius{0.024f}; // Its corners' roundness, in case heights.
+    bool hinge{true};   // This console's case: the lid's crease and its hinge beside the spine.
 };
 
 /// The small things that make a case a case rather than a painted block. Returns false for
@@ -617,9 +624,9 @@ inline bool CaseDetail(const BoxFace& f, float s, float t, bool& plastic, float&
             dark = (y < rim ? rim - y : y > f.h - rim ? y - (f.h - rim) : rim - from_open) < 0.004f
                        ? 0.22f
                        : 0.0f;
-        } else if (from_spine > 0.030f && from_spine < 0.036f) {
+        } else if (f.hinge && from_spine > 0.030f && from_spine < 0.036f) {
             dark = 0.20f; // The crease where the lid folds.
-        } else if (from_spine < 0.030f) {
+        } else if (f.hinge && from_spine < 0.030f) {
             dark = 0.06f; // The hinge is a touch duller than the lid.
         }
         break;
@@ -775,8 +782,17 @@ inline void DrawTextBack(Canvas& c, Font& font, const ShelfItem& item, int x, in
 /// spine in its own colours and the text back once it is square on. A game with no cover
 /// wears its icon on the front. With `mirror_floor` at or above zero the case is drawn as
 /// its own reflection in a floor at that height.
-inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPose& pose,
+inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPose& pose_in,
                        u32 shade_to, bool smooth, float mirror_floor = -1.0f) {
+    BoxPose pose = pose_in;
+    if (item.case_aspect > 0.0f && !pose.plain && pose.aspect > 0.0f) {
+        // (another console's case: as wide as this one's, so its neighbours don't move; shorter, on the same floor)
+        const float h = pose.h * pose.aspect / item.case_aspect;
+        pose.cy += (pose.h - h) / 2 * std::cos(pose.roll);
+        pose.depth *= pose.h / h;
+        pose.h = h;
+        pose.aspect = item.case_aspect;
+    }
     static Image icon_face;
     const Image* art = item.cover != nullptr && !item.cover->Empty() ? item.cover : nullptr;
     bool wrap = art != nullptr && item.full_wrap;
@@ -905,6 +921,7 @@ inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPo
         v[2].v = v[3].v = 1.0f;
         BoxFace info;
         info.kind = pose.plain ? 6 : face.kind;
+        info.hinge = item.case_aspect <= 0.0f;
         info.w = face.kind == 2 || face.kind == 3 ? pose.depth : pose.aspect;
         info.h = face.kind >= 4 ? pose.depth : 1.0f;
         info.u0 = u0;
