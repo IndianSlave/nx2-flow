@@ -1601,6 +1601,148 @@ std::shared_ptr<Flow::AnimatedIcon> DiscIcon(const std::string& card_path, const
     return nullptr;
 }
 
+namespace {
+// A banner's sound, read: BNS (the Wii's own: the DSP's ADPCM, one or two channels), or 16-bit PCM in a WAV or an AIFF.
+bool DecodeBns(const Bytes& b, std::vector<std::int16_t>& stereo, int& rate, long long& loop_from, std::string& why) {
+    const std::size_t size = b.size();
+    if (size < 0x20 || std::memcmp(b.data(), "BNS ", 4) != 0) {
+        why = "its sound isn't BNS";
+        return false;
+    }
+    const u32 info = Be32(b.data() + 0x10), data = Be32(b.data() + 0x18);
+    if (static_cast<u64>(info) + 8 + 0x20 > size || static_cast<u64>(data) + 8 > size || std::memcmp(b.data() + info, "INFO", 4) != 0 ||
+        std::memcmp(b.data() + data, "DATA", 4) != 0) {
+        why = "its sound is damaged";
+        return false;
+    }
+    const u8* in = b.data() + info + 8;
+    const std::size_t in_size = size - info - 8;
+    const u8* pcm = b.data() + data + 8;
+    const std::size_t pcm_size = std::min<std::size_t>(Be32(b.data() + data + 4) > 8 ? Be32(b.data() + data + 4) - 8 : 0, size - data - 8);
+    const int codec = in[0], loops = in[1], channels = in[2];
+    rate = (in[4] << 8) | in[5];
+    const u32 loop_start = Be32(in + 8), samples = Be32(in + 12), list = Be32(in + 16);
+    if (codec != 0 || channels < 1 || channels > 2 || rate < 8000 || rate > 96000 || samples == 0 || samples > 60u * 96000u) {
+        why = "its sound is of a kind not read";
+        return false;
+    }
+    std::vector<std::int16_t> ch[2];
+    for (int c = 0; c < channels; ++c) {
+        if (static_cast<u64>(list) + 4u * c + 4 > in_size) {
+            why = "its sound is damaged";
+            return false;
+        }
+        const u32 at = Be32(in + list + 4 * c);
+        if (static_cast<u64>(at) + 8 > in_size) {
+            why = "its sound is damaged";
+            return false;
+        }
+        const u32 from = Be32(in + at), coefs_at = Be32(in + at + 4);
+        if (static_cast<u64>(coefs_at) + 0x2E > in_size) {
+            why = "its sound is damaged";
+            return false;
+        }
+        std::int16_t coef[16];
+        for (int k = 0; k < 16; ++k) {
+            coef[k] = static_cast<std::int16_t>(Be16(in + coefs_at + 2 * k));
+        }
+        int h1 = static_cast<std::int16_t>(Be16(in + coefs_at + 0x24)), h2 = static_cast<std::int16_t>(Be16(in + coefs_at + 0x26));
+        std::vector<std::int16_t>& out = ch[c];
+        out.reserve(samples);
+        for (std::size_t frame = from; out.size() < samples && frame + 8 <= pcm_size; frame += 8) {
+            const u8 ps = pcm[frame];
+            const int c1 = coef[((ps >> 4) & 7) * 2], c2 = coef[((ps >> 4) & 7) * 2 + 1], scale = 1 << (ps & 0xF);
+            for (int n = 0; n < 14 && out.size() < samples; ++n) {
+                const u8 byte = pcm[frame + 1 + n / 2];
+                int nib = n & 1 ? byte & 0xF : byte >> 4;
+                nib = nib >= 8 ? nib - 16 : nib;
+                const int s = std::clamp(((nib * scale) * 2048 + 1024 + c1 * h1 + c2 * h2) >> 11, -32768, 32767);
+                h2 = h1, h1 = s;
+                out.push_back(static_cast<std::int16_t>(s));
+            }
+        }
+    }
+    const std::size_t n = channels == 2 ? std::min(ch[0].size(), ch[1].size()) : ch[0].size();
+    if (n == 0) {
+        why = "its sound is empty";
+        return false;
+    }
+    stereo.resize(n * 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        stereo[i * 2] = ch[0][i];
+        stereo[i * 2 + 1] = ch[channels == 2 ? 1 : 0][i];
+    }
+    loop_from = loops && loop_start < n ? static_cast<long long>(loop_start) : -1;
+    return true;
+}
+
+bool DecodeWav(const Bytes& b, std::vector<std::int16_t>& stereo, int& rate, long long& loop_from, std::string& why) {
+    const bool aiff = b.size() >= 12 && std::memcmp(b.data(), "FORM", 4) == 0 && std::memcmp(b.data() + 8, "AIFF", 4) == 0;
+    if (!aiff && (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) != 0 || std::memcmp(b.data() + 8, "WAVE", 4) != 0)) {
+        why = "its sound is of a kind not read";
+        return false;
+    }
+    const auto le32 = [&](std::size_t at) { return static_cast<u32>(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | static_cast<u32>(b[at + 3]) << 24); };
+    const auto le16 = [&](std::size_t at) { return static_cast<u32>(b[at] | b[at + 1] << 8); };
+    int channels = 0, bits = 0;
+    const u8* samples = nullptr;
+    std::size_t count = 0;
+    for (std::size_t at = 12; at + 8 <= b.size();) {
+        const u32 len = aiff ? Be32(b.data() + at + 4) : le32(at + 4);
+        const std::size_t body = at + 8;
+        if (static_cast<u64>(body) + len > b.size()) {
+            break;
+        }
+        if (!aiff && std::memcmp(b.data() + at, "fmt ", 4) == 0 && len >= 16) {
+            if (le16(body) != 1) {
+                why = "its sound is a WAV of a kind not read";
+                return false;
+            }
+            channels = static_cast<int>(le16(body + 2)), rate = static_cast<int>(le32(body + 4)), bits = static_cast<int>(le16(body + 14));
+        } else if (!aiff && std::memcmp(b.data() + at, "data", 4) == 0) {
+            samples = b.data() + body, count = len;
+        } else if (aiff && std::memcmp(b.data() + at, "COMM", 4) == 0 && len >= 18) {
+            channels = Be16(b.data() + body), bits = Be16(b.data() + body + 6);
+            // (its rate: an 80-bit float, of which the exponent and the top of the mantissa are enough)
+            const int exp = (Be16(b.data() + body + 8) & 0x7FFF) - 16383;
+            const u32 mant = Be32(b.data() + body + 10);
+            rate = exp >= 0 && exp < 32 ? static_cast<int>(mant >> (31 - exp)) : 0;
+        } else if (aiff && std::memcmp(b.data() + at, "SSND", 4) == 0 && len >= 8) {
+            samples = b.data() + body + 8 + Be32(b.data() + body), count = len - 8;
+        }
+        at = body + len + (len & 1);
+    }
+    if (!samples || bits != 16 || channels < 1 || channels > 2 || rate < 8000 || rate > 96000) {
+        why = "its sound is of a kind not read";
+        return false;
+    }
+    const std::size_t n = std::min<std::size_t>(count / (2 * channels), 60u * 96000u);
+    stereo.resize(n * 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (int c = 0; c < 2; ++c) {
+            const std::size_t at = (i * channels + (channels == 2 ? c : 0)) * 2;
+            stereo[i * 2 + c] = static_cast<std::int16_t>(aiff ? (samples[at] << 8 | samples[at + 1]) : (samples[at] | samples[at + 1] << 8));
+        }
+    }
+    loop_from = -1;
+    return n > 0;
+}
+} // namespace
+
+bool DiscSound(const std::string& card_path, const std::string& cache, std::vector<std::int16_t>& stereo, int& rate,
+               long long& loop_from, std::string& why) {
+    Kept k = ReadKept(card_path, cache);
+    if (k.tag != "WIIB" || k.sound.size() < 16) {
+        why = k.tag == "WIIB" ? "its banner has no sound" : std::string(k.why.begin(), k.why.end());
+        return false;
+    }
+    const Bytes body = Unwrap(k.sound);
+    if (body.size() >= 4 && std::memcmp(body.data(), "BNS ", 4) == 0) {
+        return DecodeBns(body, stereo, rate, loop_from, why);
+    }
+    return DecodeWav(body, stereo, rate, loop_from, why);
+}
+
 std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why) {
     Kept k = ReadKept(card_path, cache);
     if (k.tag == "WIIB" && !k.banner.empty()) {

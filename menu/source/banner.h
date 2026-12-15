@@ -57,4 +57,10 @@ struct Moving {
 /// Null and `why` when it has none (a GameCube disc has its icon only).
 std::shared_ptr<Moving> DiscBanner(const std::string& card_path, const std::string& cache, int width, std::string& why);
 
+/// A Wii disc's banner sound (its meta/sound.bin: BNS, the DSP's ADPCM; or a WAV or AIFF), as the Wii's menu plays it with the
+/// banner: stereo 16-bit frames at `rate`, from `loop_from` again at its end (a frame; -1: once). False, and `why`, when it
+/// has none. `cache` as DiscIcon's.
+bool DiscSound(const std::string& card_path, const std::string& cache, std::vector<std::int16_t>& stereo, int& rate,
+               long long& loop_from, std::string& why);
+
 } // namespace Banner

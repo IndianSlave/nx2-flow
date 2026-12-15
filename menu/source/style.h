@@ -72,6 +72,10 @@ struct StyleLaunch {
     bool info{true};               // (the game's name and facts)
     bool gear{true};               // (a button for its options)
     std::string sound{"start"};    // (an effect played as the intro begins)
+    // (a game's moving banner, a Wii disc's or a 3DS game's, on the zoom screen: "beside", over the facts beside its case, as
+    // WiiFlow; "none". And its sound, there and on the banner screen)
+    std::string banner{"beside"};
+    bool banner_sound{true};
     // (the picture of the game shown, loaded when the game changes)
     std::string shown_for;
     std::vector<Image> frames;

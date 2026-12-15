@@ -710,6 +710,8 @@ private:
     SwitchFrontend::Ui::Image launch_banner_soft;
     int launch_banner_soft_frame{-1};
     std::string launch_banner_for;
+    std::string jingle_for; // (the game whose banner's sound plays now; empty: none)
+    void UpdateJingle();
     /// The banner of the game, when it has one (null else); read once a game.
     Banner::Moving* LaunchBanner(const Game& game);
     /// Its frame now inside x0..x1, y0..y1 (as wide as it fits, in the middle), drawn only inside them.

@@ -388,12 +388,38 @@ std::size_t g_movie_read{}, g_movie_count{};
 std::atomic<std::uint64_t> g_movie_played{0};
 std::atomic<bool> g_movie_paused{false};
 
+// (a banner's sound: one at a time, looped from its loop's frame, or once)
+struct JingleNow {
+    std::shared_ptr<const Pcm> pcm;
+    std::size_t at{};
+    long long loop_from{-1};
+    float volume{1.0f};
+};
+JingleNow g_jingle;
+
 [[maybe_unused]] void Mix(int16_t* out, int frames) {
     std::vector<float> acc(static_cast<std::size_t>(frames) * 2, 0.0f);
     std::shared_ptr<Stream> music;
     float music_level = 0.0f;
     {
         std::lock_guard lock{g_mutex};
+        if (g_jingle.pcm) {
+            const Pcm& p = *g_jingle.pcm;
+            const std::size_t n = p.size() / 2;
+            const float vol = g_jingle.volume * std::max(g_effects, 0.5f);
+            for (int i = 0; i < frames; ++i) {
+                if (g_jingle.at >= n) {
+                    if (g_jingle.loop_from < 0 || static_cast<std::size_t>(g_jingle.loop_from) >= n) {
+                        g_jingle.pcm.reset();
+                        break;
+                    }
+                    g_jingle.at = static_cast<std::size_t>(g_jingle.loop_from);
+                }
+                acc[i * 2] += p[g_jingle.at * 2] * vol;
+                acc[i * 2 + 1] += p[g_jingle.at * 2 + 1] * vol;
+                ++g_jingle.at;
+            }
+        }
         for (Voice& v : g_voices) {
             const Pcm& p = *v.pcm;
             const float vol = v.volume * g_effects;
@@ -405,7 +431,7 @@ std::atomic<bool> g_movie_paused{false};
         g_voices.erase(std::remove_if(g_voices.begin(), g_voices.end(), [](const Voice& v) { return v.at * 2 >= v.pcm->size(); }),
                        g_voices.end());
         music = g_music;
-        music_level = g_music_level;
+        music_level = g_music_level * (g_jingle.pcm ? 0.2f : 1.0f); // (a banner's sound over the music)
     }
     if (music && music_level > 0.0f) {
         // (read and made off the lock: only this thread moves a stream on)
@@ -571,6 +597,33 @@ std::uint64_t MoviePlayed() {
 
 void MoviePause(bool paused) {
     g_movie_paused = paused;
+}
+
+void Jingle(const std::int16_t* frames, std::size_t count, int rate, long long loop_from, float volume) {
+    if (!frames || count == 0 || rate <= 0) {
+        StopJingle();
+        return;
+    }
+    // (to the output's rate, linearly: a banner's sound is a few seconds at 32000 Hz or so)
+    const double step = static_cast<double>(rate) / g_rate;
+    const std::size_t most = std::min<std::size_t>(static_cast<std::size_t>(count / step), static_cast<std::size_t>(g_rate) * 60);
+    Pcm out(most * 2);
+    for (std::size_t i = 0; i < most; ++i) {
+        const double at = i * step;
+        const std::size_t a = std::min(static_cast<std::size_t>(at), count - 1), b = std::min(a + 1, count - 1);
+        const float t = static_cast<float>(at - static_cast<double>(a));
+        for (int c = 0; c < 2; ++c) {
+            out[i * 2 + c] = static_cast<int16_t>(frames[a * 2 + c] * (1.0f - t) + frames[b * 2 + c] * t);
+        }
+    }
+    auto pcm = std::make_shared<const Pcm>(std::move(out));
+    std::lock_guard lock{g_mutex};
+    g_jingle = {pcm, 0, loop_from < 0 ? -1 : static_cast<long long>(loop_from / step), std::clamp(volume, 0.0f, 1.0f)};
+}
+
+void StopJingle() {
+    std::lock_guard lock{g_mutex};
+    g_jingle = {};
 }
 
 void Effect(const std::string& name) {

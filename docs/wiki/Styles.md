@@ -447,6 +447,8 @@ What the style shows once a game is chosen, before it starts. `"launch"` is an o
 | `launch.info` | bool | `true` | the game's name and facts |
 | `launch.gear` | bool | `true` | the options button (Y does the same) |
 | `launch.sound` | string | `"start"` | the effect played as the intro begins |
+| `launch.banner` | string | `"beside"` | a game's moving banner (a Wii disc's; a 3DS game's) on the zoom screen: `"beside"` puts it at the top of the card beside the case, over the name and facts, as WiiFlow does; `"none"` leaves it out. On the banner screen (`"screen": "banner"`) it is always the game's picture |
+| `launch.bannerSound` | bool | `true` | the banner's own sound (a Wii disc's sound.bin, a 3DS game's jingle) while it is shown, on the banner screen and beside the case; the style's music is quieter meanwhile |
 
 B on the banner goes back to the shelf; B during an intro stops it. After the intro comes the menu's own confirmation, as
 before. One game can skip all of this: its options, Troubleshooting, **Launch screen: Skipped**.

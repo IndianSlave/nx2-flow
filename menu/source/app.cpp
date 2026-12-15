@@ -2015,6 +2015,7 @@ Request App::Update(const Input& in, float dt) {
         ~Watch() {
             if (--app.update_depth == 0) {
                 app.SoundsFor(before, in);
+                app.UpdateJingle();
             }
         }
     } watch{*this, in, update_depth == 0 ? SoundNow() : SoundState{}};
@@ -7744,6 +7745,36 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
     DrawFitted(c, launch_banner_soft, bx, by, bx + w, by + h, alpha, false);
 }
 
+// A banner's sound, while its banner is shown: on the banner screen, or beside its case on the zoom screen.
+void App::UpdateJingle() {
+    std::string want;
+    const Game* game = Selected();
+    if (game && !styles.empty() && CurStyle().launch.banner_sound && launch_banner && launch_banner_for == game->path) {
+        const bool banner_screen = mode == Mode::Launch && !launch_intro;
+        const bool beside = (mode == Mode::Zoom || (mode == Mode::Sheet && zoom > 0.0f)) && CurStyle().launch.banner == "beside";
+        if (banner_screen || beside) {
+            want = game->path;
+        }
+    }
+    if (want == jingle_for) {
+        return;
+    }
+    jingle_for = want;
+    if (want.empty()) {
+        Sound::StopJingle();
+        return;
+    }
+    std::vector<std::int16_t> pcm;
+    int rate = 0;
+    long long loop_from = -1;
+    std::string why;
+    if (Banner::DiscSound(game->path, game->Folder(), pcm, rate, loop_from, why)) {
+        Sound::Jingle(pcm.data(), pcm.size() / 2, rate, loop_from, 1.0f);
+    } else {
+        Sound::StopJingle();
+    }
+}
+
 void App::OpenLaunch() {
     launch_intro = false;
     launch_from_banner = true;
@@ -8150,6 +8181,7 @@ void App::OpenZoom() {
     }
     const bool mods_off = Value(ReadSettings(game->Folder() + "/game.cfg"), "mods") == "off";
     zoom_mods = std::string{mods_off ? "Off" : "On"} + (on.empty() ? ", no patches on" : "; patches: " + on);
+    launch_at = time; // (its banner, beside it: from its start)
     mode = Mode::Zoom;
 }
 
@@ -8205,6 +8237,35 @@ Request App::ZoomAt(int x, int y) {
     return {};
 }
 
+namespace {
+// A rectangle with round corners, by the GPU: in its order with the rest it draws (a canvas's is over all of it).
+void GpuRoundRect(GpuSink& gpu, float x, float y, float w, float h, float r, u32 color) {
+    r = std::min({r, w / 2, h / 2});
+    std::vector<float> xy;
+    const auto tri = [&](float ax, float ay, float bx, float by, float cx, float cy) {
+        xy.insert(xy.end(), {ax, ay, bx, by, cx, cy});
+    };
+    const auto rect = [&](float x0, float y0, float x1, float y1) {
+        tri(x0, y0, x1, y0, x0, y1);
+        tri(x1, y0, x1, y1, x0, y1);
+    };
+    rect(x + r, y, x + w - r, y + h);
+    rect(x, y + r, x + r, y + h - r);
+    rect(x + w - r, y + r, x + w, y + h - r);
+    constexpr int kSteps = 6;
+    const float corners[4][3] = {{x + r, y + r, 3.14159265f}, {x + w - r, y + r, 4.71238898f}, {x + w - r, y + h - r, 0.0f},
+                                 {x + r, y + h - r, 1.57079633f}};
+    for (const auto& k : corners) {
+        for (int s = 0; s < kSteps; ++s) {
+            const float a0 = k[2] + 1.57079633f * s / kSteps, a1 = k[2] + 1.57079633f * (s + 1) / kSteps;
+            tri(k[0], k[1], k[0] + r * std::cos(a0), k[1] + r * std::sin(a0), k[0] + r * std::cos(a1), k[1] + r * std::sin(a1));
+        }
+    }
+    std::vector<u32> colors(xy.size() / 2, color);
+    gpu.Triangles(xy.data(), colors.data(), static_cast<int>(colors.size()));
+}
+} // namespace
+
 void App::DrawZoom(Canvas& c) {
     Game* game = Selected();
     if (!game) {
@@ -8214,7 +8275,15 @@ void App::DrawZoom(Canvas& c) {
     const float t = zoom * zoom * (3.0f - 2.0f * zoom);
     const bool own = mode == Mode::Zoom; // (else under the game's options, opened from here)
     const u8 dim = static_cast<u8>(0xD8 * t);
-    c.FillRect(0, 0, W, H, g_theme_light ? MakeColor(0xF2, 0xF2, 0xF2, dim) : MakeColor(0x10, 0x11, 0x13, dim));
+    // (with the GPU: the dimming, the case and the card drawn by it, in order, so the banner can go over the card; the CPU's
+    // drawing of a case this large was what kept this screen under 30 frames a second)
+    GpuSink* gpu = GpuFor(c);
+    const u32 dim_color = g_theme_light ? MakeColor(0xF2, 0xF2, 0xF2, dim) : MakeColor(0x10, 0x11, 0x13, dim);
+    if (gpu) {
+        gpu->Gradient(0, 0, W, H, dim_color, dim_color);
+    } else {
+        c.FillRect(0, 0, W, H, dim_color);
+    }
 
     // the case: from its place on the shelf to the left of the screen, large, turning a little to and fro
     float x0 = zoom_x0, y0 = zoom_y0, x1 = zoom_x1, y1 = zoom_y1;
@@ -8236,9 +8305,11 @@ void App::DrawZoom(Canvas& c) {
     std::vector<std::shared_ptr<const Covers::Art>> held;
     const ShelfItem item = ItemFor(*game, budget, held);
     {
-        // (drawn on the canvas, over the shelf whatever drew it: the GPU's drawing is under the canvas)
+        // (by the GPU when there is one, after the dimming; else on the canvas)
         const Canvas* gpu_canvas = g_gpu_canvas;
-        g_gpu_canvas = nullptr;
+        if (!gpu) {
+            g_gpu_canvas = nullptr;
+        }
         if (g_shelf_cases) {
             DrawCase3D(c, font, item, pose, kColShelfTop, true);
         } else {
@@ -8270,11 +8341,31 @@ void App::DrawZoom(Canvas& c) {
     // beside it: what it is, how it starts, and the two buttons
     const int px = static_cast<int>(W * 0.30f + big * kCaseAspect / 2 + 70 + (1.0f - t) * 140), pw = W - 60 - px;
     // (on a card of its own, so the shelf behind doesn't show through the text)
-    c.FillRoundRect(px - 36, 96, W - 36 - (px - 36), H - 96 - 100, 18, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    if (gpu) {
+        GpuRoundRect(*gpu, static_cast<float>(px - 36), 96.0f, static_cast<float>(W - 36 - (px - 36)), static_cast<float>(H - 96 - 100),
+                     18.0f, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    } else {
+        c.FillRoundRect(px - 36, 96, W - 36 - (px - 36), H - 96 - 100, 18, WithAlpha(kColBg, static_cast<u8>(0xF4 * t)));
+    }
     int ty = 150;
+    // (its moving banner, a Wii disc's, at the top of the card, as WiiFlow shows it beside the case: the style says)
+    const bool banner = !styles.empty() && CurStyle().launch.banner == "beside" && LaunchBanner(*game) != nullptr;
+    if (banner) {
+        const int bw = std::min(pw + 24, 400), bh = bw * 9 / 16;
+        const int bx = px - 12 + (pw + 24 - bw) / 2;
+        if (gpu) {
+            GpuRoundRect(*gpu, static_cast<float>(bx - 4), 108.0f, static_cast<float>(bw + 8), static_cast<float>(bh + 8), 12.0f,
+                         WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t)));
+        } else {
+            c.FillRoundRect(bx - 4, 112 - 4, bw + 8, bh + 8, 12, WithAlpha(0xFF000000u, static_cast<u8>(0x60 * t)));
+        }
+        DrawLaunchBanner(c, bx, 112, bx + bw, 112 + bh, t);
+        ty = 112 + bh + 44;
+    }
     std::vector<std::string> lines = WrapLines(font, game->title, 32, pw);
-    if (lines.size() > 3) {
-        lines.resize(3);
+    const std::size_t most_lines = banner ? 2 : 3;
+    if (lines.size() > most_lines) {
+        lines.resize(most_lines);
         lines.back() = font.Truncate(lines.back() + "...", 32, pw);
     }
     for (const std::string& line : lines) {
@@ -8295,26 +8386,37 @@ void App::DrawZoom(Canvas& c) {
     }
     ty += 18;
     const bool layered = StartsLayered(*game);
-    const std::pair<const char*, std::string> facts[] = {
-        {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
-        {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
-        {"Mods", zoom_mods},
-        {"Size", HumanSize(game->size)},
-    };
+    std::vector<std::pair<const char*, std::string>> facts;
+    if (game->form == Game::Form::Plugin) {
+        // (a plugin's game: the program that starts it, and its file)
+        const Plugins::Plugin* p = Plugins::Find(plugins, game->plugin);
+        facts.push_back({"Starts with", p ? p->name : game->plugin});
+        facts.push_back({"Size", HumanSize(game->size)});
+    } else {
+        facts = {
+            {"Starts with", layered ? (lfs.usable ? "kaiHEN LayeredFS" : "Game loader (LayeredFS unavailable)") : "Game loader"},
+            {"Save slot", game->slot.empty() ? std::string{"default"} : game->slot},
+            {"Mods", zoom_mods},
+            {"Size", HumanSize(game->size)},
+        };
+    }
+    const int facts_top = ty;
     for (const auto& [label, value] : facts) {
         font.Draw(c, px, ty, label, 16, kColTextDim);
-        font.Draw(c, px + 130, ty, font.Truncate(value, 17, pw - 130), 17, kColText);
+        font.Draw(c, px + 130, ty, font.Truncate(value, 17, pw - 130 - (banner ? 300 : 0)), 17, kColText);
         ty += 28;
     }
 
-    const int by = std::max(ty + 90, static_cast<int>(H * 0.70f)), radius = 50;
+    // (under the facts; with the banner over them, at their right, so that the card holds it all)
+    const int radius = banner ? 42 : 50;
+    const int by = banner ? facts_top + 24 : std::max(ty + 90, static_cast<int>(H * 0.70f));
     const struct {
         Icon icon;
         const char* label;
         const char* action;
     } buttons[] = {{Icon::Play, "Start", "zoom_start"}, {Icon::Gear, "Options", "zoom_options"}};
     for (int k = 0; k < 2; ++k) {
-        const int bx = px + radius + 10 + k * 190;
+        const int bx = banner ? px + pw - radius - 6 - (1 - k) * 140 : px + radius + 10 + k * 190;
         const bool lit = own && zoom_focus == k;
         if (lit) {
             FillDisc(c, static_cast<float>(bx), static_cast<float>(by), radius + 7.0f, kColAccent);

@@ -833,6 +833,11 @@ bool ParseStyle(const std::string& text, Style& out) {
             L.start_label = l.Str("startLabel", L.start_label);
             L.back_label = l.Str("backLabel", L.back_label);
             L.arrows = l.Bool("arrows", true);
+            L.banner = l.Str("banner", L.banner);
+            if (L.banner != "beside" && L.banner != "none") {
+                L.banner = "beside";
+            }
+            L.banner_sound = l.Bool("bannerSound", L.banner_sound);
             L.info = l.Bool("info", true);
             L.gear = l.Bool("gear", true);
             L.sound = l.Str("sound", "start");
