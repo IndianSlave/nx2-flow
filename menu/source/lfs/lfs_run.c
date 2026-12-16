@@ -1077,6 +1077,84 @@ static int rom32_in(const char *at, const char *saves) {
 }
 #endif
 
+// The 32-bit overlay module built into the menu (loader/ovl32, menu/source/ovl32_nso.S), put in a 32-bit game's code with the game's
+// overlay options written into its settings block (after its mark OVL32CFG: version, size, counter, limit, boost, on, the buttons),
+// in the highest subsdk slot the game has a stub for, that stub set aside as <slot>.stub.nx2, which Put back undoes (stand_in_out).
+// On both consoles; the 32-bit module that serves the files and saves (rom32) is apart from it. 1 when it is in
+extern const unsigned char kOvl32Nso[], kOvl32NsoEnd[];
+static int ovl32_in(const char *at) {
+    const size_t size = (size_t)(kOvl32NsoEnd - kOvl32Nso);
+    size_t block = 0;
+    for (size_t k = 0; k + 96 <= size && !block; k += 4)
+        if (!memcmp(kOvl32Nso + k, "OVL32CFG", 8)) block = k;
+    if (!block) {
+        say("the overlay module built in has no settings block: not put in\n");
+        return 0;
+    }
+    char stub[300], aside[320], slot[300];
+    // (one put in by an earlier start that wasn't put back (Switch 1's prepared games stay in place): written again in its own slot,
+    // never a second one beside it. Told by the settings mark at its place)
+    int k = 9, again = 0;
+    for (; k >= 0 && !again; k--) {
+        snprintf(stub, sizeof stub, "%s/exefs/subsdk%d.stub", at, k), snprintf(slot, sizeof slot, "%s/exefs/subsdk%d", at, k);
+        snprintf(aside, sizeof aside, "%s.nx2", stub);
+        FILE *old = exists(aside) ? fopen(slot, "rb") : NULL;
+        char mark[8] = {0};
+        if (old) again = !fseek(old, (long)block, SEEK_SET) && fread(mark, 1, 8, old) == 8 && !memcmp(mark, "OVL32CFG", 8), fclose(old);
+    }
+    if (again) k++;
+    else
+        for (k = 9; k >= 0; k--) {
+            snprintf(stub, sizeof stub, "%s/exefs/subsdk%d.stub", at, k), snprintf(slot, sizeof slot, "%s/exefs/subsdk%d", at, k);
+            if (exists(stub) && !exists(slot)) break;
+        }
+    if (k < 0) {
+        say("the overlay module: the game has every subsdk slot, none is free for it: not put in\n");
+        return 0;
+    }
+    unsigned char cfg[96];
+    memcpy(cfg, kOvl32Nso + block, sizeof cfg);
+    const u32 fields[4] = {G->ovl_counter ? 1u : 0u, (u32)G->ovl_limit, G->ovl_boost ? 1u : 0u, 1u};
+    memcpy(cfg + 16, fields, sizeof fields);
+    if (G->ovl_keys && strlen(G->ovl_keys) < 64) memset(cfg + 32, 0, 64), memcpy(cfg + 32, G->ovl_keys, strlen(G->ovl_keys));
+    snprintf(aside, sizeof aside, "%s.nx2", stub);
+    if (!again && (exists(aside) || rename(stub, aside))) {
+        say("the overlay module: %s couldn't be set aside: not put in\n", stub);
+        return 0;
+    }
+    FILE *f = fopen(slot, "wb");
+    const int ok = f && fwrite(kOvl32Nso, 1, block, f) == block && fwrite(cfg, 1, sizeof cfg, f) == sizeof cfg &&
+                   fwrite(kOvl32Nso + block + sizeof cfg, 1, size - block - sizeof cfg, f) == size - block - sizeof cfg;
+    if (f && fclose(f)) f = NULL;
+    if (ok && f) {
+        say("the overlay module put in as subsdk%d (counter %s, limit %d, boost %s, buttons %s)\n", k, G->ovl_counter ? "on" : "off",
+            G->ovl_limit, G->ovl_boost ? "always" : "the game's", G->ovl_keys ? G->ovl_keys : "its own");
+        return 1;
+    }
+    remove(slot);
+    rename(aside, stub);
+    say("the overlay module couldn't be written: not put in\n");
+    return 0;
+}
+
+// (the overlay off: one an earlier start left in (not put back) taken out, its stub given back)
+static void ovl32_out(const char *at) {
+    const size_t size = (size_t)(kOvl32NsoEnd - kOvl32Nso);
+    size_t block = 0;
+    for (size_t k = 0; k + 96 <= size && !block; k += 4)
+        if (!memcmp(kOvl32Nso + k, "OVL32CFG", 8)) block = k;
+    for (int k = 9; k >= 0 && block; k--) {
+        char stub[300], aside[320], slot[300], mark[8] = {0};
+        snprintf(stub, sizeof stub, "%s/exefs/subsdk%d.stub", at, k), snprintf(slot, sizeof slot, "%s/exefs/subsdk%d", at, k);
+        snprintf(aside, sizeof aside, "%s.nx2", stub);
+        FILE *old = exists(aside) ? fopen(slot, "rb") : NULL;
+        if (!old) continue;
+        const int ours = !fseek(old, (long)block, SEEK_SET) && fread(mark, 1, 8, old) == 8 && !memcmp(mark, "OVL32CFG", 8);
+        fclose(old);
+        if (ours && !remove(slot) && !rename(aside, stub)) say("the overlay module an earlier start left in subsdk%d: taken out\n", k);
+    }
+}
+
 static int saves_on_card;  // (set by move_in: the stand-in module serves the game's saves from the card, so none are swapped)
 static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     saves_on_card = 0;
@@ -1326,6 +1404,11 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
                                 "does, and the saves are swapped with the title's\n");
     }
 #endif
+    // (a 32-bit game's overlay: the 32-bit module ovl32, on both consoles; the game loader's own overlay can't reach a 32-bit game)
+    if (G->kind == 4 && is_dir(ex)) {
+        if (G->overlay) ovl32_in(at);
+        else ovl32_out(at), say("the overlay: off (the game's options)\n");
+    }
     // (nx2-layered's name filter stand-in: when the game's folder has ngc-sdk.nso (nx2-layered's install makes it: the game's sdk
     // with its ProfanityFilter answering without the ngc:u service) and the game's options allow it, it goes in as the game's sdk,
     // the game's own set aside as sdk.nx2; only renames. Put back moves them back (stand_in_out))

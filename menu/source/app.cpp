@@ -3299,6 +3299,13 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     s.ngc = Value(cfg, "ngc") != "off";
     s.standin = standin_on(Value(cfg, "standin"), s.kind);  // (the game's options: Service stand-in)
     s.sdsaves = s.standin && Value(cfg, "sdsaves") != "off";  // (Saves on the card: done by the stand-in)
+    // (a 32-bit game's overlay: the 32-bit module, on unless the game's options say off; 40 and 120 fps it hasn't: 30 and 60)
+    s.overlay = s.kind == 4 && Value(cfg, "overlay") != "off";
+    const std::string fr = Value(cfg, "framerate");
+    s.ovl_limit = fr == "unlocked" ? 1 : fr == "30" || fr == "40" ? 30 : fr == "60" || fr == "120" ? 60 : 0;
+    s.ovl_boost = Value(cfg, "boost") == "always";
+    s.ovl_counter = Value(cfg, "fps") == "on";
+    s.ovl_keys = CombosText(overlay_combos);
     s.noaoc = Value(cfg, "aoc") == "off";  // (game.cfg's aoc=off: the title's add-on content, as before, not the game folder's aoc/)
     s.gpu_mb = static_cast<unsigned>(GpuForced(Value(cfg, "gpu")));  // (the game's options: Graphics memory)
     s.usb_image = game.usb_image, s.usb_code = game.usb_code;
@@ -3307,7 +3314,7 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
         s.installed = true;
         s.home = s.data; // (nothing of a game's code or files is used)
         s.mode = 3, s.chosen = game.title_id, s.self = true;
-        s.whole = false, s.standin = false, s.sdsaves = false, s.gpu_mb = 0;
+        s.whole = false, s.standin = false, s.sdsaves = false, s.gpu_mb = 0, s.overlay = false;
         s.usb_image.clear(), s.usb_code.clear(), s.net_host.clear();
     }
 #ifdef NX2FLOW_SWITCH1
@@ -5050,7 +5057,7 @@ std::vector<App::Row> App::SheetRows() {
         const char* kind_rule = game->kind == 2   ? "Requires a native Switch 2 title."
                                 : game->kind == 3 ? "Requires a Switch 2 Edition or 64-bit Switch 1 title."
 #ifdef NX2FLOW_SWITCH1
-                                : game->kind == 4 ? "Any installed Switch title with a RomFS of its own (most games): Atmosphère makes the process from this game's main.npdm. Its saves are swapped into that title's while it runs."
+                                : game->kind == 4 ? "Any installed Switch title with a RomFS of its own (most games): Atmosphère makes the process from this game's main.npdm. A prepared game's saves stay in its slot on the card (Saves on the card); an unpacked one's are swapped into that title's while it runs."
 #endif
                                 : game->kind == 4 ? "Requires a 32-bit Switch 1 title with matching address space (or a 64-bit Switch 1 title with a scanned main.npdm on kaiHEN 20261201+). Never a native Switch 2 title or a Switch 2 Edition."
                                                   : "Requires a Switch 1 title.";
@@ -5076,6 +5083,31 @@ std::vector<App::Row> App::SheetRows() {
         add(kCatStart, kSheetWhole,
             {"Whole RomFS",
              whole.empty() ? std::string{"Default ("} + (whole_romfs ? "On)" : "Off)") : whole == "on" ? "On" : "Off", kWholeHelp, true});
+        if (game_kind == 4) {
+            // (a 32-bit game's overlay: the 32-bit module ovl32, put in its code at the start (lfs_run.c), with these options)
+            const std::string ov = Value(game_cfg, "overlay");
+            add(kCatOverlay, kSheetOverlay,
+                {"Overlay", ov.empty() ? "Default (On)" : ov == "on" ? "On" : "Off",
+                 "Hold + and - for two seconds in the game (or the buttons of Settings > Overlay buttons): frame rate limit, CPU boost "
+                 "and the frame rate counter. A 32-bit module, with fewer rows than the game loader's overlay. On by default."
+                 "\x02Set it to Off if the game stutters or closes.",
+                 true});
+            if (ov != "off") {
+                for (int k = 0; k < kCfgCount; ++k) {
+                    const CfgOption& o = kCfgOptions[k];
+                    const std::string key = o.key;
+                    if (key == "framerate" || key == "boost" || key == "fps") {
+                        const int at = CfgChoice(game_cfg, o);
+                        add(key == "fps" ? kCatOverlay : kCatPerf, kSheetCfgItem + k,
+                            {key == "fps" ? "Frame rate counter" : o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at],
+                             key == "framerate" ? std::string{o.help} + " A 32-bit game: 40 fps is taken as 30, 120 as 60."
+                             : key == "fps"     ? std::string{"Shows the frame rate at the top left from the start."}
+                                                : std::string{o.help},
+                             true});
+                    }
+                }
+            }
+        }
     } else {
         const std::string lang = Value(game_cfg, "language");
         add(kCatStart, kSheetLanguage,
@@ -5383,10 +5415,12 @@ void App::ChangeSheet(int row, int dir, bool press) {
         return;
     }
     if (row >= kSheetCfgItem && row < kSheetCfgItem + kCfgCount) {
-        if (StartsLayered(*game)) {
+        const CfgOption& o = kCfgOptions[row - kSheetCfgItem];
+        // (through LayeredFS only a 32-bit game's overlay options: its 32-bit module's, ovl32)
+        const std::string key = o.key;
+        if (StartsLayered(*game) && ((game->kind ? game->kind : 1) != 4 || (key != "framerate" && key != "boost" && key != "fps"))) {
             return;
         }
-        const CfgOption& o = kCfgOptions[row - kSheetCfgItem];
         const int at = std::max(0, CfgChoice(game_cfg, o));
         SetCfgChoice(game_cfg, o, (at + (dir < 0 ? o.count - 1 : 1)) % o.count);
         WriteGameCfg();
@@ -5711,8 +5745,8 @@ void App::ChangeSheet(int row, int dir, bool press) {
         }
         break;
     case kSheetOverlay: {
-        if (StartsLayered(*game)) {
-            break;
+        if (StartsLayered(*game) && (game->kind ? game->kind : 1) != 4) {
+            break;  // (through LayeredFS, only a 32-bit game has one: the 32-bit module's)
         }
         static const char* const choices[] = {"", "on", "off"};
         const std::string now = Value(game_cfg, "overlay");

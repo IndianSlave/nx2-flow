@@ -465,6 +465,11 @@ static LfsGame GameOf(const LayeredStart& start) {
     g.svc_ok = start.svc_ok ? 1 : 0;
     g.gpu_mb = start.gpu_mb;
     g.installed = start.installed ? 1 : 0;
+    g.overlay = start.overlay ? 1 : 0;
+    g.ovl_counter = start.ovl_counter ? 1 : 0;
+    g.ovl_limit = start.ovl_limit;
+    g.ovl_boost = start.ovl_boost ? 1 : 0;
+    g.ovl_keys = start.ovl_keys.empty() ? nullptr : start.ovl_keys.c_str();
     return g;
 }
 

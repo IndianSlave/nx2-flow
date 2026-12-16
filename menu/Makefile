@@ -88,7 +88,7 @@ SHADERS  := vsh color_fsh layer_fsh picture_fsh piece_fsh quad_fsh box_fsh
 USB_O    += $(foreach s,$(SHADERS),$(OUT)/shaders/$(s)_dksh.o)
 endif
 # (both consoles: the 32-bit module, rom32, put in a 32-bit game: its files from its NSP and its saves from the card)
-USB_O    += $(OUT)/rom32_nso.o
+USB_O    += $(OUT)/rom32_nso.o $(OUT)/ovl32_nso.o
 OBJECTS  := $(foreach s,$(SOURCES),$(OUT)/$(s).o) $(OUT)/standin_nro.o $(OUT)/lfs_run.o $(OUT)/compat_core.o $(USB_O) $(foreach z,$(ZSTD_C),$(OUT)/zstd/$(z).o) $(foreach q,$(QJS_C),$(OUT)/qjs/$(q).o)
 HEADERS  += $(wildcard source/lfs/*.h) $(wildcard source/usb/*.h)
 .DEFAULT_GOAL := all
@@ -119,6 +119,15 @@ $(ROM32_NSO): $(wildcard ../loader/rom32/*.c ../loader/rom32/*.h ../loader/rom32
 
 $(OUT)/rom32_nso.o: source/rom32_nso.S $(ROM32_NSO) | $(OUT)
 	$(CC) $(ARCH) -DROM32_NSO='"$(ROM32_NSO)"' -c $< -o $@
+
+# (the 32-bit overlay module, ../loader/ovl32, built by its build.py with devkitARM and built in: lfs_run.c writes it into a 32-bit
+# game's exefs/ at its start, with the game's overlay options)
+OVL32_NSO := ../loader/ovl32/out/ovl32.nso
+$(OVL32_NSO): $(wildcard ../loader/ovl32/*.c ../loader/ovl32/*.h ../loader/ovl32/*.S ../loader/ovl32/*.ld ../loader/ovl32/build.py ../loader/runtime/pace.h ../loader/runtime/font.bin)
+	$(PYTHON) ../loader/ovl32/build.py
+
+$(OUT)/ovl32_nso.o: source/ovl32_nso.S $(OVL32_NSO) | $(OUT)
+	$(CC) $(ARCH) -DOVL32_NSO='"$(OVL32_NSO)"' -c $< -o $@
 
 $(OUT)/lfs_run.o: source/lfs/lfs_run.c $(wildcard source/lfs/*.h) | $(OUT)
 	$(CC) $(CFLAGS) -Wno-format-truncation -c $< -o $@

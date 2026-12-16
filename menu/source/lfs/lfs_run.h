@@ -59,6 +59,11 @@ typedef struct {
     int installed;          // a title installed on the console, started as itself: only `mods` are laid over it (and the
                             // slot in `self_saves` swapped in, if one is given). Nothing of `home` is used: no code or files
                             // are moved, and it never runs in place of another title
+    int overlay;            // a 32-bit game: the overlay module (loader/ovl32) put in its code, with these:
+    int ovl_counter;        //   the frame rate counter shown from the start
+    int ovl_limit;          //   the frame rate limit: 0 the game's own, 1 unlocked, 30, 60
+    int ovl_boost;          //   the CPU boost always on
+    const char *ovl_keys;   //   the buttons that open its menu (menu.cfg's overlay_keys), or NULL: its defaults
 } LfsGame;
 
 /// What a start would do, told before it: the title it would run in place of and how its save compares. Nothing is moved.

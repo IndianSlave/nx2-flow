@@ -49,6 +49,11 @@ struct LayeredStart {
     bool svc_ok{};          // told the title doesn't allow services the game uses, and goes on
     unsigned gpu_mb{};      // graphics memory (main.npdm's word 0x10) forced to this many MB; 0: the game's own
     bool installed{};       // a title installed on the console, started as itself: only its mods are laid over it
+    // (a 32-bit game's overlay, the 32-bit module ovl32 put in its code: its options from game.cfg, the buttons from menu.cfg)
+    bool overlay{};
+    bool ovl_counter{}, ovl_boost{};
+    int ovl_limit{};        // 0 the game's own, 1 unlocked, 30, 60
+    std::string ovl_keys;
     // (a game on a USB drive: its RomFS image there, "usb:/<path>", named so in the title's nx2.ini; and its exefs/ folder there,
     // copied into `home` before the start when its code isn't in it yet. Empty: a game of the card)
     std::string usb_image, usb_code;
