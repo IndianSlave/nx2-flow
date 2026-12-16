@@ -85,7 +85,7 @@ def main():
         objs.append(o)
     elf = os.path.join(OUT, 'ovl32.elf')
     run([GCC] + FLAGS + ['-shared', '-nostdlib', '-Wl,--hash-style=sysv', '-Wl,-T,ovl32.ld', '-Wl,--no-undefined',
-                         '-Wl,-z,max-page-size=0x1000', '-Wl,--build-id=none', '-o', elf] + objs + ['-lgcc'])
+                         '-Wl,-z,max-page-size=0x1000', '-Wl,-init,ovl32_init', '-Wl,-Bsymbolic', '-Wl,--build-id=none', '-o', elf] + objs + ['-lgcc'])
     nso = os.path.join(OUT, 'ovl32.nso')
     bid = write_nso(elf, nso)
     data = open(nso, 'rb').read()

@@ -53,6 +53,11 @@ HIDDEN int strcmp(const char *a, const char *b) {
     return (u8)*a - (u8)*b;
 }
 static int eq(const char *a, const char *b) { return !strcmp(a, b); }
+static int begins(const char *s, const char *with) {
+    while (*with)
+        if (*s++ != *with++) return 0;
+    return 1;
+}
 static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 
 // ---------------------------------------------------------------- the kernel's (svc.S)
@@ -68,7 +73,53 @@ static void sleep_ticks(u64 t) {
     if (t) ovl_svc_sleep(t * 1000000000ull / tick_freq);
 }
 
-// ---------------------------------------------------------------- what it says (the debugger's output)
+// ---------------------------------------------------------------- what it says (the debugger's output, and rom32's log on the card)
+// A Switch 2 shows nothing of svcOutputDebugString: the lines are also kept here and written to rom32's log (sdmc:/nx2-flow/
+// rom32-log.txt) through its nx2_rom32_log, once rom32 has the card. Without that function, they are only said to the debugger.
+typedef int (*Rom32Log)(const char *);
+static char log_buf[16384];
+static u32 log_n, log_lost;
+static volatile int log_lock;
+static Rom32Log rom32_log;
+static int rom32_looked;
+static void log_take(void) {
+    while (__atomic_exchange_n(&log_lock, 1, __ATOMIC_ACQUIRE)) ovl_svc_sleep(100000);
+}
+static void log_give(void) { __atomic_store_n(&log_lock, 0, __ATOMIC_RELEASE); }
+static void log_keep(const char *s, u32 n) {
+    log_take();
+    if (log_n + n <= sizeof log_buf) memcpy(log_buf + log_n, s, n), log_n += n;
+    else log_lost++;
+    log_give();
+}
+static u32 any_definition(const char *name);
+// the lines kept, written (on a game's thread, with its SDK running: never from the module's init)
+static void log_flush(void) {
+    if (!rom32_looked) rom32_looked = 1, rom32_log = (Rom32Log)any_definition("nx2_rom32_log");
+    if (!rom32_log || !log_n) return;
+    log_take();
+    u32 at = 0;
+    while (at < log_n) {
+        u32 e = at;
+        while (e < log_n && log_buf[e] != '\n') e++;
+        if (e == log_n) break;  // (a line not ended yet)
+        char line[300];
+        u32 n = e + 1 - at < sizeof line - 1 ? e + 1 - at : sizeof line - 2;
+        memcpy(line, log_buf + at, n);
+        if (line[n - 1] != '\n') line[n++] = '\n';
+        line[n] = 0;
+        if (!rom32_log(line)) break;  // (its log isn't open yet: kept for later)
+        at = e + 1;
+    }
+    for (u32 k = at; k < log_n; k++) log_buf[k - at] = log_buf[k];
+    log_n -= at;
+    if (log_lost && !log_n) {
+        char line[64] = "[ovl32] (lines left out: the buffer was full)\n";
+        log_lost = 0;
+        rom32_log(line);
+    }
+    log_give();
+}
 // a line: the text, with %x (hexadecimal), %u (decimal) and %s in it
 static void say(const char *fmt, u32 a, u32 b, u32 c) {
     char line[256];
@@ -100,6 +151,7 @@ static void say(const char *fmt, u32 a, u32 b, u32 c) {
     }
     line[n] = 0;
     ovl_svc_debug(line, n);
+    log_keep(line, n);
 }
 
 // ---------------------------------------------------------------- the settings (nx2-flow writes them into the NSO)
@@ -197,14 +249,14 @@ static u32 next_definition(const char *name) {
 // through memory (r0) and passed in r2 and r3.
 static u64 freq_find(void) {
     typedef void (*ToTick)(s64 *, s64);
-    const ToTick to_tick = (ToTick)next_definition("_ZN2nn2os13ConvertToTickENS_8TimeSpanE");
+    const ToTick to_tick = (ToTick)any_definition("_ZN2nn2os13ConvertToTickENS_8TimeSpanE");
     if (to_tick) {
         s64 t = 0;
         to_tick(&t, 1000000000);  // (the ticks of a second)
         say("[ovl32] the system's counter, by nn::os::ConvertToTick: %u a second\n", (u32)t, 0, 0);
         if (t > 1000000 && t < 1000000000) return (u64)t;
     }
-    const ToTick to_span = (ToTick)next_definition("_ZN2nn2os17ConvertToTimeSpanENS0_4TickE");
+    const ToTick to_span = (ToTick)any_definition("_ZN2nn2os17ConvertToTimeSpanENS0_4TickE");
     if (to_span) {
         s64 ns = 0;
         to_span(&ns, 1ll << 32);
@@ -217,6 +269,140 @@ static u64 freq_find(void) {
     const u64 f = (ovl_svc_tick() - t0) * 20;
     say("[ovl32] the system's counter, measured: about %u a second\n", (u32)f, 0, 0);
     return f ? f : 1;
+}
+// ---------------------------------------------------------------- every module in memory, and the game's slots for names taken here
+// On a Switch 2 a Switch 1 game's process also has the system's code for Switch games (nnCompat), which defines nvnBootstrapLoader
+// itself and comes first in rtld's search: the game's call went there, never here, and the overlay drew nothing (2026-12-15). So
+// the module's init (rtld calls every module's DT_INIT before the game starts) points the game's own slots for each name taken
+// here at this module's, and keeps the system's code's own as the function to call, else what the slots held, else the SDK's.
+// (This module is linked -Bsymbolic: its own references to the names it exports, such as the address it writes into those slots,
+// are its own; without it they went through its GOT, which rtld bound to nnCompat's nvnBootstrapLoader, 2026-12-16.)
+// A 32-bit game's system modules put their MOD0 past their code, in the next region.
+typedef struct {
+    u32 base, size;
+    u32 hash, symtab, strtab, rel, relsz, jmprel, pltrelsz, rela, relasz;
+    int compat;  // (the system's code for Switch games: it defines nn::compat:: and nn::ro::LookupNextSymbolForCompat)
+} Mod;
+static Mod mods[24];
+static int mod_count = -1;
+static int readable(u32 addr) {
+    u32 base, size, perm;
+    return query_region(addr, &base, &size, &perm) && (perm & 1);
+}
+static int mod_read(u32 base, u32 size, Mod *o) {
+    const u8 *m = (const u8 *)base;
+    const u32 mod0 = rd32(m + 4);
+    if ((mod0 & 3) || mod0 > 0x10000000u) return 0;
+    if (mod0 + 8 > size && !(readable(base + mod0) && readable(base + mod0 + 7))) return 0;  // (past the code: the system's)
+    if (rd32(m + mod0) != 0x30444F4Du) return 0;
+    memset(o, 0, sizeof *o);
+    o->base = base, o->size = size;
+    const u8 *dyn = m + mod0 + (int)rd32(m + mod0 + 4);
+    for (int k = 0; k < 128; k++, dyn += 8) {
+        const u32 tag = rd32(dyn), v = rd32(dyn + 4);
+        if (!tag) break;
+        if (tag == 4) o->hash = v;
+        else if (tag == 6) o->symtab = v;
+        else if (tag == 5) o->strtab = v;
+        else if (tag == 17) o->rel = v;
+        else if (tag == 18) o->relsz = v;
+        else if (tag == 23) o->jmprel = v;
+        else if (tag == 2) o->pltrelsz = v;
+        else if (tag == 7) o->rela = v;
+        else if (tag == 8) o->relasz = v;
+    }
+    return o->hash && o->symtab && o->strtab;
+}
+static const u8 *mod_sym(const Mod *o, u32 i) { return (const u8 *)o->base + o->symtab + i * 16; }
+static const char *mod_name(const Mod *o, const u8 *sym) { return (const char *)o->base + o->strtab + rd32(sym); }
+static u32 mod_nsym(const Mod *o) { return rd32((const u8 *)o->base + o->hash + 4); }
+// the address `name` has in module o (0: it doesn't define it)
+static u32 mod_defines(const Mod *o, const char *name) {
+    const u8 *m = (const u8 *)o->base;
+    const u32 nbucket = rd32(m + o->hash), *bucket = (const u32 *)(m + o->hash + 8), *chain = bucket + nbucket;
+    if (!nbucket) return 0;
+    for (u32 i = bucket[elf_hash(name) % nbucket]; i; i = chain[i]) {
+        const u8 *sym = mod_sym(o, i);
+        if (eq(mod_name(o, sym), name) && rd32(sym + 4) && *(const u16 *)(sym + 14)) return o->base + rd32(sym + 4);
+    }
+    return 0;
+}
+static void mods_find(void) {
+    if (mod_count >= 0) return;
+    mod_count = 0;
+    u32 at = 0;
+    for (int regions = 0; regions < 4096 && mod_count < (int)(sizeof mods / sizeof *mods); regions++) {
+        u32 base, size, perm;
+        if (!query_region(at, &base, &size, &perm) || base + size <= at) break;
+        if ((perm & 7) == 5 && mod_read(base, size, &mods[mod_count])) {
+            Mod *o = &mods[mod_count++];
+            const u32 n = mod_nsym(o);
+            for (u32 i = 1; i < n && i < 200000 && !o->compat; i++) {
+                const u8 *sym = mod_sym(o, i);
+                const char *sn = mod_name(o, sym);
+                if (*(const u16 *)(sym + 14) && (begins(sn, "_ZN2nn6compat") || begins(sn, "_ZN2nn2ro25LookupNextSymbolForCompat"))) o->compat = 1;
+            }
+        }
+        at = base + size;
+        if (!at) break;  // (the end of the address space)
+    }
+}
+void ovl32_init(void) HIDDEN;
+static int mod_is_mine(const Mod *o) { return (u32)ovl32_init - o->base < o->size; }  // (its code holds this module's init)
+// `name` in any module but this one: the system's code for Switch games first, then the first module in memory to define it
+static u32 any_definition(const char *name) {
+    mods_find();
+    u32 other = 0;
+    for (int k = 0; k < mod_count; k++) {
+        if (mod_is_mine(&mods[k])) continue;
+        const u32 a = mod_defines(&mods[k], name);
+        if (a && mods[k].compat) return a;
+        if (a && !other) other = a;
+    }
+    return other;
+}
+static int writable(u32 addr) {
+    u32 base, size, perm;
+    return query_region(addr, &base, &size, &perm) && (perm & 2);
+}
+// The game's slots for `name` (its modules' relocations of that name, undefined there) pointed at `mine`; *real gets what they
+// held when that is a module's definition other than this one's, else the system's code's own, else the first other module's.
+static u32 slots_take(const char *name, void *mine, void **real) {
+    u32 got = 0, kept = 0, held = 0;
+    const u32 best = any_definition(name);
+    for (int k = 0; k < mod_count; k++) {
+        const Mod *o = &mods[k];
+        if (mod_is_mine(o)) continue;
+        const u32 tables[3][2] = {{o->rel, o->relsz}, {o->jmprel, o->pltrelsz}, {o->rela, o->relasz}};
+        for (int t = 0; t < 3; t++) {
+            const u32 step = t == 2 ? 12 : 8;
+            for (u32 r = 0; tables[t][0] && r + step <= tables[t][1]; r += step) {
+                const u8 *e = (const u8 *)o->base + tables[t][0] + r;
+                const u32 info = rd32(e + 4), type = info & 0xFF, si = info >> 8;
+                if (!si || (type != 2 && type != 21 && type != 22)) continue;  // (ABS32, GLOB_DAT, JUMP_SLOT)
+                const u8 *sym = mod_sym(o, si);
+                if (*(const u16 *)(sym + 14) || !eq(mod_name(o, sym), name)) continue;  // (defined there: its own)
+                const u32 slot = o->base + rd32(e);
+                const u32 v = *(volatile u32 *)slot;
+                if (o->compat) continue;  // (the system's code keeps its own calls)
+                int theirs = 0;  // (it holds a definition of another module's: what rtld bound it to)
+                for (int j = 0; j < mod_count && v && v != (u32)mine; j++)
+                    if (!mod_is_mine(&mods[j]) && mod_defines(&mods[j], name) == v) theirs = 1;
+                if (!held) held = theirs ? v : best;
+                if (v == (u32)mine) {
+                    kept++;
+                    continue;
+                }
+                if (writable(slot)) *(volatile u32 *)slot = (u32)mine, got++;
+            }
+        }
+    }
+    for (int k = 0; k < mod_count; k++)  // (the system's code's own first)
+        if (mods[k].compat && mod_defines(&mods[k], name)) held = mod_defines(&mods[k], name);
+    if (real && !*real && held) *real = (void *)held;
+    if (got || kept) say("[ovl32] %s: %u of the game's slots pointed here, %u were already;", (u32)name, got, kept);
+    if (got || kept) say(" the real one at %x\n", held, 0, 0);
+    return got + kept;
 }
 // the first things done, on the first call of the game's that comes here
 static void start(void) {
@@ -377,8 +563,14 @@ static void pad_after(int k, u8 *s, int n, const u32 *id) {
     input_hidden++;
     for (int j = 0; j < n && j < 64; j++) memset(s + j * 0x28 + 8, 0, 24);  // (the buttons and the two sticks)
 }
+static u32 pad_calls, pad_said;
+static void pad_first(int k) {
+    if (!(pad_said & (1u << k))) pad_said |= 1u << k, say("[ovl32] the game reads its controllers with %s (the SDK's at %x)\n", (u32)pad_names[k], (u32)pad_real[k], 0);
+    if (!(pad_calls++ & 255)) log_flush();
+}
 static void pad_one(int k, u8 *s, const u32 *id) {
     start();
+    pad_first(k);
     const PadOne f = (PadOne)pad_function(k);
     if (!f) return;
     f(s, id);
@@ -386,6 +578,7 @@ static void pad_one(int k, u8 *s, const u32 *id) {
 }
 static int pad_states(int k, u8 *s, int count, const u32 *id) {
     start();
+    pad_first(k);
     const PadMany f = (PadMany)pad_function(k);
     if (!f) return 0;
     const int r = f(s, count, id);
@@ -416,6 +609,17 @@ PADN(16, _ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKm)
 PADN(17, _ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKm)
 PADN(18, _ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKm)
 PADN(19, _ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKm)
+static void *const pad_mine[PAD_KINDS] = {
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKj,    (void *)_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKj,
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj,    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj,
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj,   (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj,
+    (void *)_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKj, (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj,
+    (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj,  (void *)_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj,
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadFullKeyStateERKm,    (void *)_ZN2nn3hid12GetNpadStateEPNS0_17NpadHandheldStateERKm,
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKm,    (void *)_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKm,
+    (void *)_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKm,   (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKm,
+    (void *)_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKm, (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKm,
+    (void *)_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKm,  (void *)_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKm};
 // The buttons held now, on every controller the game read (by the SDK's own functions: the game set up hid before it read them)
 static u32 buttons_now(void) {
     u32 b = 0;
@@ -592,9 +796,16 @@ EXPORT void *nvnBootstrapLoader(const char *name) {
         say("[ovl32] the SDK's nvnBootstrapLoader: %x\n", (u32)real_boot, 0, 0);
         if (!real_boot) return 0;
     }
+    // The system's code for Switch games asks for the next nvnBootstrapLoader after its own (nn::ro::LookupNextSymbolForCompat):
+    // this one, before the SDK. Its calls get the SDK's, as they are, and the game's go through the system's code (2026-12-16).
+    static BootFn sdk_boot;
+    if (!sdk_boot) sdk_boot = (BootFn)next_definition("nvnBootstrapLoader");
+    const u32 from = (u32)__builtin_return_address(0);
+    for (int k = 0; k < mod_count; k++)
+        if (mods[k].compat && from - mods[k].base < mods[k].size) return sdk_boot ? sdk_boot(name) : 0;
     void *p = real_boot(name);
     static u32 said;
-    if (said++ < 8) say("[ovl32] the game asks its driver for %s: %x\n", (u32)name, (u32)p, 0);
+    if (said++ < 8) say("[ovl32] the game asks its driver for %s: %x%s\n", (u32)name, (u32)p, (u32)((u32)real_boot == (u32)sdk_boot ? "" : " (through the system's code for Switch games)"));
     return watched(name, p);
 }
 
@@ -1073,6 +1284,7 @@ static void menu_run(void *queue, void *window, s32 last) {
 
 // ---------------------------------------------------------------- each picture the game shows
 static void before_present(void *queue, void *window, s32 index) {
+    log_flush();
     if (!ov.state) {
         combos_setup();
         boost_find();
@@ -1162,4 +1374,19 @@ static void present(void *queue, void *window, s32 index) {
         menu_run(queue, window, index);
     }
     inside = 0;
+}
+// The module's init: rtld calls it before the game starts (and before the SDK is up: only memory is read and written here)
+HIDDEN void ovl32_init(void) {
+    read_settings();
+    if (!overlay_on) return;
+    mods_find();
+    int compat = 0;
+    for (int k = 0; k < mod_count; k++) compat += mods[k].compat;
+    say("[ovl32] init: %u modules in memory, %u of them the system's code for Switch games\n", (u32)mod_count, (u32)compat, 0);
+    if (!slots_take("nvnBootstrapLoader", (void *)nvnBootstrapLoader, (void **)&real_boot))
+        say("[ovl32] init: no module of the game's asks for nvnBootstrapLoader\n", 0, 0, 0);
+    if (slots_take("_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE", (void *)_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE, (void **)&real_boost))
+        boost_looked = 1;
+    for (int k = 0; k < PAD_KINDS; k++)
+        if (slots_take(pad_names[k], pad_mine[k], &pad_real[k])) pad_looked[k] = 1;
 }
