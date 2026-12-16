@@ -19,6 +19,8 @@ FLAGS = ['-march=armv7-a', '-marm', '-mfloat-abi=soft', '-O2', '-fPIC', '-fvisib
          '-fno-stack-protector', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables', '-fno-exceptions', '-Wall', '-Wextra',
          '-Wno-unused-parameter']
 SOURCES = ['crt0.S', 'rom32.c', 'aes.c']
+if os.environ.get('ROM32_DIAG'):  # (a test build: rom32.c's ROM32_DIAG)
+    FLAGS.append('-DROM32_DIAG=1')
 
 
 def run(cmd):

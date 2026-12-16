@@ -395,7 +395,9 @@ static u32 plain_call(u32 session, u32 type, u32 cmd, int pid, u32 copy, const v
     }
     u8 *d = m + (((u32)(p - m) + 15) & ~15u);
     wr32(m, type);
-    wr32(m + 4, ((u32)(d - m) - 8 + 16 + in_size + 3) / 4 | (special ? 1u << 31 : 0u));
+    // (the data's size as libnx gives it: 16 bytes of room for the alignment, the header, the payload. kaiHEN's RO and HEN took a
+    // message cut to what it uses, but fsp-srv closed the session on it: 0xF601, the SD unopened on a Switch 2, 2026-12-15)
+    wr32(m + 4, (16 + 16 + in_size + 3) / 4 | (special ? 1u << 31 : 0u));
     wr32(d, 0x49434653u), wr32(d + 8, cmd);  // "SFCI"
     memcpy(d + 16, in, in_size);
     u32 rc = svc_send(session);
@@ -404,6 +406,7 @@ static u32 plain_call(u32 session, u32 type, u32 cmd, int pid, u32 copy, const v
         if (rd32(m + 4) >> 31) {
             const u32 sp = rd32(m + 8);
             if ((sp >> 1) & 15) handle = rd32(m + 12 + ((sp & 1) ? 8 : 0));
+            else handle = moved_handle(m);  // (an object handed over, outside a domain: its session moved)
         }
         const u8 *r = data_start(m, 0, 0);
         rc = rd32(r) == 0x4F434653u ? rd32(r + 8) : 0x3E8u << 9 | 2;
@@ -434,19 +437,19 @@ static u32 card_through_hen(void) {
     if (rc || !hen) return 0x300000u | rc;
     rc = plain_call(hen, 4, 16, 0, 0, 0, 0, &root, 0);  // HEN's GetFilesystemRoot
     if (rc || !root) return 0x400000u | rc;
-    u32 object = 0;
-    rc = plain_call(root, 5, 0, 0, 0, 0, 0, 0, &object);  // ConvertCurrentObjectToDomain
-    if (rc || !object) return 0x500000u | rc;
-    card_session = root;
-    rc = fs_call(object, 18, 0, 0, 0, &card_sd, 0, 0);  // OpenSdCardFileSystem
-    if (rc || !card_sd) {
-        card_session = 0, card_sd = 0;
-        return 0x600000u | rc;
-    }
+    // (the root as the stand-in uses it, a session of its own: the card's file system comes as a session moved, which is then made a
+    // domain, so that it is reached as the game's own objects are, by object ids)
+    u32 sd = 0, object = 0;
+    rc = plain_call(root, 4, 18, 0, 0, 0, 0, &sd, 0);  // OpenSdCardFileSystem
+    if (rc || !sd) return 0x500000u | rc;
+    rc = plain_call(sd, 5, 0, 0, 0, 0, 0, 0, &object);  // ConvertCurrentObjectToDomain
+    if (rc || !object) return 0x600000u | rc;
+    card_session = sd, card_sd = object;
     return 0;
 }
 #endif
 static int card_state;  // 0: not tried; 1: open; -1: it couldn't be
+static u32 card_why;    // (why not, through kaiHEN: card_through_hen's answer)
 static u32 card_how;    // (how it was opened: 1 in the game's domain, 2 through kaiHEN)
 // The card, from a request of the game's on fsp-srv session `h` (whose object is `root`); under the lock. 1 when it is open
 static int card_open(u32 h, u32 root) {
@@ -464,6 +467,7 @@ static int card_open(u32 h, u32 root) {
     } else {
         card_session = 0, card_sd = 0;
         const u32 hen = card_through_hen();
+        card_why = hen;
         if (hen) {
             char line[80] = "[rom32] the SD card can't be opened: ";
             u32 n = str_len(line);
@@ -834,7 +838,14 @@ static int save_open(u32 h, u8 *m, const u8 *d, u32 object) {
     const int slot = user >= 0 ? slot_new(SlotSave, card_sd, (u32)user) : -1;
     give();
     if (slot < 0) say("[rom32] saves: the save can't be served (card %x, user %x): answered \"not there\"\n", (u32)card, (u32)user, 0);
-    answer(m, slot < 0 ? SAVE_NONE : 0, 0, 0, slot < 0 ? 0 : SAVE_OBJECT + (u32)slot);
+#ifdef ROM32_DIAG
+    // (a test build: the card's failure through kaiHEN told by the answer, which the console's error report shows: module 480 + the
+    // step that failed, the description that step's own result's, below 2048; 2485-0123 was fsp-srv closing the session, 0xF601)
+    const u32 none = !card && card_why ? (480u + ((card_why >> 20) & 15)) | (((card_why >> 9) & 0x7FF) << 9) : SAVE_NONE;
+#else
+    const u32 none = SAVE_NONE;
+#endif
+    answer(m, slot < 0 ? none : 0, 0, 0, slot < 0 ? 0 : SAVE_OBJECT + (u32)slot);
     return 1;
 }
 // A request to one of the module's objects: sent on to the card's object (a save's paths given the user's folder)
