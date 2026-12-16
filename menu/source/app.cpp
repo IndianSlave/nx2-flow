@@ -12393,8 +12393,9 @@ void App::DrawSheet(Canvas& c) {
             c.FillRoundRect(cx + 8, cy + 12, 4, ch - 30, 2, kColAccent);
         }
         font.Draw(c, cx + 24, CenterBaseline(cy, ch - 6, 19), kCatNames[cat], 19, shown ? kColAccent : kColText);
-        if (cat == kCatPerf || cat == kCatOverlay) {  // (what the game loader gives: nothing of it through LayeredFS)
-            const char* tag = "Game loader";
+        if (cat == kCatPerf || cat == kCatOverlay) {  // (what the game loader gives: through LayeredFS, a 32-bit game's module's only)
+            const Game* tagged = Selected();
+            const char* tag = tagged && StartsLayered(*tagged) && (tagged->kind ? tagged->kind : 1) == 4 ? "32-bit module" : "Game loader";
             font.Draw(c, cx + cw - 14 - font.Measure(tag, 13), CenterBaseline(cy, ch - 6, 13), tag, 13, kColTextDim);
         }
         cy += ch;
