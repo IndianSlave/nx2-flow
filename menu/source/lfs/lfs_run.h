@@ -64,6 +64,7 @@ typedef struct {
     int ovl_limit;          //   the frame rate limit: 0 the game's own, 1 unlocked, 30, 60
     int ovl_boost;          //   the CPU boost always on
     const char *ovl_keys;   //   the buttons that open its menu (menu.cfg's overlay_keys), or NULL: its defaults
+    int console_mode;       // a 32-bit game: the console mode it is told by its 32-bit module (0 the console's, 1 handheld, 2 docked)
 } LfsGame;
 
 /// What a start would do, told before it: the title it would run in place of and how its save compares. Nothing is moved.

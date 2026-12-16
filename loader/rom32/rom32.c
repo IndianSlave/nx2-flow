@@ -28,6 +28,7 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
+typedef signed int s32;
 
 #define MAP_PATH "/nx2-flow/rom32.map"
 #define LOG_PATH "/nx2-flow/rom32-log.txt"
@@ -492,6 +493,14 @@ static int card_open(u32 h, u32 root) {
     }
     card_state = 1;
     log_open();
+#ifdef ROM32_KEEP_TEST
+    {  // (a test build: nx2_rom32_keep tried at once, as the overlay would; under the lock here, so given up for it)
+        int nx2_rom32_keep(const char *, const char *);
+        give();
+        say("[rom32] keep test: %x %x\n", (u32)nx2_rom32_keep("keeptest", "on"), (u32)nx2_rom32_keep("panel", ""), 0);
+        take();
+    }
+#endif
     say("[rom32] the card is open (%x: 1 in the game's domain, 2 through kaiHEN; session %x, object %x)\n", card_how, card_session,
         card_sd);
     return 1;
@@ -774,6 +783,14 @@ __attribute__((used)) volatile struct {
     char magic[16];
     char dir[0x200];  // (as kaiHEN and fsp-srv take it: "/nx2-flow/...", without "sdmc:")
 } rom32_saves = {"NX2ROM32-SAVES1", {0}};
+// The game's settings, written into the module by nx2-flow (after its mark NX2ROM32-GAME01): its game.cfg on the card, as fsp-srv takes
+// the path (nx2_rom32_keep writes the overlay's choices there), and the console mode the game is told (0 the console's own, 1
+// handheld, 2 docked: game.cfg mode=)
+__attribute__((used)) volatile struct {
+    char magic[16];
+    char cfg[0x200];
+    u32 mode;
+} rom32_game = {"NX2ROM32-GAME01", {0}, 0};
 static char saves_dir[0x200];
 static int saves_state;  // 0: not read yet; 1: served from saves_dir; -1: no folder (the title's saves, as before)
 
@@ -1054,5 +1071,116 @@ __attribute__((visibility("default"))) u32 _ZN2nn2sm16GetServiceHandleEPNS_3svc6
         give();
     }
     return rc;
+}
+
+// ---------------------------------------------------------------- the console mode (game.cfg mode=), as the game loader tells it
+// The game asks nn::oe at its start, and again at each change it is told of: answered here as the mode chosen. The screen's size
+// (GetDefaultDisplayResolution) is never given as larger than a Switch's in that mode, as the game loader does: docked to a 4K
+// television, a Switch 2 says 3840x2160, and a game made for 1080p then draws far more than it was made for.
+typedef s32 (*ModeFn)(void);
+typedef void (*ResFn)(s32 *, s32 *);
+static ModeFn real_operation, real_performance;
+static ResFn real_resolution;
+static u32 game_mode(void) {
+    const u32 m = rom32_game.mode;
+    return m <= 2 ? m : 0;
+}
+__attribute__((visibility("default"))) s32 _ZN2nn2oe16GetOperationModeEv(void) {
+    if (!real_operation) real_operation = (ModeFn)next_definition("_ZN2nn2oe16GetOperationModeEv");
+    const u32 m = game_mode();
+    static int said;
+    if (!said++) say("[rom32] the game asks the console mode: %x (0 the console's, 1 handheld, 2 docked: game.cfg mode=)\n", m, 0, 0);
+    if (m) return m == 2 ? 1 : 0;  // (nn::oe::OperationMode: 0 handheld, 1 docked)
+    return real_operation ? real_operation() : 0;
+}
+__attribute__((visibility("default"))) s32 _ZN2nn2oe18GetPerformanceModeEv(void) {
+    if (!real_performance) real_performance = (ModeFn)next_definition("_ZN2nn2oe18GetPerformanceModeEv");
+    const u32 m = game_mode();
+    if (m) return m == 2 ? 1 : 0;  // (nn::oe::PerformanceMode: 0 normal, 1 boost, the docked one)
+    return real_performance ? real_performance() : 0;
+}
+__attribute__((visibility("default"))) void _ZN2nn2oe28GetDefaultDisplayResolutionEPiS1_(s32 *w, s32 *h) {
+    if (!real_resolution) real_resolution = (ResFn)next_definition("_ZN2nn2oe28GetDefaultDisplayResolutionEPiS1_");
+    if (!real_operation) real_operation = (ModeFn)next_definition("_ZN2nn2oe16GetOperationModeEv");
+    if (real_resolution) real_resolution(w, h);
+    else *w = 1280, *h = 720;
+    const u32 m = game_mode();
+    const int small = m ? m == 1 : !real_operation || real_operation() == 0;
+    const s32 w1 = small ? 1280 : 1920, h1 = small ? 720 : 1080;
+    static int said;
+    if (*w > w1 && *w <= 7680 && *h <= 4320) {
+        if (!said++) say("[rom32] the game asks how large the screen is: told %x, not the system's %x (width, hexadecimal)\n", (u32)w1, (u32)*w, 0);
+        *w = w1, *h = h1;
+    }
+}
+
+// ---------------------------------------------------------------- the overlay's choices kept (ovl32)
+// int nx2_rom32_keep(key, value): game.cfg written with that one key changed (value "" leaves it out, the default), every other line as
+// it was. 1 when written; 0 when the card isn't open (rom32 opens it with the game's first save) or game.cfg's place isn't known.
+static char keep_text[0x1000], keep_new[0x1000];
+static int same_key(const char *line, u32 n, const char *key) {
+    u32 k = 0;
+    while (key[k] && k < n && line[k] == key[k]) k++;
+    return !key[k] && k < n && line[k] == '=';
+}
+__attribute__((visibility("default"))) int nx2_rom32_keep(const char *key, const char *value) {
+    if (!key || !*key || !value) return 0;
+    char path[0x200];
+    for (u32 k = 0; k < sizeof path; k++) path[k] = rom32_game.cfg[k];
+    path[sizeof path - 1] = 0;
+    if (path[0] != '/') return 0;
+    take();
+    if (!card_sd) {
+        give();
+        return 0;
+    }
+    // what game.cfg has
+    u32 had = 0, file = 0, got = 0;
+    if (!open_file(card_sd, path, 1, &file)) {
+        while (had < sizeof keep_text - 1 && !file_read(file, had, keep_text + had, sizeof keep_text - 1 - had, &got) && got) had += got;
+        fs_call_close(file);
+    }
+    keep_text[had] = 0;
+    // the same, with the key's line changed (or left out, or added at the end)
+    u32 n = 0, put = 0;
+    const u32 kl = str_len(key), vl = str_len(value);
+    for (u32 at = 0; at < had;) {
+        u32 e = at;
+        while (e < had && keep_text[e] != '\n') e++;
+        const u32 len = e - at;
+        if (same_key(keep_text + at, len, key)) {
+            if (vl && !put && n + kl + vl + 2 < sizeof keep_new) {
+                memcpy(keep_new + n, key, kl), n += kl, keep_new[n++] = '=';
+                memcpy(keep_new + n, value, vl), n += vl, keep_new[n++] = '\n';
+            }
+            put = 1;
+        } else if (len && n + len + 1 < sizeof keep_new) {
+            memcpy(keep_new + n, keep_text + at, len), n += len, keep_new[n++] = '\n';
+        }
+        at = e + 1;
+    }
+    if (!put && vl && n + kl + vl + 2 < sizeof keep_new) {
+        memcpy(keep_new + n, key, kl), n += kl, keep_new[n++] = '=';
+        memcpy(keep_new + n, value, vl), n += vl, keep_new[n++] = '\n';
+    }
+    // written again: deleted, made, written (the card's file system doesn't write over a longer file's end)
+    set_path(path);
+    const Bufs b = {(u32)path_buf, sizeof path_buf, 0, 0, 0, 0};
+    fs_call(card_sd, 1, 0, 0, &b, 0, 0, 0);  // DeleteFile
+    u8 in[16];
+    memset(in, 0, sizeof in);
+    u32 rc = fs_call(card_sd, 0, in, sizeof in, &b, 0, 0, 0);  // CreateFile(size 0)
+    if (!rc) rc = open_file(card_sd, path, 2 | 4, &file);
+    if (!rc) {
+        u8 w[24];
+        memset(w, 0, sizeof w);
+        wr32(w, 1), wr64(w + 8, 0), wr64(w + 16, n);  // (option 1: flush)
+        const Bufs wb = {0, 0, (u32)keep_new, n, 0, 0};
+        rc = n ? fs_call(file, 1, w, sizeof w, &wb, 0, 0, 0) : 0;  // IFile::Write
+        fs_call_close(file);
+    }
+    give();
+    say("[rom32] the overlay's choice kept in game.cfg: %x (0: written)\n", rc, 0, 0);
+    return !rc;
 }
 #endif

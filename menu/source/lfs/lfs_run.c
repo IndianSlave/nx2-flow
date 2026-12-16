@@ -991,6 +991,18 @@ static const unsigned char *rom32_image(const char *saves, size_t *size) {
     *size = (size_t)(kRom32NsoEnd - kRom32Nso);
     if (*size > sizeof m) return NULL;
     memcpy(m, kRom32Nso, *size);
+    // (the game's own block, after its mark NX2ROM32-GAME01: its game.cfg, where the overlay's choices are kept, and the console mode;
+    // a module of before it has none, and is given only the saves)
+    static const char game_mark[16] = "NX2ROM32-GAME01";
+    for (size_t k = 0; G && G->data && k + 16 + 0x200 + 4 <= *size; k++) {
+        if (memcmp(m + k, game_mark, 16)) continue;
+        char cfg[400];
+        snprintf(cfg, sizeof cfg, "%s/game.cfg", !strncmp(G->data, "sdmc:", 5) ? G->data + 5 : G->data);
+        if (cfg[0] == '/' && strlen(cfg) < 0x200) memset(m + k + 16, 0, 0x200), memcpy(m + k + 16, cfg, strlen(cfg));
+        const u32 mode = G->console_mode >= 0 && G->console_mode <= 2 ? (u32)G->console_mode : 0;
+        memcpy(m + k + 16 + 0x200, &mode, 4);
+        break;
+    }
     static const char magic[16] = "NX2ROM32-SAVES1";
     for (size_t k = 0; k + 16 + 0x200 <= *size; k++) {
         if (memcmp(m + k, magic, 16)) continue;
@@ -1112,23 +1124,49 @@ static int ovl32_in(const char *at) {
         say("the overlay module: the game has every subsdk slot, none is free for it: not put in\n");
         return 0;
     }
-    unsigned char cfg[96];
-    memcpy(cfg, kOvl32Nso + block, sizeof cfg);
+    // (version 2 and later: the block is as large as it says, and from +96 on holds the game's game.cfg as it is, then the menu's
+    // own lines: the console, and the keys a change of needs the game started again)
+    u32 version = 1, wide = 96;
+    memcpy(&version, kOvl32Nso + block + 8, 4), memcpy(&wide, kOvl32Nso + block + 12, 4);
+    if (version < 2 || wide < 96 || wide > 0x4000 || block + wide > size) wide = 96;
+    static unsigned char cfg[0x4000];
+    memcpy(cfg, kOvl32Nso + block, wide);
     const u32 fields[4] = {G->ovl_counter ? 1u : 0u, (u32)G->ovl_limit, G->ovl_boost ? 1u : 0u, 1u};
     memcpy(cfg + 16, fields, sizeof fields);
     if (G->ovl_keys && strlen(G->ovl_keys) < 64) memset(cfg + 32, 0, 64), memcpy(cfg + 32, G->ovl_keys, strlen(G->ovl_keys));
+    if (wide > 96) {
+        char *text = (char *)cfg + 96;
+        const size_t room = wide - 96 - 1;
+        size_t n = 0;
+        char path[400];
+        snprintf(path, sizeof path, "%s/game.cfg", G->data ? G->data : "");
+        FILE *gc = G->data ? fopen(path, "rb") : NULL;
+        if (gc) n = fread(text, 1, room, gc), fclose(gc);
+        while (n && text[n - 1] == 0) n--;
+        if (n && text[n - 1] != '\n' && n < room) text[n++] = '\n';
+#ifdef NX2FLOW_SWITCH1
+        const char *own = "console=switch1\nrestart=mode\n";
+#else
+        const char *own = "console=switch2\nrestart=mode\n";
+#endif
+        const size_t ol = strlen(own);
+        if (n + ol > room) n = room - ol;  // (a game.cfg too long for the block: its end left out, the menu's lines kept)
+        memcpy(text + n, own, ol), n += ol;
+        memset(text + n, 0, wide - 96 - n);
+    }
     snprintf(aside, sizeof aside, "%s.nx2", stub);
     if (!again && (exists(aside) || rename(stub, aside))) {
         say("the overlay module: %s couldn't be set aside: not put in\n", stub);
         return 0;
     }
     FILE *f = fopen(slot, "wb");
-    const int ok = f && fwrite(kOvl32Nso, 1, block, f) == block && fwrite(cfg, 1, sizeof cfg, f) == sizeof cfg &&
-                   fwrite(kOvl32Nso + block + sizeof cfg, 1, size - block - sizeof cfg, f) == size - block - sizeof cfg;
+    const int ok = f && fwrite(kOvl32Nso, 1, block, f) == block && fwrite(cfg, 1, wide, f) == wide &&
+                   fwrite(kOvl32Nso + block + wide, 1, size - block - wide, f) == size - block - wide;
     if (f && fclose(f)) f = NULL;
     if (ok && f) {
-        say("the overlay module put in as subsdk%d (counter %s, limit %d, boost %s, buttons %s)\n", k, G->ovl_counter ? "on" : "off",
-            G->ovl_limit, G->ovl_boost ? "always" : "the game's", G->ovl_keys ? G->ovl_keys : "its own");
+        say("the overlay module put in as subsdk%d (counter %s, limit %d, boost %s, buttons %s; settings block v%u, %u bytes)\n", k,
+            G->ovl_counter ? "on" : "off", G->ovl_limit, G->ovl_boost ? "always" : "the game's", G->ovl_keys ? G->ovl_keys : "its own",
+            version, wide);
         return 1;
     }
     remove(slot);

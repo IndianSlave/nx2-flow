@@ -137,6 +137,30 @@ constexpr CfgOption kCfgOptions[] = {
 constexpr int kCfgCount = static_cast<int>(sizeof kCfgOptions / sizeof *kCfgOptions);
 // (an option the game loader has on this console: a Switch 1's has no FSR or compat memory, which are for Switch games on a
 // Switch 2, and its screen no 120 Hz, no variable refresh and no docked speeds on a charger; game.c leaves them out there)
+// (the options a 32-bit game has, given by its 32-bit modules rather than the game loader: ovl32 draws the overlay, rom32 answers the
+// console mode. The others need the game loader: refresh and VRR (through the Switch 2's code for Switch games), compat memory,
+// resolution, forced frame rate, FSR, CPU cores, docked speeds in handheld)
+bool For32Bit(const CfgOption& o) {
+    for (const char* key : {"framerate", "boost", "mode", "fps", "panelshown", "opacity", "panel", "show:cpu", "show:gpu", "show:ram",
+                            "show:res", "show:mode", "panelback", "gputime"}) {
+        if (std::strcmp(o.key, key) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+// (what a 32-bit game's row adds to the option's help)
+std::string Help32Bit(const CfgOption& o) {
+    const std::string key = o.key;
+    std::string help = o.help;
+    if (key == "framerate") {
+        help += " A 32-bit game: 40 fps is taken as 30, 120 as 60.";
+    } else if (key == "mode") {
+        help += " A 32-bit game is told it at its start: changed in the overlay, it needs a restart.";
+    }
+    return help;
+}
+
 bool OnThisConsole(const CfgOption& o) {
 #ifdef NX2FLOW_SWITCH1
     for (const char* key : {"refresh", "handheldboost", "fsr", "compat_memory", "vrr"}) {
@@ -3306,6 +3330,7 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     s.ovl_boost = Value(cfg, "boost") == "always";
     s.ovl_counter = Value(cfg, "fps") == "on";
     s.ovl_keys = CombosText(overlay_combos);
+    s.console_mode = Value(cfg, "mode") == "handheld" ? 1 : Value(cfg, "mode") == "docked" ? 2 : 0;
     s.noaoc = Value(cfg, "aoc") == "off";  // (game.cfg's aoc=off: the title's add-on content, as before, not the game folder's aoc/)
     s.gpu_mb = static_cast<unsigned>(GpuForced(Value(cfg, "gpu")));  // (the game's options: Graphics memory)
     s.usb_image = game.usb_image, s.usb_code = game.usb_code;
@@ -5088,22 +5113,17 @@ std::vector<App::Row> App::SheetRows() {
             const std::string ov = Value(game_cfg, "overlay");
             add(kCatOverlay, kSheetOverlay,
                 {"Overlay", ov.empty() ? "Default (On)" : ov == "on" ? "On" : "Off",
-                 "Hold + and - for two seconds in the game (or the buttons of Settings > Overlay buttons): frame rate limit, CPU boost "
-                 "and the frame rate counter. A 32-bit module, with fewer rows than the game loader's overlay. On by default."
+                 "Hold + and - for two seconds in the game (or the buttons of Settings > Overlay buttons): frame rate limit, console mode, "
+                 "CPU boost and the performance panel. A 32-bit module: what needs the game loader (refresh rate, VRR, FSR, resolution) "
+                 "isn't there. On by default."
                  "\x02Set it to Off if the game stutters or closes.",
                  true});
             if (ov != "off") {
                 for (int k = 0; k < kCfgCount; ++k) {
                     const CfgOption& o = kCfgOptions[k];
-                    const std::string key = o.key;
-                    if (key == "framerate" || key == "boost" || key == "fps") {
+                    if (For32Bit(o) && OnThisConsole(o)) {
                         const int at = CfgChoice(game_cfg, o);
-                        add(key == "fps" ? kCatOverlay : kCatPerf, kSheetCfgItem + k,
-                            {key == "fps" ? "Frame rate counter" : o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at],
-                             key == "framerate" ? std::string{o.help} + " A 32-bit game: 40 fps is taken as 30, 120 as 60."
-                             : key == "fps"     ? std::string{"Shows the frame rate at the top left from the start."}
-                                                : std::string{o.help},
-                             true});
+                        add(o.cat, kSheetCfgItem + k, {o.label, at < 0 ? Value(game_cfg, o.key) : o.shown[at], Help32Bit(o), true});
                     }
                 }
             }
@@ -5418,7 +5438,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         const CfgOption& o = kCfgOptions[row - kSheetCfgItem];
         // (through LayeredFS only a 32-bit game's overlay options: its 32-bit module's, ovl32)
         const std::string key = o.key;
-        if (StartsLayered(*game) && ((game->kind ? game->kind : 1) != 4 || (key != "framerate" && key != "boost" && key != "fps"))) {
+        if (StartsLayered(*game) && ((game->kind ? game->kind : 1) != 4 || !For32Bit(o))) {
             return;
         }
         const int at = std::max(0, CfgChoice(game_cfg, o));

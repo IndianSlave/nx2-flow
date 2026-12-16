@@ -54,6 +54,7 @@ struct LayeredStart {
     bool ovl_counter{}, ovl_boost{};
     int ovl_limit{};        // 0 the game's own, 1 unlocked, 30, 60
     std::string ovl_keys;
+    int console_mode{}; // (a 32-bit game's console mode, told by rom32: 0 the console's, 1 handheld, 2 docked)
     // (a game on a USB drive: its RomFS image there, "usb:/<path>", named so in the title's nx2.ini; and its exefs/ folder there,
     // copied into `home` before the start when its code isn't in it yet. Empty: a game of the card)
     std::string usb_image, usb_code;
