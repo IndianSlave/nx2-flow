@@ -175,6 +175,11 @@ static void answer(u8 *m, u32 result, const void *raw, u32 raw_size, u32 object)
 
 // ---------------------------------------------------------------- this module's own requests, in the game's fsp-srv domain
 static u32 fs_session, fs_root;  // (the session and the object the game asked its data storage of)
+// The SD card's file system, as an object in a domain: card_sd in card_session's. On a Switch 1 (Atmosphère: the game's
+// main.npdm, as nx2-flow writes it, allows the card) it is opened in the game's own fsp-srv domain; on a Switch 2 (kaiHEN: the
+// title's description, which doesn't) through kaiHEN, as its stand-in module does: ldr:ro bound to the game, a HEN session, a
+// clone of HEN's own fsp-srv session (full access), made a domain here. Every request of this module's own goes there.
+static u32 card_session, card_sd;
 typedef struct {
     u32 x_addr, x_size;  // a pointer sent (a path)
     u32 a_addr, a_size;  // a buffer sent
@@ -197,7 +202,7 @@ static u32 fs_call_here(u32 obj, u32 cmd, const void *in, u32 in_size, const Buf
     d += 16;
     wr32(d, 0x49434653u), wr32(d + 8, cmd);  // "SFCI"
     memcpy(d + 16, in, in_size);
-    u32 rc = svc_send(fs_session);
+    u32 rc = svc_send(card_session);
     if (rc) return rc;
     u8 *r = data_start(m, 0, 0);
     const u32 objects = rd32(r);
@@ -218,6 +223,19 @@ static u32 fs_call(u32 obj, u32 cmd, const void *in, u32 in_size, const Bufs *bf
     const u32 rc = fs_call_here(obj, cmd, in, in_size, bf, out_obj, out, out_size);
     memcpy(tls(), kept, sizeof kept);
     return rc;
+}
+// one of the card's objects closed (a domain's close: the object's number, nothing else)
+static void fs_call_close(u32 obj) {
+    u8 kept[0x100];
+    u8 *m = tls();
+    memcpy(kept, m, sizeof kept);
+    memset(m, 0, 0x100);
+    wr32(m, 4), wr32(m + 4, (8 + 16) / 4);
+    u8 *d = m + 16;
+    d[0] = 2;
+    wr32(d + 4, obj);
+    svc_send(card_session);
+    memcpy(m, kept, sizeof kept);
 }
 static char path_buf[0x301];
 static void set_path(const char *s) {
@@ -315,7 +333,7 @@ static u32 next_definition(const char *name) {
 #endif
 
 // ---------------------------------------------------------------- the log (on the card), once the card is open
-static u32 sd_fs, log_file;
+static u32 log_file;
 static u64 log_at;
 static char log_line[256];
 static void log_put(const char *s) {
@@ -331,11 +349,11 @@ static void log_put(const char *s) {
 static void log_open(void) {
     set_path(LOG_PATH);
     const Bufs b = {(u32)path_buf, sizeof path_buf, 0, 0, 0, 0};
-    fs_call(sd_fs, 1, 0, 0, &b, 0, 0, 0);  // DeleteFile (an earlier start's)
+    fs_call(card_sd, 1, 0, 0, &b, 0, 0, 0);  // DeleteFile (an earlier start's)
     u8 in[16];
     memset(in, 0, sizeof in);
-    fs_call(sd_fs, 0, in, sizeof in, &b, 0, 0, 0);  // CreateFile(size 0)
-    if (open_file(sd_fs, LOG_PATH, 2 | 4, &log_file)) log_file = 0;  // (write, append)
+    fs_call(card_sd, 0, in, sizeof in, &b, 0, 0, 0);  // CreateFile(size 0)
+    if (open_file(card_sd, LOG_PATH, 2 | 4, &log_file)) log_file = 0;  // (write, append)
     log_at = 0;
 }
 // a line: the text, then numbers in hexadecimal where it has %x (no other conversion)
@@ -357,6 +375,113 @@ static void say(const char *fmt, u32 a, u32 b, u32 c) {
     }
     log_line[n] = 0;
     log_put(log_line);
+}
+
+// ---------------------------------------------------------------- the card, opened once
+#ifndef ROM32_HOST_TEST
+// A request with no domain on a session of its own (kaiHEN's): a command, the process's id when `pid`, one handle copied when
+// `copy`, its arguments; the handle the answer copies, when it has one. In the thread's buffer: what was there is put back after.
+static u32 plain_call(u32 session, u32 type, u32 cmd, int pid, u32 copy, const void *in, u32 in_size, u32 *out_handle, u32 *out_word) {
+    u8 kept[0x100];
+    u8 *m = tls();
+    memcpy(kept, m, sizeof kept);
+    memset(m, 0, 0x100);
+    u8 *p = m + 8;
+    const int special = pid || copy;
+    if (special) {
+        wr32(p, (pid ? 1u : 0u) | (copy ? 1u << 1 : 0u)), p += 4;
+        if (pid) p += 8;  // (the kernel writes it)
+        if (copy) wr32(p, copy), p += 4;
+    }
+    u8 *d = m + (((u32)(p - m) + 15) & ~15u);
+    wr32(m, type);
+    wr32(m + 4, ((u32)(d - m) - 8 + 16 + in_size + 3) / 4 | (special ? 1u << 31 : 0u));
+    wr32(d, 0x49434653u), wr32(d + 8, cmd);  // "SFCI"
+    memcpy(d + 16, in, in_size);
+    u32 rc = svc_send(session);
+    if (!rc) {
+        u32 handle = 0;
+        if (rd32(m + 4) >> 31) {
+            const u32 sp = rd32(m + 8);
+            if ((sp >> 1) & 15) handle = rd32(m + 12 + ((sp & 1) ? 8 : 0));
+        }
+        const u8 *r = data_start(m, 0, 0);
+        rc = rd32(r) == 0x4F434653u ? rd32(r + 8) : 0x3E8u << 9 | 2;
+        if (out_handle) *out_handle = handle;
+        if (out_word) *out_word = rd32(r + 16);
+    }
+    memcpy(m, kept, sizeof kept);
+    return rc;
+}
+typedef u32 (*GetServiceFn)(u32 *, const char *, u32);
+typedef u32 (*SmFn)(void);
+static GetServiceFn sdk_get_service;
+static u32 next_definition(const char *name);
+// the SD card through kaiHEN (a Switch 2's): 0 when it is open
+static u32 card_through_hen(void) {
+    if (!sdk_get_service) sdk_get_service = (GetServiceFn)next_definition("_ZN2nn2sm16GetServiceHandleEPNS_3svc6HandleEPKcj");
+    const SmFn sm_init = (SmFn)next_definition("_ZN2nn2sm10InitializeEv"), sm_fini = (SmFn)next_definition("_ZN2nn2sm8FinalizeEv");
+    if (!sdk_get_service) return 1;
+    u32 ro = 0, hen = 0, root = 0, rc;
+    if (sm_init) sm_init();
+    rc = sdk_get_service(&ro, "ldr:ro", 6);
+    if (sm_fini) sm_fini();
+    if (rc) return 0x100000u | rc;
+    const u8 zero8[8] = {0};
+    rc = plain_call(ro, 4, 65019, 1, 0xFFFF8001u, zero8, 8, 0, 0);  // AttachProcess (the process's own handle)
+    if (rc) return 0x200000u | rc;
+    rc = plain_call(ro, 4, 65004, 1, 0, zero8, 8, &hen, 0);  // GetHomebrewSession
+    if (rc || !hen) return 0x300000u | rc;
+    rc = plain_call(hen, 4, 16, 0, 0, 0, 0, &root, 0);  // HEN's GetFilesystemRoot
+    if (rc || !root) return 0x400000u | rc;
+    u32 object = 0;
+    rc = plain_call(root, 5, 0, 0, 0, 0, 0, 0, &object);  // ConvertCurrentObjectToDomain
+    if (rc || !object) return 0x500000u | rc;
+    card_session = root;
+    rc = fs_call(object, 18, 0, 0, 0, &card_sd, 0, 0);  // OpenSdCardFileSystem
+    if (rc || !card_sd) {
+        card_session = 0, card_sd = 0;
+        return 0x600000u | rc;
+    }
+    return 0;
+}
+#endif
+static int card_state;  // 0: not tried; 1: open; -1: it couldn't be
+static u32 card_how;    // (how it was opened: 1 in the game's domain, 2 through kaiHEN)
+// The card, from a request of the game's on fsp-srv session `h` (whose object is `root`); under the lock. 1 when it is open
+static int card_open(u32 h, u32 root) {
+    if (card_state) return card_state > 0;
+    card_state = -1;
+#ifdef ROM32_HOST_TEST
+    card_session = h, card_sd = 1, card_state = 1, card_how = 1;
+    (void)root;
+    return 1;
+#else
+    card_session = h;
+    u32 rc = fs_call(root, 18, 0, 0, 0, &card_sd, 0, 0);  // OpenSdCardFileSystem, in the game's own domain
+    if (!rc && card_sd) {
+        card_how = 1;
+    } else {
+        card_session = 0, card_sd = 0;
+        const u32 hen = card_through_hen();
+        if (hen) {
+            char line[80] = "[rom32] the SD card can't be opened: ";
+            u32 n = str_len(line);
+            for (int sh = 28; sh >= 0; sh -= 4) line[n++] = "0123456789abcdef"[(rc >> sh) & 15];
+            line[n++] = ' ';
+            for (int sh = 28; sh >= 0; sh -= 4) line[n++] = "0123456789abcdef"[(hen >> sh) & 15];
+            line[n++] = '\n', line[n] = 0;
+            svc_debug(line, n);
+            return 0;
+        }
+        card_how = 2;
+    }
+    card_state = 1;
+    log_open();
+    say("[rom32] the card is open (%x: 1 in the game's domain, 2 through kaiHEN; session %x, object %x)\n", card_how, card_session,
+        card_sd);
+    return 1;
+#endif
 }
 
 // ---------------------------------------------------------------- the map: where the RomFS image is in the NSP
@@ -398,17 +523,9 @@ static int ready;  // 1: the map and the NSP open; -1: they couldn't be (the tit
 static int open_all(void) {
     if (ready) return ready > 0;
     ready = -1;
-#ifdef ROM32_HOST_TEST
-    sd_fs = 1;
-#endif
-    if (!sd_fs && (fs_call(fs_root, 18, 0, 0, 0, &sd_fs, 0, 0) || !sd_fs)) {  // OpenSdCardFileSystem
-        svc_debug("[rom32] the SD card can't be opened\n", 36);
-        return 0;
-    }
-    log_open();
-    say("[rom32] nx2-flow's 32-bit game files: the card is open (fsp-srv session %x, object %x)\n", fs_session, fs_root, 0);
+    if (!card_open(fs_session, fs_root)) return 0;
     u32 map, got;
-    if (open_file(sd_fs, MAP_PATH, 1, &map)) {
+    if (open_file(card_sd, MAP_PATH, 1, &map)) {
         say("[rom32] " MAP_PATH " can't be opened: the title's own files are given\n", 0, 0, 0);
         return 0;
     }
@@ -445,7 +562,7 @@ static int open_all(void) {
         char path[0x301];
         memcpy(path, head + MAP_HEAD + f * 0x300, 0x300);
         path[0x300] = 0;
-        if (open_file(sd_fs, path, 1, &nsp_file[f])) {
+        if (open_file(card_sd, path, 1, &nsp_file[f])) {
             say("[rom32] file %x of the map can't be opened: the title's own files are given\n", f, 0, 0);
             log_put(path), log_put("\n");
             return 0;
@@ -615,8 +732,188 @@ static void sm_request(u32 h, u8 *m, u32 size, u32 *rc) {
     }
 }
 
+// ---------------------------------------------------------------- the game's saves on the SD card
+// A game run in another title's place saves into that title's saves, which nx2-flow would swap with the game's own at each
+// start. With a folder written into this module's file (rom32_saves: nx2-flow writes it as the game starts, the path on the card
+// of the game's slot of saves, one folder per user in it, as the 64-bit stand-in's), the game's account saves (and its save for the console, in "device") are served
+// from that folder instead, and the title's are never touched: the game's OpenSaveDataFileSystem (51, or 53 read-only) is
+// answered with an object of this module's own; what the game asks of it is sent to the card's file system (card_sd), with the
+// user's folder put before each path. The files and directories the card hands back are given to the game as objects of the
+// module's own too (the card's domain may be another session's, kaiHEN's), each request to them sent on to the card's.
+// Commit and free space are the card's. With no folder, the game's saves are the title's, as before; with one and the card not
+// reached, the save is answered "not there": nx2-flow swaps nothing then, and the title's must not be reached.
+#define SAVE_OBJECT 0x4E583300u  // (the module's objects: SAVE_OBJECT + their slot)
+#define SAVE_SLOTS 96
+#define SAVE_USERS 8
+#define SAVE_NONE 0x7D402u       // (2002-1002, the file system's "not there")
+enum { SlotFree, SlotSave, SlotCard };
+static struct {
+    u32 kind, real, user;  // (SlotSave: the user's folder; SlotCard: the card's object, in card_session's domain)
+} slots[SAVE_SLOTS];
+static struct {
+    u64 lo, hi;
+    u32 ready;
+    char prefix[0x240];  // "<slot>/<user id, 32 hex digits>" or "<slot>/device"
+} save_users[SAVE_USERS];
+static u32 save_user_count;
+__attribute__((used)) volatile struct {
+    char magic[16];
+    char dir[0x200];  // (as kaiHEN and fsp-srv take it: "/nx2-flow/...", without "sdmc:")
+} rom32_saves = {"NX2ROM32-SAVES1", {0}};
+static char saves_dir[0x200];
+static int saves_state;  // 0: not read yet; 1: served from saves_dir; -1: no folder (the title's saves, as before)
+
+static int slot_new(u32 kind, u32 real, u32 user) {  // (under the lock)
+    for (int k = 0; k < SAVE_SLOTS; k++)
+        if (slots[k].kind == SlotFree) {
+            slots[k].kind = kind, slots[k].real = real, slots[k].user = user;
+            return k;
+        }
+    return -1;
+}
+// the folder written into this module, read once
+static void saves_read(void) {
+    if (saves_state) return;
+    u32 n = 0;
+    while (n < sizeof saves_dir - 1 && rom32_saves.dir[n]) saves_dir[n] = rom32_saves.dir[n], n++;
+    while (n && saves_dir[n - 1] == '/') n--;
+    saves_dir[n] = 0;
+    saves_state = n && saves_dir[0] == '/' ? 1 : -1;
+}
+// the user's folder (made on the card): its place in save_users, or -1
+static int save_user(u64 lo, u64 hi) {
+    int at = -1;
+    for (u32 k = 0; k < save_user_count; k++)
+        if (save_users[k].lo == lo && save_users[k].hi == hi) at = (int)k;
+    if (at < 0) {
+        if (save_user_count >= SAVE_USERS) return -1;
+        at = (int)save_user_count++;
+        char *p = save_users[at].prefix;
+        u32 n = 0;
+        for (; saves_dir[n]; n++) p[n] = saves_dir[n];
+        p[n++] = '/';
+        if (lo | hi) {
+            for (int half = 0; half < 2; half++)
+                for (int shift = 60; shift >= 0; shift -= 4) p[n++] = "0123456789abcdef"[((half ? lo : hi) >> shift) & 15];
+        } else {
+            for (const char *name = "device"; *name; name++) p[n++] = *name;
+        }
+        p[n] = 0;
+        save_users[at].lo = lo, save_users[at].hi = hi, save_users[at].ready = 0;
+    }
+    if (!save_users[at].ready) {
+        set_path(save_users[at].prefix);
+        const Bufs b = {(u32)path_buf, sizeof path_buf, 0, 0, 0, 0};
+        const u32 rc = fs_call(card_sd, 2, 0, 0, &b, 0, 0, 0);  // CreateDirectory (there already: 2002-0002)
+        if (rc && (rc & 0x3FFFFF) != 0x402) {
+            say("[rom32] saves: the folder %x can't be made: %x\n", (u32)at, rc, 0);
+            return -1;
+        }
+        save_users[at].ready = 1;
+        say("[rom32] saves: user %x%x served from the card\n", (u32)(hi >> 32), (u32)lo, 0);
+    }
+    return at;
+}
+// The game's request to open a save (in a domain: d, the domain's header; its arguments after the request's): 1 if answered here
+static int save_open(u32 h, u8 *m, const u8 *d, u32 object) {
+    const u8 *raw = d + 32, *attr = raw + 8;
+    const u64 program = rd64(attr), lo = rd64(attr + 8), hi = rd64(attr + 16);
+    // (the user's save space; an account's save (kind 1, a user) or the console's (kind 3, none); no rank or index; the game's own)
+    const int asked = raw[0] == 1 && (attr[0x20] == 1 ? (lo | hi) != 0 : attr[0x20] == 3 && !(lo | hi)) && !attr[0x21] && !attr[0x22] &&
+                      !attr[0x23] && !program;
+    if (!asked) return 0;
+    take();
+    saves_read();
+    if (saves_state < 0) {
+        give();
+        return 0;  // (no folder: the title's own saves, as before)
+    }
+    if (!fs_session) fs_session = h, fs_root = object;
+    const int card = card_open(h, object);
+    const int user = card ? save_user(lo, hi) : -1;
+    const int slot = user >= 0 ? slot_new(SlotSave, card_sd, (u32)user) : -1;
+    give();
+    if (slot < 0) say("[rom32] saves: the save can't be served (card %x, user %x): answered \"not there\"\n", (u32)card, (u32)user, 0);
+    answer(m, slot < 0 ? SAVE_NONE : 0, 0, 0, slot < 0 ? 0 : SAVE_OBJECT + (u32)slot);
+    return 1;
+}
+// A request to one of the module's objects: sent on to the card's object (a save's paths given the user's folder)
+static int save_request(u8 *m, u32 size, u8 *d, u32 kind, u32 *rc) {
+    const u32 at = rd32(d + 4) - SAVE_OBJECT;
+    take();
+    const u32 what = at < SAVE_SLOTS ? slots[at].kind : SlotFree, real = what ? slots[at].real : 0, user = what ? slots[at].user : 0;
+    if (what && kind == 2) slots[at].kind = SlotFree;
+    give();
+    *rc = 0;
+    if (kind == 2) {  // closed: a save's here (the card's file system is kept); one of the card's objects closed there too
+        if (what == SlotCard) {
+            wr32(d + 4, real);
+            *rc = forward(card_session, m, size);
+        } else {
+            answer(m, 0, 0, 0, 0);
+        }
+        return 1;
+    }
+    if (!what || kind != 1) {
+        answer(m, SAVE_NONE, 0, 0, 0);
+        return 1;
+    }
+    const u32 cmd = rd32(d + 24);
+    char paths[2][0x301];
+    if (what == SlotSave) {
+        // the paths (the request's pointers, at most two: a rename's) given the user's folder
+        const char *prefix = save_users[user % SAVE_USERS].prefix;
+        const u32 w0 = rd32(m), w1 = rd32(m + 4);
+        u8 *x = m + 8;
+        if (w1 >> 31) {
+            const u32 sp = rd32(x);
+            x += 4 + ((sp & 1) ? 8 : 0) + 4 * (((sp >> 1) & 15) + ((sp >> 5) & 15));
+        }
+        const u32 nx = (w0 >> 16) & 15;
+        for (u32 k = 0; k < nx && k < 2; k++, x += 8) {
+            const u32 dw = rd32(x), said_size = dw >> 16;
+            const char *said = (const char *)rd32(x + 4);
+            char *p = paths[k];
+            u32 n = 0;
+            for (; prefix[n] && n < 0x300; n++) p[n] = prefix[n];
+            const int root = said && said_size >= 2 && said[0] == '/' && !said[1];  // (the save's root is the user's folder itself)
+            for (u32 j = 0; said && !root && j < said_size && said[j]; j++) {
+                if (n >= 0x300) {
+                    answer(m, SAVE_NONE, 0, 0, 0);  // (cut short, it would name another file)
+                    return 1;
+                }
+                p[n++] = said[j];
+            }
+            for (u32 j = n; j < 0x301; j++) p[j] = 0;
+            wr32(x, (dw & 0xFFFF) | 0x301u << 16), wr32(x + 4, (u32)p);
+        }
+    }
+    wr32(d + 4, real);  // (the card's object in place of the module's)
+    *rc = forward(card_session, m, size);
+    if (*rc) return 1;
+    // an object handed back (a save's OpenFile, OpenDirectory: nothing but the object after the result) made one of the module's
+    u8 *r = data_start(m, 0, 0);
+    if (rd32(r) && rd32(r + 16) == 0x4F434653u && !rd32(r + 24)) {
+        if (what == SlotSave && (cmd == 8 || cmd == 9) && rd32(r) == 1) {
+            take();
+            const int slot = slot_new(SlotCard, rd32(r + 32), 0);
+            give();
+            if (slot >= 0) {
+                wr32(r + 32, SAVE_OBJECT + (u32)slot);
+            } else {  // (no room: the card's object closed, and the game told "not there")
+                const u32 lost = rd32(r + 32);
+                fs_call_close(lost);
+                answer(m, SAVE_NONE, 0, 0, 0);
+            }
+        } else {
+            say("[rom32] saves: command %x handed back %x objects, not served\n", cmd, rd32(r), 0);
+        }
+    }
+    return 1;
+}
+
 // a message to a session of fsp-srv's: 1 if it was answered here
-static int fs_request(u32 h, u8 *m) {
+static int fs_request(u32 h, u8 *m, u32 size, u32 *rc_out) {
     const u32 type = rd32(m) & 0xFFFF;
     if (type != 4 && type != 6) return 0;
     u32 buf, buf_size;
@@ -628,6 +925,12 @@ static int fs_request(u32 h, u8 *m) {
     static u32 fs_said;
     if (fs_said < 24 && object != ROM_OBJECT)  // (the first requests to fsp-srv, in the kernel's debug output)
         fs_said++, say("[rom32] fsp-srv: type %x, %x, command %x\n", type, rd32(d), has_cmd ? cmd : rd32(d + 8));
+    *rc_out = 0;
+    if (object - SAVE_OBJECT < SAVE_SLOTS) return save_request(m, size, (u8 *)d, kind, rc_out);
+    // (a request to open a save brings nothing but its numbers: no buffer, no handle, no process id)
+    if (kind == 1 && has_cmd && (cmd == 51 || cmd == 53) && !(rd32(m) >> 16) && !(rd32(m + 4) >> 31) && !d[1] &&
+        (d[2] | d[3] << 8) == 0x58 && save_open(h, m, d, object))
+        return 1;
     if (object != ROM_OBJECT) {
         if (kind != 1 || !has_cmd || (cmd != 200 && cmd != 205)) {
             if (rd32(d) == 0x49434653u && rd32(d + 8) == 200 && !reads_said++)
@@ -690,7 +993,8 @@ __attribute__((visibility("default"))) u32 _ZN2nn2sf4hipc15SendSyncRequestENS_3s
             if (got) take(), add_fs(got), give();
             return rc;
         }
-        if (fs_request(h, m)) return 0;
+        u32 rc;
+        if (fs_request(h, m, size, &rc)) return rc;
         return forward(h, m, size);
     }
     if (type == 17 || type == 4) {
@@ -704,8 +1008,6 @@ __attribute__((visibility("default"))) u32 _ZN2nn2sf4hipc15SendSyncRequestENS_3s
 #ifndef ROM32_HOST_TEST
 // nn::sm::GetServiceHandle(nn::svc::Handle *, const char *, unsigned): the SDK asks sm for its services here, with its own message
 // to sm (not through the function above). Done by the SDK's own; a session of fsp-srv's it gives is noted
-typedef u32 (*GetServiceFn)(u32 *, const char *, u32);
-static GetServiceFn sdk_get_service;
 __attribute__((visibility("default"))) u32 _ZN2nn2sm16GetServiceHandleEPNS_3svc6HandleEPKcj(u32 *out, const char *name, u32 len) {
     if (!sdk_get_service) {
         sdk_get_service = (GetServiceFn)next_definition("_ZN2nn2sm16GetServiceHandleEPNS_3svc6HandleEPKcj");

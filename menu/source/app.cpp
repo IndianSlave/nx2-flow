@@ -360,9 +360,10 @@ static std::string GameLanguageName(const std::string& said) {
 // The service stand-in (game.cfg's standin=on|off): on by default (since the module loads in native games too: tried with
 // several, 2026-12-01), and to be turned off for a game that closes as it starts. Never for a 32-bit game (the module is
 // 64-bit code).
-static bool standin_default(int kind) { return kind != 4; }
+// (a 32-bit game's stand-in is the 32-bit module, rom32: its saves on the card, on by default too)
+static bool standin_default(int kind) { (void)kind; return true; }
 static bool standin_on(const std::string& said, int kind) {
-    return kind != 4 && (said == "on" || (said != "off" && standin_default(kind)));
+    return said == "on" || (said != "off" && standin_default(kind));
 }
 static std::vector<std::string> mods_checked(const std::string& said) {
     std::vector<std::string> names;
@@ -3311,8 +3312,9 @@ Platform::LayeredStart App::LayeredFor(const Game& game) const {
     }
 #ifdef NX2FLOW_SWITCH1
     // (Atmosphère: the game's own main.npdm and RomFS image as they are; kaiHEN's whole-RomFS mark, name filter and stand-in module
-    // aren't Atmosphère's)
-    s.whole = false, s.standin = false, s.sdsaves = false, s.ngc = false, s.gpu_mb = 0;
+    // aren't Atmosphère's; a 32-bit game's stand-in is the 32-bit module of a prepared game, which serves its saves from the card)
+    s.whole = false, s.ngc = false, s.gpu_mb = 0;
+    if (s.kind != 4) s.standin = false, s.sdsaves = false;
 #endif
     return s;
 }
@@ -5064,10 +5066,12 @@ std::vector<App::Row> App::SheetRows() {
              true});
         add(kCatStart, kSheetStandin,
             {"Service stand-in",
-             game_kind == 4 ? "N/A (32-bit)" : self ? "Not used (in place of itself)" : standin_now ? "On" : "Off",
-             "IF THE GAME CLOSES WITH AN ERROR ON LAUNCH, SET THIS TO OFF. Provides missing system services and enables "
-             "Saves on the card; turning it Off swaps saves with the donor title instead.",
-             game_kind != 4});
+             self ? "Not used (in place of itself)" : standin_now ? (game_kind == 4 ? "On (32-bit module)" : "On") : "Off",
+             game_kind == 4 ? "IF THE GAME CLOSES WITH AN ERROR ON LAUNCH, SET THIS TO OFF. A 32-bit module that enables Saves on the card; "
+                              "turning it Off swaps saves with the donor title instead."
+                            : "IF THE GAME CLOSES WITH AN ERROR ON LAUNCH, SET THIS TO OFF. Provides missing system services and enables "
+                              "Saves on the card; turning it Off swaps saves with the donor title instead.",
+             true});
         const std::string whole = Value(game_cfg, "whole");
         add(kCatStart, kSheetWhole,
             {"Whole RomFS",
@@ -5138,7 +5142,10 @@ std::vector<App::Row> App::SheetRows() {
             go.help = Value(game_cfg, "selfsave").empty() ? "Starts over this game's own installed copy using its console saves."
                                                           : "Starts over this game's own installed copy using the selected SD save slot.";
         } else {
-            const bool saves_on_card = game_kind != 4 && standin_now && Value(game_cfg, "sdsaves") != "off";
+            bool saves_on_card = standin_now && Value(game_cfg, "sdsaves") != "off";
+#ifdef NX2FLOW_SWITCH1
+            saves_on_card = saves_on_card && game->prepared;  // (a prepared 32-bit game's: served by its module, rom32)
+#endif
             go.help = "Starts in place of " + preview.name + (preview.random ? " (or another random donor)" : "") +
                       (saves_on_card ? " with SD card saves (donor saves untouched)." : " by swapping saves with the donor.");
         }
@@ -5219,8 +5226,8 @@ std::vector<App::Row> App::SheetRows() {
             {"Saves on the card",
              self ? "Not used (in place of itself)" : !standin_now ? "Off (requires stand-in)" : Value(game_cfg, "sdsaves") == "off" ? "Off" : "On",
              "Reads and writes saves directly in " + SlotDir(*game, SlotInUse()) +
-                 "/ without touching donor saves (requires kaiHEN 20261201+ with the modified HEN and Service stand-in; not for 32-bit "
-                 "games). Set it to Off if a game has trouble saving.",
+                 "/ without touching donor saves (requires kaiHEN 20261201+ with the modified HEN and Service stand-in; for a 32-bit game, its "
+                 "32-bit module). Set it to Off if a game has trouble saving.",
              standin_now});
     }
 
@@ -5444,9 +5451,6 @@ void App::ChangeSheet(int row, int dir, bool press) {
     }
     if (row == kSheetStandin) {
         const int kind = game->kind ? game->kind : 1;
-        if (kind == 4) {
-            return;
-        }
         // (the other of what it is now; said in game.cfg only when it isn't the default for the game's kind)
         const bool to = !standin_on(Value(game_cfg, "standin"), kind);
         if (to == standin_default(kind)) {

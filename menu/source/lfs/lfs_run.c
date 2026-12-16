@@ -537,6 +537,7 @@ static int game_services_missing(u64 donor, char *out, size_t size) {
 // then never written, so its size doesn't matter: no title is left out for a small save, nothing is warned of, and no
 // enlarging is offered. Not for the game in its own place (no module there; nothing is warned of there either).
 static int card_saves_planned(void) {
+    if (G->kind == 4) return G->sdsaves && G->standin && G->saves && G->saves[0] && hen_serves_npdm();  // (the 32-bit module's)
     if (!G->sdsaves || !G->standin || !standin_fits(G->kind) || !G->saves || !G->saves[0]) return 0;
     const int is = standin_file(STANDIN_NSO);  // (an earlier one that can't serve them: they are swapped with the title's)
     return is > 0 && (is & STANDIN_SAVES) && hen_serves_npdm();
@@ -981,14 +982,38 @@ static int paths_in(const char *at, int image, int loose) {
     return 1;
 }
 
-#ifdef NX2FLOW_SWITCH1
-// The 32-bit module built into the menu (loader/rom32, menu/source/rom32_nso.S): a prepared game's own copy, written when it was
-// prepared, is made this one at each start, so a menu with a newer module needs no new preparing
+// The 32-bit module built into the menu (loader/rom32, menu/source/rom32_nso.S), with the folder of the game's saves on the card
+// written into it (after its mark NX2ROM32-SAVES1: 0x200 bytes, the path as fsp-srv takes it, without "sdmc:"), or none: the
+// game's saves are then the title's. Its size in *size; NULL if the mark isn't found or the path doesn't fit
 extern const unsigned char kRom32Nso[], kRom32NsoEnd[];
-static void rom32_refresh(const char *exefs) {
+static const unsigned char *rom32_image(const char *saves, size_t *size) {
+    static unsigned char m[0x10000];
+    *size = (size_t)(kRom32NsoEnd - kRom32Nso);
+    if (*size > sizeof m) return NULL;
+    memcpy(m, kRom32Nso, *size);
+    static const char magic[16] = "NX2ROM32-SAVES1";
+    for (size_t k = 0; k + 16 + 0x200 <= *size; k++) {
+        if (memcmp(m + k, magic, 16)) continue;
+        if (saves && !strncmp(saves, "sdmc:", 5)) saves += 5;
+        if (saves && (saves[0] != '/' || strlen(saves) >= 0x200)) return NULL;
+        if (saves) memcpy(m + k + 16, saves, strlen(saves));
+        return m;
+    }
+    return NULL;
+}
+
+#ifdef NX2FLOW_SWITCH1
+// A prepared game's own copy of the module, written when it was prepared, is made the menu's at each start (with the folder of its
+// saves, saves, or none), so a menu with a newer module needs no new preparing
+static void rom32_refresh(const char *exefs, const char *saves) {
     static const char mark[] = "/nx2-flow/rom32.map";  // (a string only the module has)
     static unsigned char was[0x10000];
-    const size_t size = (size_t)(kRom32NsoEnd - kRom32Nso);
+    size_t size;
+    const unsigned char *image = rom32_image(saves, &size);
+    if (!image) {
+        say("the 32-bit module couldn't be given the saves' folder (%s): the title's saves are used\n", saves ? saves : "none");
+        image = rom32_image(NULL, &size);
+    }
     for (int k = 0; k <= 9; k++) {
         char path[400];
         snprintf(path, sizeof path, "%s/subsdk%d", exefs, k);
@@ -1000,18 +1025,55 @@ static void rom32_refresh(const char *exefs) {
         int ours = 0;
         for (size_t i = 0; full && i + sizeof mark - 1 <= n && !ours; i++) ours = !memcmp(was + i, mark, sizeof mark - 1);
         if (!ours) continue;
-        if (n == size && !memcmp(was, kRom32Nso, size)) {
+        if (n == size && !memcmp(was, image, size)) {
             say("the 32-bit module (subsdk%d) is the menu's own\n", k);
             return;
         }
         f = fopen(path, "wb");
-        const int good = f && fwrite(kRom32Nso, 1, size, f) == size;
+        const int good = f && fwrite(image, 1, size, f) == size;
         if (f && fclose(f)) say("subsdk%d couldn't be closed\n", k);
         say(good ? "the 32-bit module (subsdk%d) made the menu's own (%u bytes)\n" : "the 32-bit module (subsdk%d) couldn't be written\n", k,
             (unsigned)size);
         return;
     }
     say("the game's exefs has no 32-bit module: prepare it again\n");
+}
+#endif
+
+#ifndef NX2FLOW_SWITCH1
+// The 32-bit module built into the menu (loader/rom32, menu/source/rom32_nso.S), put in a 32-bit game's code in kaiHEN's folder as
+// the 64-bit stand-in is (that one can't load in a 32-bit process): in the highest subsdk slot the game has a stub for, that stub
+// set aside as <slot>.stub.nx2, which Put back undoes (stand_in_out). It serves the game's saves from the card (the folder written into it, rom32_image), the
+// card opened through kaiHEN's RO and HEN. 1 when it is in
+static int rom32_in(const char *at, const char *saves) {
+    char stub[300], aside[320], slot[300];
+    int k = 9;
+    for (; k >= 0; k--) {
+        snprintf(stub, sizeof stub, "%s/exefs/subsdk%d.stub", at, k), snprintf(slot, sizeof slot, "%s/exefs/subsdk%d", at, k);
+        if (exists(stub) && !exists(slot)) break;
+    }
+    if (k < 0) {
+        say("the 32-bit module: the game has every subsdk slot, none is free for it: not put in\n");
+        return 0;
+    }
+    snprintf(aside, sizeof aside, "%s.nx2", stub);
+    if (exists(aside) || rename(stub, aside)) {
+        say("the 32-bit module: %s couldn't be set aside: not put in\n", stub);
+        return 0;
+    }
+    size_t size;
+    const unsigned char *image = rom32_image(saves, &size);
+    FILE *f = image ? fopen(slot, "wb") : NULL;
+    const int ok = f && fwrite(image, 1, size, f) == size;
+    if (f && fclose(f)) f = NULL;
+    if (ok && f) {
+        say("the 32-bit module put in as subsdk%d (%u bytes; sdmc:/nx2-flow/rom32-log.txt says what it does)\n", k, (unsigned)size);
+        return 1;
+    }
+    remove(slot);
+    rename(aside, stub);
+    say("the 32-bit module couldn't be written: not put in\n");
+    return 0;
 }
 #endif
 
@@ -1195,7 +1257,19 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             }
             say("prepared, not unpacked: rom32.map (%u KB) copied to sdmc:/nx2-flow/; the game's files are read from its NSP "
                 "(sdmc:/nx2-flow/rom32-log.txt says how)\n", (unsigned)(all >> 10));
-            rom32_refresh(ex);
+            // (the game's saves straight from its slot on the card, served by the module: the slot is written into it, and nothing
+            // is swapped with the title's. With no slot (the game in place of itself), none is written)
+            const char *sv = G->sdsaves && G->saves && G->saves[0] && !strncmp(G->saves, "sdmc:/", 6) ? G->saves : NULL;
+            if (G->saves && G->saves[0] && !G->sdsaves) say("saves on the card: off (the game's options): swapped with the title's, as before\n");
+            if (sv) mkdirs_for(sv), mkdir(sv, 0777);
+            size_t image_size;
+            if (sv && (!is_dir(sv) || !rom32_image(sv, &image_size))) {
+                say("saves: %s can't be given to the 32-bit module: swapped with the title's instead\n", sv);
+                sv = NULL;
+            }
+            rom32_refresh(ex, sv);
+            saves_on_card = sv != NULL;
+            if (sv) say("saves: served by the 32-bit module from %s (the title's own are left as they are)\n", sv);
         }
         // (a romfs.bin written in parts, romfs.bin/00, 01...: marked as one file, the console's own way of a file larger than FAT32
         // takes, which Atmosphère then reads as the one image)
@@ -1230,7 +1304,24 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->noaoc ? NULL : G->home) == 2;
             if (sv && !saves_on_card) say("saves: the module on the card can't serve them (an earlier one?): swapped with the title's instead\n");
         }
-        else say(G->kind == 4 ? "the service stand-in isn't put in a 32-bit game (it is 64-bit code): a service the title doesn't allow is refused\n"
+        else if (G->kind == 4 && G->standin) {
+            // (the 64-bit stand-in can't load in a 32-bit process: the 32-bit module in its place, for the saves on the card. No
+            // map: the game's files are its own, unpacked; one left by an earlier start is taken out, and the module's files with it)
+            mkdir("sdmc:/nx2-flow", 0777);
+            remove("sdmc:/nx2-flow/rom32.map"), remove("sdmc:/nx2-flow/rom32-log.txt");
+            const char *sv = G->sdsaves && G->saves && hen_serves_npdm() && !strncmp(G->saves, "sdmc:/", 6) ? G->saves : NULL;
+            if (G->saves && !sv)
+                say(G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
+                               : "saves on the card: off (the game's options): swapped with the title's, as before\n");
+            if (sv) mkdirs_for(sv), mkdir(sv, 0777);
+            if (sv && !is_dir(sv)) say("saves: %s couldn't be made: swapped with the title's instead\n", sv), sv = NULL;
+            if (sv && rom32_in(at, sv)) {
+                saves_on_card = 1;
+                say("saves: served by the 32-bit module from %s (the title's own are left as they are)\n", sv);
+            }
+            else if (sv) say("saves: the 32-bit module isn't in: swapped with the title's instead\n");
+        }
+        else say(G->kind == 4 ? "the 32-bit module: off (the game's options): the saves are swapped with the title's\n"
                               : "the service stand-in: off (the game's options): a service the title doesn't allow is refused, as the console "
                                 "does, and the saves are swapped with the title's\n");
     }
