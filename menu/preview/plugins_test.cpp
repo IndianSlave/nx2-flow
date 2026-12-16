@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,36 @@ const Flow::Game* ByFile(const std::vector<Flow::Game>& games, const std::string
     }
     return nullptr;
 }
+
+// A pretend USB drive or PC: a folder of the PC this test runs on, listed and read as the menu reads one.
+Plugins::ListFn ListOf(const fs::path& root) {
+    return [root](const std::string& path) {
+        std::vector<Plugins::Entry> out;
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(root / path.substr(1), ec)) {
+            out.push_back({e.path().filename().string(), e.is_directory(), e.is_directory() ? 0 : static_cast<std::uint64_t>(e.file_size())});
+        }
+        return out;
+    };
+}
+Nup::OpenFn OpenOf(const fs::path& root, int* opened) {
+    return [root, opened](const std::string& path, std::uint64_t& size) -> Nup::ReadFn {
+        std::shared_ptr<std::FILE> f{std::fopen((root / path.substr(1)).string().c_str(), "rb"), [](std::FILE* x) {
+                                         if (x) {
+                                             std::fclose(x);
+                                         }
+                                     }};
+        if (!f) {
+            return {};
+        }
+        ++*opened;
+        std::fseek(f.get(), 0, SEEK_END);
+        size = static_cast<std::uint64_t>(std::ftell(f.get()));
+        return [f](std::uint64_t at, void* to, std::size_t n) {
+            return std::fseek(f.get(), static_cast<long>(at), SEEK_SET) == 0 && std::fread(to, 1, n, f.get()) == n;
+        };
+    };
+}
 } // namespace
 
 int main() {
@@ -75,7 +106,7 @@ int main() {
             "# a comment\n"
             "name = Dolphin\n"
             "nro = sdmc:/switch/dolphin/dolphin-nx2.nro\n"
-            "folders = /games/wii | /games/gc/ | /games/wii\n"
+            "folders = /games/wii | /games/gc/ | /games/wii | usb:/games/wii | pc:/gc/ | ums0:/wii | ums1:/x\n"
             "folders_from = /switch/dolphin/launcher.ini|Library/Source\n"
             "extensions = iso|gcm|wbfs|ciso|rvz|.wia\n"
             "depth = 1\n"
@@ -149,8 +180,45 @@ int main() {
     Check(d && d->nro == "/switch/dolphin/dolphin-nx2.nro", "its nro as a path of the card");
     Check(d && d->folders.size() == 3, "its folders: /games/wii, /games/gc and launcher.ini's sdmc:/extra (once each; the USB one left)");
     Check(d && d->extensions.size() == 6 && d->extensions.back() == "wia", "its extensions, the dot taken off");
+    Check(d && d->usb_folders == std::vector<std::string>{"/games/wii", "/wii"} && d->pc_folders == std::vector<std::string>{"/gc"},
+          "its USB drive's folders (usb:, its program's ums0:, launcher.ini's once) and its PC's; another device's left");
     const Plugins::Plugin* o = Plugins::Find(plugins, "other");
     Check(o && !o->error.empty(), "the other plugin's program isn't there: " + (o ? o->error : std::string{}));
+    Check(d && o && Plugins::CantRead(*d, false).empty() && !Plugins::CantRead(*d, true).empty() && !Plugins::CantRead(*o, false).empty(),
+          "who can be given a USB drive's game, and why not: " + (o ? Plugins::CantRead(*o, false) : std::string{}));
+
+    // (the games of a USB drive's folders, read where they are: a disc's header through what reads the drive)
+    const fs::path drive = card / "pretend-usb";
+    Put(drive / "games/wii/Remote Disc (USA).iso", Header("RXXE01", "A USB DISC", true));
+    Put(drive / "games/wii/sub/Deeper.iso", Header("GYYE01", "", false));
+    Put(drive / "games/wii/sub/two/Too Deep.iso", Header("GZZE01", "TOO DEEP", false));
+    PutText(drive / "games/wii/readme.txt", "x");
+    Put(drive / "games/wii/.hidden.iso", Header("RFFE01", "HIDDEN", true));
+    if (d && o) {
+        int opened = 0;
+        const std::vector<Flow::Game> remote = Plugins::ScanRemote(*d, false, d->usb_folders, d->depth, ListOf(drive), OpenOf(drive, &opened), "");
+        for (const Flow::Game& g : remote) {
+            std::printf("     %-34s %-8s %-14s %s\n", g.path.c_str(), g.cover_code.c_str(), g.title.c_str(), g.note.c_str());
+        }
+        Check(remote.size() == 2 && opened == 2, "a USB drive's games: two, one folder down (no text, no hidden file, nothing deeper)");
+        const Flow::Game* usb = ByFile(remote, "Remote Disc (USA).iso");
+        Check(usb && usb->path == "usb:/games/wii/Remote Disc (USA).iso" && usb->Remote() && usb->cover_code == "RXXE01" &&
+                  usb->title == "A USB DISC" && usb->note == "Dolphin - Wii, on the USB drive" && !usb->banner_icon && usb->size > 0,
+              "a USB drive's game: its path, its disc's facts, its note");
+        if (usb) {
+            Check(Plugins::ProgramPath(*d, *usb) == "ums0:/games/wii/Remote Disc (USA).iso", "its path as its program names it");
+            Check(Plugins::Arguments(*d, *usb, "m") == "--game \"ums0:/games/wii/Remote Disc (USA).iso\" --by \"m\"", "its arguments");
+        }
+        const Flow::Game* deeper = ByFile(remote, "Deeper.iso");
+        Check(deeper && deeper->title == "Deeper" && deeper->cover_code == "GYYE01", "a disc with no title: its file's name");
+        Check(Plugins::ScanRemote(*o, false, {"/"}, 3, ListOf(drive), OpenOf(drive, &opened), "").empty(),
+              "a plugin with no usb = : nothing listed of a USB drive");
+        Check(Plugins::ScanRemote(*d, true, d->pc_folders, d->depth, ListOf(drive), OpenOf(drive, &opened), "10.0.0.2").empty(),
+              "nor of a PC with no pc =");
+        std::atomic<bool> stop{true};
+        Check(Plugins::ScanRemote(*d, false, d->usb_folders, d->depth, ListOf(drive), OpenOf(drive, &opened), "", &stop).empty(),
+              "stopped: nothing read");
+    }
 
     const std::vector<Flow::Game> games = Plugins::Scan(plugins);
     for (const Flow::Game& g : games) {
@@ -243,7 +311,8 @@ int main() {
         fs::remove(card / "nx2-flow/plugins/other.ini");
         fs::copy_file("../docs/plugins/toronja.ini", card / "nx2-flow/plugins/toronja.ini", fs::copy_options::overwrite_existing);
         PutText(card / "switch/toronja.nro", "not really an nro");
-        PutText(card / "switch/toronja/config/config.ini", "[Switch]\nroms_dir = sdmc:/switch/toronja/roms/\nroms_dir_2 = sdmc:/more3ds\n");
+        PutText(card / "switch/toronja/config/config.ini",
+                "[Switch]\nroms_dir = sdmc:/switch/toronja/roms/\nroms_dir_2 = sdmc:/more3ds\nroms_dir_3 = ums0:/3ds\nroms_dir_4 = /bare\n");
         // A cartridge's dump: NCSD, its first partition an NCCH (not encrypted) whose ExeFS holds an SMDH.
         const auto ncsd = [](const char* product, std::uint64_t title_id, const char* title, bool crypted) {
             std::vector<std::uint8_t> f(0x4000 + 0x400 + 0x36C0, 0);
@@ -282,6 +351,7 @@ int main() {
             std::printf("     toronja folder: %s\n", f.c_str());
         }
         Check(t && t->folders.size() == 2, "toronja: /switch/toronja/roms and roms_dir_2's /more3ds (roms_dir the same folder)");
+        Check(t && t->usb_folders == std::vector<std::string>{"/3ds"} && t->pc_folders.empty(), "toronja: roms_dir_3's USB drive's /3ds");
         Check(t && t->read == "3ds" && t->icon == "banner" && t->case_aspect > 0.85f && t->case_aspect < 0.95f, "toronja: read 3ds, its icon, its case");
         const std::vector<Flow::Game> found = t ? Plugins::ScanFolders(*t, t->folders, t->depth) : std::vector<Flow::Game>{};
         const auto named = [&](const std::string& file) -> const Flow::Game* {
@@ -301,6 +371,26 @@ int main() {
         const Flow::Game* locked = named("Locked.cci");
         Check(locked && locked->title == "Locked" && locked->cover_code == "XYZE", "an encrypted one: its file's name, its code from the header");
         Check(!named("An Update.3ds") && !named("x.cia") && found.size() == 2, "no update, no CIA");
+        if (t) {
+            // (the same games on a USB drive and on a PC: read there, started with the program's names of them, the PC's address)
+            const fs::path there = card / "pretend-pc";
+            Put(there / "3ds/One Game (USA).3ds", ncsd("CTR-P-ABCE", 0x0004000000123400ull, "One: Game", false));
+            Put(there / "3ds/An Update.3ds", ncsd("CTR-U-ABCE", 0x0004000E00123400ull, "Update", false));
+            int opened = 0;
+            const std::vector<Flow::Game> usb = Plugins::ScanRemote(*t, false, t->usb_folders, t->depth, ListOf(there), OpenOf(there, &opened), "");
+            Check(usb.size() == 1 && usb[0].title == "One: Game" && usb[0].publisher == "Maker" && usb[0].cover_code == "ABCE" &&
+                      usb[0].note == "Nintendo 3DS, on the USB drive",
+                  "toronja on a USB drive: the game's facts read there, no update");
+            const std::vector<Flow::Game> pc = Plugins::ScanRemote(*t, true, {"/3ds/"}, t->depth, ListOf(there), OpenOf(there, &opened), "192.168.1.20:28380");
+            Check(pc.size() == 1 && pc[0].path == "net:/3ds/One Game (USA).3ds" && pc[0].net_host == "192.168.1.20:28380", "toronja on a PC");
+            if (!usb.empty() && !pc.empty()) {
+                const std::string a = Plugins::Arguments(*t, usb[0], "m"), b = Plugins::Arguments(*t, pc[0], "m");
+                std::printf("     usb: %s\n     pc:  %s\n", a.c_str(), b.c_str());
+                Check(a == "--game \"ums0:/3ds/One Game (USA).3ds\"", "toronja's arguments for a USB drive's game");
+                Check(b == "--game \"pc:/3ds/One Game (USA).3ds\" --pc \"192.168.1.20:28380\"", "and for a PC's: its address too");
+                Check(one && Plugins::Arguments(*t, *one, "m") == "--game \"" + Flow::OnCard(one->path) + "\"", "and for the card's: no --pc");
+            }
+        }
         if (one) {
             std::string why;
             Check(Ctr::Icon(one->path, "/cache/one", why) != nullptr, "its icon (" + why + ")");

@@ -185,6 +185,33 @@ std::string CardPath(std::string p) {
     return p;
 }
 
+/// Where a folder a plugin names is: 0 the card, 1 a USB drive, 2 a PC, -1 a device the menu doesn't read; `path` its path
+/// there ("/x"). A USB drive's and a PC's are named by the program's own names of them (`usb`, `pc`: "ums0:/x") or, with
+/// `menu_names`, also by the menu's ("usb:/x", "pc:/x").
+int Where(const Plugin& p, const std::string& folder, bool menu_names, std::string& path) {
+    const auto under = [&](const std::string& root) {
+        if (root.empty() || folder.size() < root.size() || Lower(folder.substr(0, root.size())) != Lower(root)) {
+            return false;
+        }
+        path = CardPath(folder.substr(root.size()));
+        return true;
+    };
+    if (under(p.usb) || (menu_names && under("usb:"))) {
+        return 1;
+    }
+    if (under(p.pc) || (menu_names && under("pc:"))) {
+        return 2;
+    }
+    const std::size_t colon = folder.find(':'), slash = folder.find('/');
+    if (colon != std::string::npos && (slash == std::string::npos || colon < slash) && Lower(folder.substr(0, colon)) != "sdmc") {
+        return -1; // (another device's: "ums1:/", "romfs:/"...)
+    }
+    path = CardPath(folder);
+    return 0;
+}
+
+constexpr std::size_t kMostRemote = 2000; // (games listed of a USB drive's or a PC's folders, at most)
+
 void Replace(std::string& text, const std::string& what, const std::string& with) {
     for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + with.size())) {
         text.replace(at, what.size(), with);
@@ -235,28 +262,41 @@ bool ReadDisc(const std::string& card_path, Disc& out) {
     if (!f) {
         return false;
     }
+    const bool ok = ReadDiscBy(
+        [f](std::uint64_t at, void* to, std::size_t size) {
+            return at <= 0x7FFFFFFFu && ReadAt(f, static_cast<long>(at), static_cast<std::uint8_t*>(to), size);
+        },
+        out);
+    std::fclose(f);
+    return ok;
+}
+
+bool ReadDiscBy(const Nup::ReadFn& read, Disc& out) {
+    if (!read) {
+        return false;
+    }
+    const auto at = [&](std::uint64_t where, std::uint8_t* to, std::size_t size) { return read(where, to, size); };
     std::uint8_t head[0x80] = {};
     bool ok = false;
-    if (ReadAt(f, 0, head, sizeof head)) {
+    if (at(0, head, sizeof head)) {
         if (std::memcmp(head, "WBFS", 4) == 0) {
             // (WBFS: the disc's header is copied at the start of its first disc's entry, one of the drive's sectors in)
             const unsigned shift = head[8];
             std::uint8_t disc[0x80];
-            ok = shift >= 9 && shift <= 16 && ReadAt(f, 1L << shift, disc, sizeof disc) && FromHeader(disc, sizeof disc, false, false, out);
+            ok = shift >= 9 && shift <= 16 && at(std::uint64_t{1} << shift, disc, sizeof disc) && FromHeader(disc, sizeof disc, false, false, out);
         } else if (std::memcmp(head, "CISO", 4) == 0) {
             // (CISO: a map of 0x8000 bytes, then the blocks that are there; the first one always is)
             std::uint8_t disc[0x80];
-            ok = ReadAt(f, 0x8000, disc, sizeof disc) && FromHeader(disc, sizeof disc, false, false, out);
+            ok = at(0x8000, disc, sizeof disc) && FromHeader(disc, sizeof disc, false, false, out);
         } else if ((std::memcmp(head, "WIA\x01", 4) == 0 || std::memcmp(head, "RVZ\x01", 4) == 0)) {
             // (WIA and RVZ: their second header, at 0x48, has the disc's kind (1 GameCube, 2 Wii) and its first 0x80 bytes)
             const std::uint32_t kind = Big32(head + 0x48);
             std::uint8_t disc[0x80];
-            ok = ReadAt(f, 0x58, disc, sizeof disc) && FromHeader(disc, sizeof disc, kind == 2, kind == 1, out);
+            ok = at(0x58, disc, sizeof disc) && FromHeader(disc, sizeof disc, kind == 2, kind == 1, out);
         } else {
             ok = FromHeader(head, sizeof head, false, false, out); // (a whole disc: iso, gcm)
         }
     }
-    std::fclose(f);
     return ok;
 }
 
@@ -295,11 +335,21 @@ std::vector<Plugin> Load() {
                 p.nro = at;
             }
         }
+        // (how the program names a USB drive and a PC: read first, as folders may be named so)
+        p.usb = value("usb");
+        p.pc = value("pc");
         std::set<std::string> seen;
-        for (const std::string& folder : Split(value("folders"), '|')) {
-            if (seen.insert(Lower(CardPath(folder))).second) {
-                p.folders.push_back(CardPath(folder));
+        // (a folder of the card, a USB drive's or a PC's, each once)
+        const auto take = [&](const std::string& folder, bool menu_names) {
+            std::string path;
+            const int where = Where(p, folder, menu_names, path);
+            if (where < 0 || !seen.insert(std::to_string(where) + Lower(path)).second) {
+                return;
             }
+            (where == 1 ? p.usb_folders : where == 2 ? p.pc_folders : p.folders).push_back(path);
+        };
+        for (const std::string& folder : Split(value("folders"), '|')) {
+            take(folder, true);
         }
         // (the program's own list of folders: the keys of its settings file that start so and end in a number)
         if (const std::vector<std::string> from = Split(value("folders_from"), '|'); from.size() == 2) {
@@ -315,9 +365,11 @@ std::vector<Plugin> Load() {
                 if (!std::all_of(rest.begin(), rest.end(), [](char c) { return c >= '0' && c <= '9'; })) {
                     continue;
                 }
-                // (only folders of the card: a USB drive's, "ums0:/...", isn't the menu's to read here)
-                if (path.rfind("sdmc:", 0) == 0 && seen.insert(Lower(CardPath(path))).second) {
-                    p.folders.push_back(CardPath(path));
+                // (the card's, "sdmc:/...", and a USB drive's or a PC's by the program's own names of them ("ums0:/..."),
+                // which a view's reading lists)
+                std::string there;
+                if (path.rfind("sdmc:", 0) == 0 || Where(p, path, false, there) > 0) {
+                    take(path, false);
                 }
             }
         }
@@ -328,14 +380,13 @@ std::vector<Plugin> Load() {
             p.depth = std::clamp(std::atoi(d.c_str()), 0, 6);
         }
         p.arguments = value("arguments");
+        p.pc_arguments = value("pc_arguments");
         p.read = Lower(value("read"));
         p.covers = Lower(value("covers"));
         p.description = value("description");
         p.author = value("author");
         p.version = value("version");
         p.url = value("url");
-        p.usb = value("usb");
-        p.pc = value("pc");
         p.direct = Lower(value("start")) == "direct";
         {
             std::string shape = Lower(value("case"));
@@ -550,6 +601,105 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
     return out;
 }
 
+std::string CantRead(const Plugin& p, bool pc) {
+    if (!(pc ? p.pc : p.usb).empty()) {
+        return {};
+    }
+    return p.name + ": its program can't be given a game on " + (pc ? "a PC" : "a USB drive") + " (its plugin has no " +
+           (pc ? "pc" : "usb") + " = line), so its games there aren't listed";
+}
+
+std::vector<Flow::Game> ScanRemote(const Plugin& p, bool pc, const std::vector<std::string>& folders, int depth,
+                                   const ListFn& list, const Nup::OpenFn& open, const std::string& host,
+                                   const std::atomic<bool>* cancel) {
+    std::vector<Flow::Game> out;
+    if (!CantRead(p, pc).empty() || !list) {
+        return out;
+    }
+    Flow::Game program;
+    if (p.error.empty() && p.icon != "none") {
+        Flow::NroFacts(p.nro, program);
+    }
+    const std::string scheme = pc ? "net:" : "usb:";
+    std::set<std::string> listed;
+    const auto look = [&](const auto& self, const std::string& folder, int left) -> void {
+        if ((cancel && *cancel) || out.size() >= kMostRemote) {
+            return;
+        }
+        const std::vector<Entry> entries = list(folder.empty() ? std::string{"/"} : folder);
+        for (const Entry& e : entries) {
+            const std::size_t dot = e.name.rfind('.');
+            if (e.folder || e.name.empty() || e.name[0] == '.' || dot == std::string::npos ||
+                std::find(p.extensions.begin(), p.extensions.end(), Lower(e.name.substr(dot + 1))) == p.extensions.end()) {
+                continue;
+            }
+            Flow::Game g;
+            g.form = Flow::Game::Form::Plugin;
+            g.path = scheme + folder + "/" + e.name;
+            if (!listed.insert(Lower(g.path)).second) {
+                continue;
+            }
+            g.file = e.name;
+            g.plugin = p.id;
+            g.launcher = p.nro;
+            g.error = p.error;
+            g.icon_at = program.icon_at;
+            g.icon_bytes = program.icon_bytes;
+            g.note = p.name;
+            g.size = e.size;
+            if (pc) {
+                g.net_host = host;
+            }
+            // (what the file tells of itself, read where it is: a few small reads)
+            const bool reads = p.read == "disc" || (p.read == "3ds" && Ctr::IsCtrFile(e.name));
+            std::uint64_t size = 0;
+            if (const Nup::ReadFn read = reads && open ? open(folder + "/" + e.name, size) : Nup::ReadFn{}) {
+                Disc disc;
+                Ctr::Facts ctr;
+                if (p.read == "disc" && ReadDiscBy(read, disc)) {
+                    g.cover_code = disc.code;
+                    g.title = disc.title;
+                    g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
+                } else if (p.read == "3ds" && Ctr::ReadFactsBy(read, ctr)) {
+                    const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
+                    if (kind == 0x0004000E || kind == 0x0004008C) {
+                        continue; // (an update's or a DLC's)
+                    }
+                    g.cover_code = ctr.code;
+                    g.title = ctr.title;
+                    g.publisher = ctr.publisher;
+                }
+            }
+            if (g.title.empty()) {
+                g.title = TitleFromFile(e.name);
+            }
+            g.cover_site = g.cover_code.empty() ? std::string{} : p.covers;
+            g.banner_icon = false; // (its banner is read from the card only: its program's icon, or its cover)
+            g.note += pc ? ", on the PC" : ", on the USB drive";
+            out.push_back(std::move(g));
+            if (out.size() >= kMostRemote) {
+                return;
+            }
+        }
+        if (left > 0) {
+            for (const Entry& e : entries) {
+                if (e.folder && !e.name.empty() && e.name[0] != '.' && e.name != "System Volume Information") {
+                    self(self, folder + "/" + e.name, left - 1);
+                }
+            }
+        }
+    };
+    for (const std::string& folder : folders) {
+        const std::string at = CardPath(folder);
+        look(look, at == "/" ? std::string{} : at, depth);
+    }
+    std::sort(out.begin(), out.end(), [](const Flow::Game& a, const Flow::Game& b) {
+        const std::string x = Lower(a.title), y = Lower(b.title);
+        return x != y ? x < y : a.path < b.path;
+    });
+    return out;
+}
+
 std::vector<Flow::Game> Scan(const std::vector<Plugin>& plugins) {
     std::vector<Flow::Game> out;
     for (const Plugin& p : plugins) {
@@ -563,20 +713,44 @@ std::vector<Flow::Game> Scan(const std::vector<Plugin>& plugins) {
     return out;
 }
 
+std::string ProgramPath(const Plugin& plugin, const Flow::Game& game) {
+    const auto under = [](std::string root, const std::string& rest) {
+        while (!root.empty() && root.back() == '/') {
+            root.pop_back(); // ("ums0:/" and "ums0:" the same)
+        }
+        return root + rest;
+    };
+    if (game.path.rfind("usb:/", 0) == 0) {
+        return under(plugin.usb, game.path.substr(4));
+    }
+    if (game.path.rfind("net:/", 0) == 0) {
+        return under(plugin.pc, game.path.substr(4));
+    }
+    return Flow::OnCard(game.path);
+}
+
 std::string Arguments(const Plugin& plugin, const Flow::Game& game, const std::string& menu) {
     // (an argument is cut at the spaces outside quotes: a value with a quote in it would end its argument early)
     const auto quoted = [](std::string s) {
         std::replace(s.begin(), s.end(), '"', '\'');
         return s;
     };
-    std::string args = plugin.arguments;
-    Replace(args, "{path}", quoted(Flow::OnCard(game.path)));
-    Replace(args, "{file}", quoted(game.file));
-    Replace(args, "{name}", quoted(game.file.substr(0, game.file.rfind('.'))));
-    Replace(args, "{title}", quoted(game.title));
-    Replace(args, "{id}", quoted(game.cover_code));
-    Replace(args, "{nro}", quoted(Flow::OnCard(plugin.nro)));
-    Replace(args, "{menu}", quoted(menu));
+    const bool on_pc = game.path.rfind("net:/", 0) == 0;
+    const auto fill = [&](std::string args) {
+        Replace(args, "{path}", quoted(ProgramPath(plugin, game)));
+        Replace(args, "{file}", quoted(game.file));
+        Replace(args, "{name}", quoted(game.file.substr(0, game.file.rfind('.'))));
+        Replace(args, "{title}", quoted(game.title));
+        Replace(args, "{id}", quoted(game.cover_code));
+        Replace(args, "{nro}", quoted(Flow::OnCard(plugin.nro)));
+        Replace(args, "{menu}", quoted(menu));
+        Replace(args, "{pc}", quoted(on_pc ? game.net_host : std::string{}));
+        return args;
+    };
+    std::string args = fill(plugin.arguments);
+    if (on_pc && !plugin.pc_arguments.empty()) {
+        args += (args.empty() ? "" : " ") + fill(plugin.pc_arguments);
+    }
     return args;
 }
 

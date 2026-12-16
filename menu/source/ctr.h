@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -26,6 +27,8 @@ struct Facts {
 
 /// Its name and code, from its icon's file (SMDH) and its header. False when they can't be read (encrypted, or not a 3DS game).
 bool ReadFacts(const std::string& card_path, Facts& out);
+/// The same, of a file read through `read` (`at`, `to`, `size`: a USB drive's, a PC's).
+bool ReadFactsBy(const std::function<bool(std::uint64_t, void*, std::size_t)>& read, Facts& out);
 
 /// Its icon, 48 pixels a side (kept in `cache`, the game's folder, with its banner, the first time).
 std::shared_ptr<Flow::AnimatedIcon> Icon(const std::string& card_path, const std::string& cache, std::string& why);

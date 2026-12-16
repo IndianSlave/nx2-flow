@@ -494,6 +494,10 @@ private:
     std::string view_line;
     std::string ViewFromKey(const ViewDef& v) const;
     bool ViewUses(const char* where) const;
+    // A view's folders of games: its own; for a plugin's view with none, its plugin's when some are of a USB drive or a PC
+    // (plugin_from, made as the plugins are read: those are read by the view's thread only, the card's with them)
+    const std::vector<ViewDef::From>& ViewFrom(const ViewDef& v) const;
+    std::unordered_map<std::string, std::vector<ViewDef::From>> plugin_from; // (a plugin's id: its folders, where each is)
     void StartViewScan(int parts);
     void PollViewScan(float dt);
     void StopViewScan();

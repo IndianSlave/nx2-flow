@@ -22,8 +22,8 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | --- | --- |
 | `name` | What its games are: their kind on the shelf, and the name of the view the menu adds for them. |
 | `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). Several, `a.nro \| b.nro`: the first that is on the card (a program named one way on the Switch 2 and another on the Switch 1). |
-| `folders` | The folders its games are in, `\|` apart. |
-| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Only folders of the SD card (`sdmc:/...`) are taken. |
+| `folders` | The folders its games are in, `\|` apart: of the SD card (`/games/3ds`, `sdmc:/games/3ds`), of a USB drive (`usb:/3ds`, or as the program names one, its `usb`: `ums0:/3ds`) or of a PC (`pc:/3ds`, or under its `pc`). See [Games on a USB drive or a PC](#games-on-a-usb-drive-or-a-pc). |
+| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Folders of the SD card (`sdmc:/...`) are taken, and a USB drive's or a PC's when they start with the program's own name of it (its `usb` or `pc`: `ums0:/...`). |
 | `extensions` | The endings of its games' files, `\|` apart, no dots needed. |
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
@@ -34,8 +34,9 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
 | `layout` | The layout its view opens in when the user chose none for it (Settings > Views > the view > Layout, where the user can still pick another): a built-in style's id or name (`channels`, `Coverflow`), the folder or `.zip` name of a style in `/nx2-flow/styles` (`my-style`, `my-style.zip`), or the full path of a style's folder or `.zip` anywhere on the card (`/switch/dolphin/nx2-layout` or `/switch/dolphin/nx2-layout.zip`). A layout that can't be found or read is said once, and the menu's own is used. |
 | `start` | `sheet` (when not said): A opens the game's Start page, with its options and START GAME, as for the menu's own games. `direct`: A starts it at once. |
-| `usb` | How the program names a USB drive's root (`ums0:`), for games the menu finds on one. Empty (when not said): the program can't read a USB drive. |
-| `pc` | The same for a PC's folders. Empty: the program can't read them. |
+| `usb` | How the program names a USB drive's root (`ums0:`), for games the menu finds on one: their `{path}` is under it. Empty (when not said): the program can't read a USB drive, and its games on one aren't listed (the menu says so). |
+| `pc` | The same for a PC's folders (`pc:`). Empty: the program can't read them. |
+| `pc_arguments` | Arguments added after `arguments` for a game on a PC only, with the same placeholders: `--pc "{pc}"`. |
 | `description`, `author`, `version`, `url` | Shown in the menu about the plugin; nothing else. |
 
 Cases by platform's name (`case = ...`; spaces, hyphens and capitals don't matter). Measures are width x height x thickness, in mm, the
@@ -77,6 +78,10 @@ Placeholders in `arguments`, as WiiFlow's:
 | `{id}` | its code (`read = disc`), else nothing |
 | `{nro}` | the program, `sdmc:/...` |
 | `{menu}` | this menu, `sdmc:/switch/nx2-flow/nx2-flow.nro`: for a program that can be told where to go back to |
+| `{pc}` | for a game on a PC, the PC the menu read it from, `address:port` (`192.168.1.20:28380`); empty for any other game |
+
+For a game on a USB drive or a PC, `{path}` is its file under the plugin's `usb` or `pc`: `ums0:/3ds/Game.3ds`,
+`pc:/3ds/Game.3ds`.
 
 Put quotes around a placeholder that may have spaces: arguments are cut at the spaces outside quotes. A `"` in a file's
 name or title is given as `'`.
@@ -140,6 +145,31 @@ The menu adds a view for each plugin the first time it sees it (`plugin:<id>`, n
 the user is not added again. In Settings > Views and folders a view's source can also be `Plugins` (every plugin's games)
 or any one plugin. The `Everything` view has them too.
 
+## Games on a USB drive or a PC
+
+A program that reads a USB drive or a PC itself can have its games there listed and started from them, with nothing
+copied to the SD card. Its plugin says how the program names them (`usb`, `pc`), and where its games are:
+
+- in its own folders: `folders = /switch/toronja/roms | usb:/3ds | pc:/3ds`, or the program's settings, through
+  `folders_from`, when they name a USB drive's folder as the program does (`roms_dir_2 = ums0:/3ds`);
+- or in a view's folders (Settings > Views > the view > Folders of games: the USB drive or the PC, left and right), in a
+  view of that plugin, of `Plugins` or of `Everything`.
+
+A plugin's view with no folders of its own then reads all its plugin's folders, the SD card's too, as it opens, on a
+thread of its own as any view with folders does: what it finds is listed as it comes, a drive put in or a PC that answers
+again is read again. Without folders of a USB drive or a PC, the view shows the plugin's SD games as before, with no
+waiting. USB drives and the PC must be turned on in Settings > USB drive and PC; a PC is the one the menu finds, or the one
+set there.
+
+A game found there is started with its file as the program names it (`{path}`: `ums0:/3ds/Game.3ds`), and for a PC's
+game with `pc_arguments` (`--pc "{pc}"`: the PC's address, so that the program reads the same PC). Its name, code and
+publisher are read from the file where it is (`read = disc` or `3ds`: a few small reads); its icon is the program's or its
+cover (a disc's banner and a 3DS game's 3D banner are read from the SD card only).
+
+A plugin with no `usb` (or `pc`) keeps to the SD card: its games on a USB drive or a PC aren't listed, and its view says
+why (a view of `Everything` doesn't, as most plugins' programs read the SD card only). Toronja's plugin has both; dolphin-nx's
+has neither, as `dolphin-nx2.nro` has no USB drives at all.
+
 ## Example: dolphin-nx (GameCube and Wii)
 
 [dolphin-nx](https://github.com/NaGaa95/dolphin-nx) is Dolphin for the Switch and, as `dolphin-nx2.nro`, for the Switch 2
@@ -183,11 +213,17 @@ folders = /switch/toronja/roms
 folders_from = /switch/toronja/config/config.ini|Switch/roms_dir
 extensions = 3ds|cci|cxi|3dsx
 arguments = --game "{path}"
+usb = ums0:
+pc = pc:
+pc_arguments = --pc "{pc}"
 read = 3ds
 covers = 3ds
 icon = banner
 case = 3ds
 ```
+
+Toronja reads a USB drive (`ums0:/...`, waiting a few seconds for it) and a PC (`pc:/...`) itself, so its games there are
+listed too: `--pc "<address:port>"` tells it, for that run only, the PC the menu read the game from.
 
 ## Going back to the menu
 
@@ -217,6 +253,10 @@ goes to its launcher; its "Exit" (B) then comes back to nx2-flow, in the view th
 
 ## Not yet
 
-- Games on a USB drive or a PC (Settings > Games from): only the SD card's folders are listed. dolphin-nx's Switch 2 build
-  (`dolphin-nx2.nro`) has no USB drives at all: its own code says kaiHEN's USB host service never answers there.
+- Games on a USB drive or a PC for a program that can't read them itself: the menu lists them only for a plugin with `usb`
+  or `pc` (above). Programs run after the menu has ended, so it can't serve them their files; doing it for any program
+  (the game loader starting the program and answering its SD card's reads from the drive or the PC) is for later.
+  dolphin-nx's Switch 2 build (`dolphin-nx2.nro`) has no USB drives at all: its own code says kaiHEN's USB host service never
+  answers there.
+- Settings > Games from (the menu's own games of a USB drive or a PC) doesn't list plugins' games: a view's folders do.
 - Saves and mods are the program's own; the menu gives a game only the options its plugin says.

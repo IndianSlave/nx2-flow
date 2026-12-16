@@ -1095,6 +1095,26 @@ void App::Rescan() {
     library.insert(library.end(), std::make_move_iterator(homebrew.begin()), std::make_move_iterator(homebrew.end()));
     // (the games of the plugins' programs: their files, by what the plugins say)
     plugins = Plugins::Load();
+    // (a plugin with folders of a USB drive or a PC: its view, with none of its own, reads all its folders on its thread; the
+    // card's that aren't there are left out, as the library's reading leaves them)
+    plugin_from.clear();
+    for (const Plugins::Plugin& p : plugins) {
+        if (p.usb_folders.empty() && p.pc_folders.empty()) {
+            continue;
+        }
+        std::vector<ViewDef::From>& from = plugin_from[p.id];
+        for (const std::string& f : p.folders) {
+            if (Exists(f)) {
+                from.push_back({"sd", f});
+            }
+        }
+        for (const std::string& f : p.usb_folders) {
+            from.push_back({"usb", f});
+        }
+        for (const std::string& f : p.pc_folders) {
+            from.push_back({"pc", f});
+        }
+    }
     if (!styles.empty()) {
         AddPluginStyles();
     }
@@ -1575,6 +1595,12 @@ void ScanViewFolders(ViewJob job) {
         g_view_news.failed |= part;
         g_view_news.why.push_back(why);
     };
+    // (said, with what was read listed all the same: 16, nothing to try again)
+    const auto told = [](const std::string& why) {
+        std::lock_guard<std::mutex> hold(g_view_mutex);
+        g_view_news.failed |= 16;
+        g_view_news.why.push_back(why);
+    };
     const std::string& s = job.source;
     const bool any = s == "all" || s == "picks";
     const bool games = any || s == "games" || s == "switch2" || s == "switch1";
@@ -1639,8 +1665,33 @@ void ScanViewFolders(ViewJob job) {
             fail(part | 8, name + ": turned off in Settings > USB drive and PC");
             continue;
         }
-        if (!games) {
-            fail(part | 8, name + ": only the menu's own games (NSP, XCI, NUP, unpacked folders) are read from it for now");
+        // (the plugins whose games are looked for there: those whose programs can be given one of them; why not the others',
+        // in a view of plugins' games: not in one of everything, where most may be of the card only)
+        std::vector<const Plugins::Plugin*> readers;
+        std::vector<const Plugins::Plugin*> others;
+        if (plugged) {
+            for (const Plugins::Plugin& p : job.plugins) {
+                if (s.rfind("plugin:", 0) == 0 && s.substr(7) != p.id) {
+                    continue;
+                }
+                (Plugins::CantRead(p, pc).empty() ? readers : others).push_back(&p);
+            }
+        }
+        std::string cant;
+        if (!any && others.size() == 1) {
+            cant = Plugins::CantRead(*others[0], pc);
+        } else if (!any && others.size() > 1) {
+            std::string names;
+            for (std::size_t k = 0; k < others.size(); ++k) {
+                names += (k == 0 ? "" : k + 1 == others.size() ? " and " : ", ") + others[k]->name;
+            }
+            cant = names + ": their programs can't be given a game on " + (pc ? "a PC" : "a USB drive") + " (their plugins have no " +
+                   (pc ? "pc" : "usb") + " = line), so their games there aren't listed";
+        }
+        if (!games && readers.empty()) {
+            fail(part | 8, !cant.empty() ? cant
+                                         : name + ": only games are read from it (the menu's own, and those of plugins whose programs "
+                                                  "read one)");
             continue;
         }
         tell(pc ? "Looking for the PC..." : "Opening the USB drive...");
@@ -1652,11 +1703,36 @@ void ScanViewFolders(ViewJob job) {
             fail(part, name + ": " + (why.empty() ? std::string{"not found"} : why));
             continue;
         }
-        WalkRemote(pc, roots, r, g_view_cancel, [&](const std::string& root) {
-            tell((pc ? "Reading the PC: " : "Reading the USB drive: ") + (root.empty() ? std::string{"/"} : root) + count());
-        });
-        std::vector<Game> found = RemoteGames(r.found, r.files, pc, r.host);
-        give(found);
+        if (games) {
+            WalkRemote(pc, roots, r, g_view_cancel, [&](const std::string& root) {
+                tell((pc ? "Reading the PC: " : "Reading the USB drive: ") + (root.empty() ? std::string{"/"} : root) + count());
+            });
+            std::vector<Game> found = RemoteGames(r.found, r.files, pc, r.host);
+            give(found);
+        }
+        // (plugins' games: their files there, each read where it is for what it tells of itself; started with the program's
+        // own name of the drive or the PC)
+        const Plugins::ListFn list = [pc](const std::string& path) {
+            std::vector<Plugins::Entry> out;
+            for (const Platform::UsbEntry& e : pc ? Platform::PcList(path) : Platform::UsbList(path)) {
+                out.push_back({e.name, e.folder, e.size});
+            }
+            return out;
+        };
+        const Nup::OpenFn open_file = [pc](const std::string& path, std::uint64_t& size) {
+            return pc ? Platform::PcReader(path, size) : Platform::UsbReader(path, size);
+        };
+        for (const Plugins::Plugin* p : readers) {
+            if (g_view_cancel) {
+                break;
+            }
+            tell((pc ? "Reading the PC: " : "Reading the USB drive: ") + p->name);
+            std::vector<Game> theirs = Plugins::ScanRemote(*p, pc, roots, p->depth, list, open_file, r.host, &g_view_cancel);
+            give(theirs);
+        }
+        if (!cant.empty() && !g_view_cancel) {
+            told(cant);
+        }
         if (pc) {
             Platform::PcClose(); // (as the menu's own reading does: a start connects again)
         }
@@ -1671,9 +1747,18 @@ void SetRemoteReader() {
 }
 } // namespace
 
+const std::vector<App::ViewDef::From>& App::ViewFrom(const ViewDef& v) const {
+    if (v.from.empty() && v.source.rfind("plugin:", 0) == 0) {
+        if (const auto it = plugin_from.find(v.source.substr(7)); it != plugin_from.end()) {
+            return it->second;
+        }
+    }
+    return v.from;
+}
+
 std::string App::ViewFromKey(const ViewDef& v) const {
     std::string key = v.source;
-    for (const ViewDef::From& f : v.from) {
+    for (const ViewDef::From& f : ViewFrom(v)) {
         key += "|" + f.where + ":" + f.path;
     }
     return key;
@@ -1683,7 +1768,7 @@ bool App::ViewUses(const char* where) const {
     if (views.empty() || view >= static_cast<int>(views.size()) || views[view].source == "installed") {
         return false;
     }
-    for (const ViewDef::From& f : views[view].from) {
+    for (const ViewDef::From& f : ViewFrom(views[view])) {
         if (f.where == where) {
             return true;
         }
@@ -1701,10 +1786,10 @@ void App::StartViewScan(int parts) {
         view_games.clear(); // (all of it read again)
         view_failed = 0;
     }
-    view_failed &= ~(parts | 8); // (8: a failure no retry mends, such as the PC turned off in Settings)
+    view_failed &= ~(parts | 8 | 16); // (8: a failure no retry mends, such as the PC turned off in Settings; 16: told)
     view_games_for = ViewFromKey(v);
     int need = 0;
-    for (const ViewDef::From& f : v.from) {
+    for (const ViewDef::From& f : ViewFrom(v)) {
         need |= f.where == "pc" ? 4 : f.where == "usb" ? 2 : 1;
     }
     parts &= need;
@@ -1717,7 +1802,7 @@ void App::StartViewScan(int parts) {
         return;
     }
     ViewJob job;
-    for (const ViewDef::From& f : v.from) {
+    for (const ViewDef::From& f : ViewFrom(v)) {
         job.from.push_back({f.where, f.path});
     }
     job.parts = parts;
@@ -2025,7 +2110,7 @@ void App::BuildView(const std::string& keep) {
     } else {
         const ViewDef& v = views[view];
         // (a view with folders of its own: their games, read by a thread as it opens and listed as they are found)
-        const bool own = !v.from.empty() && v.source != "installed";
+        const bool own = !ViewFrom(v).empty() && v.source != "installed";
         if (own && view_games_for != ViewFromKey(v)) {
             StartViewScan(7);
         }
@@ -7007,7 +7092,7 @@ void App::UpdateSettings(const Input& in) {
     if (in.minus || (in.b && settings_on_cats)) {
         mode = Mode::Shelf;
         Finish();
-        if (!views.empty() && view_games_for.empty() && !views[view].from.empty()) {
+        if (!views.empty() && view_games_for.empty() && !ViewFrom(views[view]).empty()) {
             BuildView(Selected() ? Selected()->path : std::string{}); // (a view's folders cut short by Finish: read again)
         }
         return;
@@ -7866,7 +7951,7 @@ void App::DrawShelfScreen(Canvas& c) {
     const int radius = 30;
     const int bar_y = H - 22 - radius;
     if (count == 0) {
-        const bool own_folders = !views.empty() && !views[view].from.empty() && views[view].source != "installed";
+        const bool own_folders = !views.empty() && !ViewFrom(views[view]).empty() && views[view].source != "installed";
         const bool all_games = views.empty() || (views[view].source == "games" && open_group.empty() && !own_folders);
         // (a card folder opened in the homebrew view, with nothing in it: said so, and the way back)
         const bool empty_folder = !views.empty() && views[view].source == "homebrew" && !open_group.empty();
@@ -9321,19 +9406,30 @@ std::vector<App::Row> App::ViewEditRows() const {
         } else if (f.where == "pc" && !use_net) {
             help += " The PC is turned off: Settings > USB drive and PC.";
         }
-        if (v.source != "games" && v.source != "switch2" && v.source != "switch1" && v.source != "all" && v.source != "picks" &&
-            f.where != "sd") {
-            help += " Only the menu's own games are read from a USB drive or a PC for now.";
+        if (v.source == "homebrew" && f.where != "sd") {
+            help += " Only games are read from a USB drive or a PC: the menu's own, and those of plugins whose programs read one.";
+        } else if ((v.source == "plugins" || v.source.rfind("plugin:", 0) == 0) && f.where != "sd") {
+            for (const Plugins::Plugin& p : plugins) {
+                const std::string why = v.source == "plugins" || v.source.substr(7) == p.id ? Plugins::CantRead(p, f.where == "pc")
+                                                                                            : std::string{};
+                if (!why.empty()) {
+                    help += " " + why + ".";
+                }
+            }
         }
         add(kVeFrom + static_cast<int>(k), {"Folder of games " + std::to_string(k + 1), WhereName(f.where) + ": " + f.path, help, true});
     }
     if (v.from.size() < static_cast<std::size_t>(kMaxViewFrom)) {
+        const std::size_t plugin_folders = v.from.empty() ? ViewFrom(v).size() : 0;
         add(kVeAddFrom, {"Add a folder of games", "A",
-                         v.from.empty() ? std::string{"None yet: it shows the menu's own games (Settings > Games from). With folders "
-                                                      "of its own, it reads those as it opens: up to 10, of the SD card, a USB drive "
-                                                      "or a PC. Only what it reads is searched: a view of SD folders alone never "
-                                                      "waits for a drive or the network."}
-                                        : "Up to 10.",
+                         plugin_folders ? "None yet: it reads its plugin's " + Count(plugin_folders, "folder", "folders") +
+                                              " as it opens (of the SD card, a USB drive or a PC, as its plugin file says). With "
+                                              "folders of its own, it reads those instead: up to 10."
+                         : v.from.empty() ? std::string{"None yet: it shows the menu's own games (Settings > Games from). With folders "
+                                                        "of its own, it reads those as it opens: up to 10, of the SD card, a USB drive "
+                                                        "or a PC. Only what it reads is searched: a view of SD folders alone never "
+                                                        "waits for a drive or the network."}
+                                          : "Up to 10.",
                          false});
     }
     Row open{"SHOW THIS VIEW", "", "Back to the shelf, with this view.", false};
