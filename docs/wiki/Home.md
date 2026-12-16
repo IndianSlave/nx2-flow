@@ -78,6 +78,7 @@ WiiFlow, and starts them.
 | [Settings](Settings.md) | Every row of the Settings screen. |
 | [Views and folders](Views-and-folders.md) | What the shelf shows (games, homebrew, both) and folders of games. |
 | [Game card backup](Game-card-backup.md) | Backing up the card in the slot. |
+| [USB drives and PCs in your emulator](Emulators-USB-and-PC.md) | For developers: how an emulator reads games from a USB drive or a PC, as nx2-flow does, and tells nx2-flow it can. |
 | [Games from a USB drive](Games-from-a-USB-drive.md) | Highly experimental (0.7.0): games read from a USB drive as they run. What it needs, turning it on, speeds. |
 | [Games from a PC](Games-from-a-PC.md) | Highly experimental (0.7.0): games read from a computer over the network, served by the companion. Cable and Wi-Fi, speeds. |
 | [Companion app](Companion-app.md) | The program on the computer. |
