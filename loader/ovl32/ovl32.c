@@ -2228,6 +2228,53 @@ static void menu_run(void *queue, void *window, s32 last) {
 }
 
 // ---------------------------------------------------------------- each picture the game shows
+// ---------------------------------------------------------------- the console's startup logo
+// A title's control data says who takes the startup logo off the screen: the console, or the title (nn::oe::FinishStartupLogo).
+// Under a title that does it itself (the Switch 2's donor), a game that leaves it to the console keeps the logo's bands over its
+// picture as long as it runs. The 64-bit stand-in module ends it in 64-bit games; a 32-bit game has no stand-in, so it is done here
+// as the stand-in does it in Switch games: through the SDK's function, once its applet objects are there, two seconds after the
+// game's first picture. A game that asks by itself later isn't asked again (its slots come here): a second end may close it.
+typedef void (*LogoFn)(void);
+typedef void **(*AppFunctionsFn)(void);
+static LogoFn real_logo;
+static int logo_done;  // (asked for: by the game, or here)
+static u64 logo_first, logo_next;
+static void logo_finish(void) {  // the game's own call
+    if (__atomic_exchange_n(&logo_done, 1, __ATOMIC_ACQ_REL)) {
+        say("[ovl32] the game ends the startup logo itself: it was already, not asked again\n", 0, 0, 0);
+        return;
+    }
+    if (real_logo) real_logo();
+}
+static void logo_end(void) {
+    if (logo_done || console != 2 || !tick_freq) return;
+    const u64 t = now();
+    if (!logo_first) logo_first = t, logo_next = t + 2 * tick_freq;
+    if ((s64)(t - logo_next) < 0) return;
+    logo_next = t + tick_freq;  // (not yet: a second later)
+    static int looked;
+    static AppFunctionsFn functions;
+    if (!looked) {
+        looked = 1;
+        if (!real_logo) real_logo = (LogoFn)any_definition("_ZN2nn2oe17FinishStartupLogoEv");
+        functions = (AppFunctionsFn)any_definition("_ZN2nn2am23GetApplicationFunctionsEv");
+        say("[ovl32] the startup logo: nn::oe::FinishStartupLogo at %x, nn::am::GetApplicationFunctions at %x\n", (u32)real_logo, (u32)functions, 0);
+    }
+    if (!real_logo || !functions) {
+        logo_done = 1;
+        say("[ovl32] the startup logo: the game's code can't end it\n", 0, 0, 0);
+        return;
+    }
+    u32 base, size, perm;  // (on a thread with room for the SDK's call)
+    const u32 here = (u32)&base;
+    if (!query_region(here, &base, &size, &perm) || here - base < 0x3000) return;
+    void **f = functions();
+    if (!f || !*f) return;
+    if (__atomic_exchange_n(&logo_done, 1, __ATOMIC_ACQ_REL)) return;
+    real_logo();
+    say("[ovl32] the startup logo ended (%u ms after the first picture)\n", (u32)((t - logo_first) * 1000 / tick_freq), 0, 0);
+}
+
 static void before_present(void *queue, void *window, s32 index) {
     log_flush();
     if (!ov.state) {
@@ -2235,6 +2282,7 @@ static void before_present(void *queue, void *window, s32 index) {
         boost_find();
         setup();
     }
+    logo_end();
     if (ov.state != 1 || index < 0 || index >= 8) return;
     const u64 t = now();
     // the menu: any of its combinations, held for its time (none: at once)
@@ -2345,4 +2393,5 @@ HIDDEN void ovl32_init(void) {
         boost_looked = 1;
     for (int k = 0; k < PAD_KINDS; k++)
         if (slots_take(pad_names[k], pad_mine[k], &pad_real[k])) pad_looked[k] = 1;
+    slots_take("_ZN2nn2oe17FinishStartupLogoEv", (void *)logo_finish, (void **)&real_logo);
 }
