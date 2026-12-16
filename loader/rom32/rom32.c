@@ -376,6 +376,16 @@ static void say(const char *fmt, u32 a, u32 b, u32 c) {
     log_line[n] = 0;
     log_put(log_line);
 }
+// For ovl32, whose own lines have no file of their own (a Switch 2 shows nothing of svcOutputDebugString): a line written to this
+// log, under the lock. 1 once the log is open, 0 before (the line is then only given to the debugger). No game imports the name.
+__attribute__((visibility("default"))) int nx2_rom32_log(const char *line) {
+    if (!line) return log_file != 0;
+    take();
+    log_put(line);
+    const int open = log_file != 0;
+    give();
+    return open;
+}
 
 // ---------------------------------------------------------------- the card, opened once
 #ifndef ROM32_HOST_TEST
