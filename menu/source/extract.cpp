@@ -1310,17 +1310,23 @@ struct NupMap {
     }
 };
 
-/// What a prepared NUP's game writes, about: its code, and its Zstandard files (as they are, at the most).
-u64 NupPrepareSize(const NupToc& t, const NupPlan& plan) {
-    u64 total = plan.layout.head.size() + plan.layout.tail.size();
-    for (const auto& [name, k] : plan.modules) {
-        total += t.File(k).size;
-    }
+/// What a prepared NUP's game writes again into romfs.extra, at the most: its Zstandard files, as they are.
+u64 NupRepackSize(const NupToc& t, const NupPlan& plan) {
+    u64 total = 0;
     for (const u64 k : plan.numbers) {
         const NupFile f = t.File(k);
         if (f.codec != 0 && f.codec != 2) {
             total += f.size;
         }
+    }
+    return total;
+}
+
+/// What a prepared NUP's game writes, about: its code, and its Zstandard files (as they are, at the most).
+u64 NupPrepareSize(const NupToc& t, const NupPlan& plan) {
+    u64 total = plan.layout.head.size() + plan.layout.tail.size() + NupRepackSize(t, plan);
+    for (const auto& [name, k] : plan.modules) {
+        total += t.File(k).size;
     }
     // (and its DLC, unpacked whole into aoc/ as for an unpacked game: ExtractNupAddons)
     for (const NupPackage& p : t.packages) {
@@ -1465,9 +1471,16 @@ void RunNupPrepare(std::vector<Nup::Part> parts, std::string into) {
             g_progress.total = total;
         }
         const u64 free = FreeSpace(Parent(into) + "/");
+        // (romfs.extra in parts of kExtraPart, each one more file of the map's: told now, not after gigabytes written; an LZ4
+        // block kept as it is, when it doesn't shrink, adds a little to the file it came from)
+        const u64 repack = NupRepackSize(toc, plan), room = (kMapFilesMost - map.files.size()) * kExtraPart;
         if (free && free < total + (64ull << 20)) {
             error = "preparing requires up to " + std::to_string(total >> 20) + " MB free (" + std::to_string(free >> 20) +
                     " MB available on SD card)";
+            ok = false;
+        } else if (repack + repack / 64 + (1ull << 20) > room) {
+            error = "the NUP's parts and the files written again would be more than the map takes (" +
+                    std::to_string(kMapFilesMost) + " files): unpack it instead";
             ok = false;
         }
         if (Nup::Read(parts, info, ignored)) {
