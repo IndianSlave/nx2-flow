@@ -3722,12 +3722,10 @@ void App::AskUnpack(const Game& game) {
         unpack_want = 0;
         unpack_games = 1;
     }
-    unpack_prepare = false;
-#ifdef NX2FLOW_SWITCH1
     // (a 32-bit game's NSP or XCI on the SD card, whole: prepared, its code only (about 30 MB), with the 32-bit module that reads its
-    // files from the NSP as it runs. The file stays where it is: moved or deleted, the game can't start)
+    // files from the NSP as it runs. The file stays where it is: moved or deleted, the game can't start. Both consoles: on a Switch 2
+    // the module opens the card through kaiHEN, as it does for the saves)
     unpack_prepare = nsp && game.kind == 4 && Extract::CanPrepare(OnCard(game.File()), game.update.empty() ? std::string{} : OnCard(game.update));
-#endif
     if (unpack_prepare) {
         size = 64ull << 20;
     } else if (nsp) {
@@ -3760,16 +3758,21 @@ void App::AskUnpack(const Game& game) {
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
-#ifdef NX2FLOW_SWITCH1
     if (unpack_prepare) {
+#ifdef NX2FLOW_SWITCH1
+        const std::string via = "Atmosphère";
+#else
+        const std::string via = "kaiHEN LayeredFS";
+#endif
         PutQuestion(Ask::Unpack, "Prepare this 32-bit game?",
                     "The game loader runs 64-bit games only. Writes the game's code (about 30 MB) into a game folder with a 32-bit "
                     "module that reads the game's files from its " + what + " as it runs, nothing unpacked; the game then starts "
-                    "in place of an installed title through Atmosphère. Experimental. The " + what + " is kept, and must stay where "
+                    "in place of an installed title through " + via + ". Experimental. The " + what + " is kept, and must stay where "
                     "it is: moved or deleted, the game can't start. DLC is not served.",
                     "Prepare", "Back");
         return;
     }
+#ifdef NX2FLOW_SWITCH1
     PutQuestion(Ask::Unpack, "Unpack this 32-bit game?",
                 "The game loader runs 64-bit games only. Extracts " + HumanSize(size) +
                     " into a game folder (exefs/ and romfs.bin), which then starts in place of an installed title through "
@@ -3803,12 +3806,8 @@ void App::BeginUnpack() {
     unpack_into = into;
     std::string error;
     const std::string update = unpacking.update.empty() ? std::string{} : OnCard(unpacking.update);
-#ifdef NX2FLOW_SWITCH1
     const bool ok = unpack_prepare ? Extract::StartPrepare(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
                     : unpacking.form == Game::Form::Nsp
-#else
-    const bool ok = unpacking.form == Game::Form::Nsp
-#endif
                         ? Extract::StartNsp(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
                         : Extract::StartNup(NupPartsOf(unpacking), OnCard(into), error);
     if (!ok) {

@@ -2105,7 +2105,6 @@ Facts ControlFacts(Nca* control, u64 title_id) {
     return facts;
 }
 
-#ifdef NX2FLOW_SWITCH1
 } // namespace
 // The 32-bit module that gives a 32-bit game its files from its NSP where it is (loader/rom32, built into the menu: rom32_nso.S)
 extern "C" const u8 kRom32Nso[], kRom32NsoEnd[];
@@ -2246,7 +2245,6 @@ bool NpdmWithSdCard(std::vector<u8>& npdm) {
     Wr64(npdm.data() + fac + 4, Rd64(npdm.data() + fac + 4) | kSdCard);
     return true;
 }
-#endif
 
 /// rom32: the game prepared in place of unpacked (the Switch 1's, a 32-bit game's): its code only, with the module that reads
 /// its files from its NSP (and its update's) where they are, and their map.
@@ -2351,7 +2349,6 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
             error = "could not write ExeFS stub files";
         }
     }
-#ifdef NX2FLOW_SWITCH1
     if (ok && romfs && rom32) {
         // the module as the first subsdk the game hasn't (a module of the game's own name would take the game's place)
         Stage("Writing the 32-bit module and the map of the game's files...");
@@ -2382,7 +2379,6 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
             ok = WriteRom32Map(*program, *romfs, files, update_apart, work + "/rom32.map", error);
         }
     }
-#endif
     if (ok && romfs && !rom32) {
         Stage("Extracting RomFS...");
         Out out;
@@ -2525,7 +2521,6 @@ bool StartNsp(const std::string& nsp, const std::string& update, const std::stri
     return true;
 }
 
-#ifdef NX2FLOW_SWITCH1
 bool CanPrepare(const std::string& nsp, const std::string& update) {
     return !Rom32Path(nsp).empty() && (update.empty() || !Rom32Path(update).empty());
 }
@@ -2542,7 +2537,6 @@ bool StartPrepare(const std::string& nsp, const std::string& update, const std::
     g_thread = std::thread{RunNsp, nsp, update, keys, into, want, true};
     return true;
 }
-#endif
 
 bool CardLook(CardFacts& out, std::string& error) {
     std::lock_guard lock{g_card_mutex};

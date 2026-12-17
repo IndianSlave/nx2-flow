@@ -1014,7 +1014,6 @@ static const unsigned char *rom32_image(const char *saves, size_t *size) {
     return NULL;
 }
 
-#ifdef NX2FLOW_SWITCH1
 // A prepared game's own copy of the module, written when it was prepared, is made the menu's at each start (with the folder of its
 // saves, saves, or none), so a menu with a newer module needs no new preparing
 static void rom32_refresh(const char *exefs, const char *saves) {
@@ -1050,7 +1049,28 @@ static void rom32_refresh(const char *exefs, const char *saves) {
     }
     say("the game's exefs has no 32-bit module: prepare it again\n");
 }
-#endif
+
+// A prepared game's map of its files in its NSP, copied where the module reads it (one at a time: the game started last's), and the
+// module's log of an earlier start taken out. 1 when it is there
+static int rom32_map_in(const char *map) {
+    mkdir("sdmc:/nx2-flow", 0777);
+    FILE *in = fopen(map, "rb"), *out = in ? fopen("sdmc:/nx2-flow/rom32.map", "wb") : NULL;
+    static char buf[0x10000];
+    size_t n, all = 0;
+    int good = in && out;
+    while (good && (n = fread(buf, 1, sizeof buf, in)) > 0) good = fwrite(buf, 1, n, out) == n, all += n;
+    if (in) fclose(in);
+    if (out && fclose(out)) good = 0;
+    remove("sdmc:/nx2-flow/rom32-log.txt");
+    if (!good) {
+        say("rom32.map couldn't be copied to sdmc:/nx2-flow/: nothing started\n");
+        snprintf(move_why, sizeof move_why, "could not copy rom32.map to sdmc:/nx2-flow/");
+        return 0;
+    }
+    say("prepared, not unpacked: rom32.map (%u KB) copied to sdmc:/nx2-flow/; the game's files are read from its NSP "
+        "(sdmc:/nx2-flow/rom32-log.txt says how)\n", (unsigned)(all >> 10));
+    return 1;
+}
 
 #ifndef NX2FLOW_SWITCH1
 // The 32-bit module built into the menu (loader/rom32, menu/source/rom32_nso.S), put in a 32-bit game's code in kaiHEN's folder as
@@ -1204,14 +1224,13 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     snprintf(from, sizeof from, "%s/romfs.bin", G->home), snprintf(to, sizeof to, "%s/romfs", G->home);
     int image = exists(from) || lfs_usb_image;
     const int loose = !lfs_usb_image && is_dir(to);
-#ifdef NX2FLOW_SWITCH1
     // (a 32-bit game prepared, not unpacked: rom32.map in place of romfs.bin, and the module in its exefs/ that reads the game's
-    // files from its NSP with it (loader/rom32). The title's own RomFS is never opened by the game)
+    // files from its NSP with it (loader/rom32). The title's own RomFS is never opened by the game. On both consoles)
     char rom32_map[300];
     snprintf(rom32_map, sizeof rom32_map, "%s/rom32.map", G->home);
-    const int rom32 = !image && !loose && exists(rom32_map);
+    const int rom32 = !image && !loose && G->kind == 4 && exists(rom32_map);
     if (rom32) image = 1;
-#endif
+    const int image_file = image && !rom32;  // (a romfs.bin, or a drive's image: what kaiHEN's whole-RomFS marks and nx2.ini name)
     if (lfs_usb_image && lfs_net_host && !lfs_hen_reads_net()) {
         say("an image on a PC needs the nx2 fork's kaiHEN files that read one (hen/main and ro/main): nothing moved\n");
         snprintf(move_why, sizeof move_why, "an image on a PC needs the nx2 fork's kaiHEN files (hen/main and ro/main)");
@@ -1279,16 +1298,17 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     // title's, instead of laying its files over the title's one by one (which a game of many files doesn't fit); stock kaiHEN
     // ignores it. It needs a romfs.bin: a game whose files are a romfs/ folder doesn't get it.
     snprintf(from, sizeof from, "%s/romfs.whole", G->home);
-    if (G->whole && image) {
+    if (G->whole && image_file) {
         FILE *mark = exists(from) ? NULL : fopen(from, "w");
         if (mark) fclose(mark);
         say(exists(from) ? "romfs.whole: romfs.bin is to be served as the whole RomFS (a kaiHEN fork; stock kaiHEN ignores it)\n"
                          : "romfs.whole couldn't be made: romfs.bin is laid over the title's files\n");
     } else {
-        if (G->whole) say("romfs.whole not made: the game's files are a romfs/ folder, not a romfs.bin\n");
+        if (G->whole) say(rom32 ? "romfs.whole not made: a prepared game's files are read from its NSP by its module\n"
+                                : "romfs.whole not made: the game's files are a romfs/ folder, not a romfs.bin\n");
         if (exists(from) && remove(from)) say("romfs.whole couldn't be deleted from %s\n", G->home);
     }
-    const int by_path = paths_in(at, image, loose);
+    const int by_path = paths_in(at, image_file, loose);
     if (lfs_usb_image && !by_path) {
         say("nx2.ini couldn't be written for the USB image: nothing moved\n");
         snprintf(move_why, sizeof move_why, "nx2.ini couldn't be written in %s", at);
@@ -1330,7 +1350,7 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         else say("main.npdm's system resource size couldn't be set: the title's own is used\n");
     }
     // (kaiHEN 20261201's name for the whole-RomFS mark, romfs.replace: made anew in the title's place; put back takes it out)
-    if (G->whole && image && !by_path) {
+    if (G->whole && image_file && !by_path) {
         char name[400];
         snprintf(name, sizeof name, "%s/romfs.replace", at);
         FILE *mark = fopen(name, "w");
@@ -1356,23 +1376,10 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             game_flags < 0 ? "its kind not read" : (game_flags & 1) ? "64-bit" : "32-bit");
         if (rom32) {
             // (the map where the module reads it: one at a time, the game started last's)
-            mkdir("sdmc:/nx2-flow", 0777);
-            FILE *in = fopen(rom32_map, "rb"), *out = in ? fopen("sdmc:/nx2-flow/rom32.map", "wb") : NULL;
-            static char buf[0x10000];
-            size_t n, all = 0;
-            int good = in && out;
-            while (good && (n = fread(buf, 1, sizeof buf, in)) > 0) good = fwrite(buf, 1, n, out) == n, all += n;
-            if (in) fclose(in);
-            if (out && fclose(out)) good = 0;
-            remove("sdmc:/nx2-flow/rom32-log.txt");
-            if (!good) {
-                say("rom32.map couldn't be copied to sdmc:/nx2-flow/: nothing started\n");
-                snprintf(move_why, sizeof move_why, "could not copy rom32.map to sdmc:/nx2-flow/");
+            if (!rom32_map_in(rom32_map)) {
                 flow_put_back();
                 return -1;
             }
-            say("prepared, not unpacked: rom32.map (%u KB) copied to sdmc:/nx2-flow/; the game's files are read from its NSP "
-                "(sdmc:/nx2-flow/rom32-log.txt says how)\n", (unsigned)(all >> 10));
             // (the game's saves straight from its slot on the card, served by the module: the slot is written into it, and nothing
             // is swapped with the title's. With no slot (the game in place of itself), none is written)
             const char *sv = G->sdsaves && G->saves && G->saves[0] && !strncmp(G->saves, "sdmc:/", 6) ? G->saves : NULL;
@@ -1400,6 +1407,13 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
 #else
     lfs_gpu_forced = G->gpu_mb ? (u32)G->gpu_mb << 20 : 0;  // (the game's options: Graphics memory, forced)
     if (is_self(donor) && is_dir(ex)) npdm_made(at, donor, folder_of(folder_id), game_srs, game_stack, -1, game_gpu);
+    if (is_self(donor) && is_dir(ex) && rom32) {  // (a prepared game in place of its own copy: the map still, the title's saves)
+        if (!rom32_map_in(rom32_map)) {
+            flow_put_back();
+            return -1;
+        }
+        rom32_refresh(ex, NULL);
+    }
     // (kaiHEN 20261201: the title's main.npdm with the game's system resource size, stack and graphics memory (word 0x10, honoured:
     // at 1 MB a title closed as it started, 2026-12-03), and the service stand-in; for a title other than the game itself. lfs_core.h)
     if (!is_self(donor) && is_dir(ex)) {
@@ -1419,6 +1433,29 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
                                : "saves on the card: off (the game's options): swapped with the title's, as before\n");
             saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->noaoc ? NULL : G->home) == 2;
             if (sv && !saves_on_card) say("saves: the module on the card can't serve them (an earlier one?): swapped with the title's instead\n");
+        }
+        else if (G->kind == 4 && rom32) {
+            // (a prepared game: its own copy of the 32-bit module, in its exefs/ since it was prepared, reads its files from its NSP
+            // with the map, and serves its saves from the card when the game's options say so; it can't be left out, so it is in
+            // with Service stand-in off too, the saves then swapped with the title's)
+            if (!rom32_map_in(rom32_map)) {
+                flow_put_back();
+                return -1;
+            }
+            const char *sv = G->standin && G->sdsaves && G->saves && hen_serves_npdm() && !strncmp(G->saves, "sdmc:/", 6) ? G->saves : NULL;
+            if (G->saves && !sv)
+                say(!G->standin   ? "saves: Service stand-in off (the game's options): swapped with the title's\n"
+                    : G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
+                                 : "saves on the card: off (the game's options): swapped with the title's, as before\n");
+            if (sv) mkdirs_for(sv), mkdir(sv, 0777);
+            size_t image_size;
+            if (sv && (!is_dir(sv) || !rom32_image(sv, &image_size))) {
+                say("saves: %s can't be given to the 32-bit module: swapped with the title's instead\n", sv);
+                sv = NULL;
+            }
+            rom32_refresh(ex, sv);
+            saves_on_card = sv != NULL;
+            if (sv) say("saves: served by the 32-bit module from %s (the title's own are left as they are)\n", sv);
         }
         else if (G->kind == 4 && G->standin) {
             // (the 64-bit stand-in can't load in a 32-bit process: the 32-bit module in its place, for the saves on the card. No
