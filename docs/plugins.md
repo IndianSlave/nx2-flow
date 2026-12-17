@@ -236,9 +236,10 @@ first. Its folders are its own, and the ones listed in `sdmc:/3ds-nx/folders.txt
 An encrypted game is listed by its file's name: 3ds-nx offers to install a decrypted copy in `/3ds-nx/roms` before it
 starts, and from then on only that copy is listed.
 
-Once a game has run, the program ends its whole process (the game's threads live in it): it ends at HOME, not in the
-menu. Opening the homebrew menu again then comes back to nx2-flow with the stand-in below, when the program leaves the
-mark (`sdmc:/nx2-flow/return.txt`) again before it ends.
+After a game has run, its "Close game" goes straight back to nx2-flow on a Switch 2 with its drako3d renderer. With
+another renderer, on a Switch 1, or when the game is closed from HOME, the program ends its whole process (the game's
+threads live in it) and so ends at HOME: it leaves the mark (`sdmc:/nx2-flow/return.txt`) first, so opening the homebrew
+menu again comes back to nx2-flow with the stand-in below.
 
 [`plugins/3ds-nx.ini`](plugins/3ds-nx.ini), the start of it (its options follow):
 
