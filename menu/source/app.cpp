@@ -897,6 +897,13 @@ static std::string FileOf(const Game& game) {
 }
 static void NspFacts(std::vector<Game>& games) {
     const bool keys = Exists(kKeys);
+    // (the NSPs a folder took as its duplicates first: they were folded into it before this, and one read as 64-bit there was
+    // offered to the game loader, a 32-bit game's NSP too; 2026-12-16)
+    for (Game& game : games) {
+        if (!game.dups.empty()) {
+            NspFacts(game.dups);
+        }
+    }
     for (Game& game : games) {
         if (game.form != Game::Form::Nsp || game.id.empty() || (game.error.size() && !game.title_id)) {
             continue;
@@ -3097,6 +3104,10 @@ static const Game* LoaderDup(const Game& game) {
 }
 // Whether the game loader can start a game: a NUP file, an NSP it reads, an unpacked folder, or a folder with one of those.
 static bool ByLoader(const Game& game) {
+    // (a 32-bit game never, whatever file of it sits beside it: the game loader runs 64-bit code only, and refuses it)
+    if (game.kind == 4) {
+        return false;
+    }
     return game.form == Game::Form::Nup || LoaderDup(game) || NspByLoader(game) || FolderByLoader(game);
 }
 static const char* const kCompatFiles[] = {"/nx2-flow/compat/compat0.nso.zst", "/nx2-flow/compat/compat1.nso.zst", "/nx2-flow/compat/compat2.nso.zst"};
