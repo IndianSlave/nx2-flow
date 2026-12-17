@@ -208,6 +208,22 @@ std::string HumanSize(std::uint64_t bytes) {
     return text;
 }
 
+bool NewerUpdate(const std::string& had, const std::string& other) {
+    // (the version in the name, "[v131072]", as a number: as text "v131072" comes before "v65536")
+    auto version = [](const std::string& path) -> long long {
+        const std::size_t at = path.rfind("[v");
+        if (at == std::string::npos || at + 2 >= path.size() || !std::isdigit(static_cast<unsigned char>(path[at + 2]))) {
+            return -1;
+        }
+        return std::strtoll(path.c_str() + at + 2, nullptr, 10);
+    };
+    if (had.empty()) {
+        return true;
+    }
+    const long long a = version(had), b = version(other);
+    return a >= 0 && b >= 0 && a != b ? b > a : had < other;
+}
+
 namespace {
 
 // How far below the games folder a game is looked for: a folder of games in it, a folder in
@@ -613,9 +629,11 @@ void TakeNsps(std::vector<Game>& nsps, std::vector<Game>& games) {
             continue;
         }
         for (Game& base : nsps) {
-            if (base.title_id && base.title_id == (nsp.title_id & ~0xFFFull) && (base.update.empty() || base.update < nsp.path)) {
-                base.update = nsp.path; // (the last by name, of several: the newest, as such files are named)
-                nsp.title_id = 0;       // (taken: not listed by itself)
+            if (base.title_id && base.title_id == (nsp.title_id & ~0xFFFull)) {
+                if (NewerUpdate(base.update, nsp.path)) {
+                    base.update = nsp.path; // (the newest, of several, by the version in their names)
+                }
+                nsp.title_id = 0; // (taken, an older one too: not listed by itself)
             }
         }
     }

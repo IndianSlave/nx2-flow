@@ -1029,7 +1029,45 @@ static void CardGames(std::vector<Game>& games) {
             out.push_back(std::move(one));
         }
     }
-    games = std::move(out);
+    // The updates and DLC of a card's games: the library (TakeNsps) puts them with their games by the id in the file's name, and a
+    // card that holds several has no one id there ("[A+B+C]"), so they were listed by themselves ("base game NSP missing") and
+    // LayeredFS got no update. Now that its games are known, each takes its own (the game loader finds them beside it anyway).
+    std::vector<bool> taken(out.size());
+    for (Game& game : out) {
+        if (game.form != Game::Form::Nsp || !game.card_dump || !game.title_id || (game.title_id & 0xFFF) != 0) {
+            continue;
+        }
+        const std::string had = game.update;
+        const int had_addons = game.addons;
+        for (std::size_t k = 0; k < out.size(); ++k) {
+            const Game& nsp = out[k];
+            if (taken[k] || nsp.form != Game::Form::Nsp || nsp.card_dump || (nsp.title_id & ~0xFFFull) == 0) {
+                continue;
+            }
+            if (nsp.title_id == (game.title_id | 0x800)) {
+                if (NewerUpdate(game.update, nsp.path)) {
+                    game.update = nsp.path; // (the newest, of several)
+                }
+                taken[k] = true;
+            } else if ((nsp.title_id & 0xFFF) != 0 && (nsp.title_id & 0xFFF) != 0x800 &&
+                       (nsp.title_id & ~0xFFFull) == game.title_id + 0x1000) {
+                game.addons++;
+                taken[k] = true;
+            }
+        }
+        if (had.empty() && !game.update.empty()) {
+            game.note += " + Update";
+        }
+        if (game.addons != had_addons) {
+            game.note += " + " + std::to_string(game.addons - had_addons) + " DLC";
+        }
+    }
+    games.clear();
+    for (std::size_t k = 0; k < out.size(); ++k) {
+        if (!taken[k]) {
+            games.push_back(std::move(out[k]));
+        }
+    }
 }
 
 namespace {

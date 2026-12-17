@@ -246,6 +246,26 @@ bool StartNsp(const std::string&, const std::string&, const std::string&, const 
     error = "not on a PC";
     return false;
 }
+bool CanPrepare(const std::string&, const std::string&) {
+    return false;
+}
+bool CanPrepareNup(const std::vector<Nup::Part>&) {
+    return false;
+}
+bool StartPrepareNup(const std::vector<Nup::Part>&, const std::string&, std::string& error) {
+    error = "not on a PC";
+    return false;
+}
+bool NupPrepareSize(const std::vector<Nup::Part>&, std::uint64_t& size, std::string& error) {
+    size = 0;
+    error = "not on a PC";
+    return false;
+}
+bool StartPrepare(const std::string&, const std::string&, const std::string&, const std::string&, std::uint64_t, std::string& error,
+                  bool) {
+    error = "not on a PC";
+    return false;
+}
 bool Games(const std::string&, const std::string&, std::vector<Title>&, std::string& error) {
     error = "not on a PC";
     return false;
