@@ -545,8 +545,10 @@ static const char *standin_allowed(const char *allowed, const char *game, char *
 // STANDIN_NATIVE, it loads in a native game too (its code's first word is the older modules' branch: a newer game's rtld takes
 // any other for the newer form, and a module with it closed such a game as it loaded, until nx2-flow 0.6.3 and nx2-layered
 // 0.3.2); STANDIN_SAVES, it can serve the saves from the card; STANDIN_AOC, it can give the game its add-on content from the
-// card. 0: not one this knows. crc: the file's CRC-32, to tell it by.
-enum { STANDIN_KNOWN = 1, STANDIN_NATIVE = 2, STANDIN_SAVES = 4, STANDIN_AOC = 8 };
+// card; STANDIN_ROM, it can read a prepared game's files from its NSP (romfs.map). 0: not one this knows. crc: the file's CRC-32,
+// to tell it by.
+enum { STANDIN_KNOWN = 1, STANDIN_NATIVE = 2, STANDIN_SAVES = 4, STANDIN_AOC = 8, STANDIN_ROM = 16 };
+#define STANDIN_ROM_SIZE (16 + 0x200)  // (its mark, then the map's path on the card, without "sdmc:")
 // (the add-on content's place in the module, after its mark: the folder (0x200 bytes), the game's id, a count, a word, then the
 // indexes, 1024 of 16 bits)
 #define STANDIN_AOC_MOST 1024
@@ -566,6 +568,8 @@ static int standin_look(const u8 *m, size_t size, u32 *crc) {
         if (!memcmp(m + k, "NX2STANDIN-SAV1", 16)) is |= STANDIN_SAVES;
     for (size_t k = 0; k + STANDIN_AOC_SIZE <= size && !(is & STANDIN_AOC); k++)
         if (!memcmp(m + k, "NX2STANDIN-AOC1", 16)) is |= STANDIN_AOC;
+    for (size_t k = 0; k + STANDIN_ROM_SIZE <= size && !(is & STANDIN_ROM); k++)
+        if (!memcmp(m + k, "NX2STANDIN-ROM1", 16)) is |= STANDIN_ROM;
     if (!(is & STANDIN_KNOWN)) return 0;
     u32 flags, text, word;
     memcpy(&flags, m + 0xC, 4), memcpy(&text, m + 0x10, 4);
@@ -645,8 +649,10 @@ static int aoc_listed(const char *home, u64 title, u16 *out, int most) {
 // home: the game's folder, whose add-on content (aoc_listed) is written into the module too, or NULL: the game is then told of
 // its own add-on content (by aoc:u) and given it (by fsp-srv's OpenDataStorageByDataId) from the card, in place of the title's.
 // A module without the place for it (an earlier one) leaves the title's.
+// map: a prepared game's romfs.map (sdmc:/...), or NULL. Written into the module, it gives the game its RomFS from the game's NSP
+// by it; a module without the place for it (an earlier one) isn't put in then, as the game couldn't run.
 // Returns 0 when the module wasn't put in, 1 when it was, 2 when it was and it serves the saves from the card.
-static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title, const char *home) {
+static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title, const char *home, const char *map) {
     static u8 m[0x10000];
     FILE *f = fopen(nso, "rb");
     if (!f) {
@@ -703,6 +709,20 @@ static int standin_in(const char *at, const char *nso, const char *allowed, cons
         }
         break;
     }
+    // (a prepared game's map, after its own mark: its path on the card as kaiHEN takes it, without "sdmc:")
+    if (map) {
+        const char *path = !strncmp(map, "sdmc:", 5) ? map + 5 : map;
+        u8 *place = NULL;
+        for (size_t k = 0; k + STANDIN_ROM_SIZE <= size && !place; k++)
+            if (!memcmp(m + k, "NX2STANDIN-ROM1", 16)) place = m + k + 16;
+        if (!place || path[0] != '/' || strlen(path) >= 0x200) {
+            say(place ? "the game's map: its path is too long for the stand-in module: not put in, the game can't be given its files\n"
+                      : "the stand-in module on the card is an earlier one, which can't read a prepared game's files from its NSP: not put in\n");
+            return 0;
+        }
+        memset(place, 0, 0x200);
+        memcpy(place, path, strlen(path));
+    }
     if (home && !addons && !(is & STANDIN_AOC)) {
         u16 dummy[1];
         if (aoc_listed(home, title, dummy, 1)) say("add-on content: the stand-in module on the card is an earlier one, which can't give it: the title's is used\n");
@@ -739,6 +759,8 @@ static int standin_in(const char *at, const char *nso, const char *allowed, cons
             "nothing instead of closing the game\n", k, (unsigned)count);
         if (serves) say("saves: the game's own are served straight from the card (%s) by that module: the title's saves aren't touched\n", saves);
         if (addons) say("add-on content: %d of the game's own, given from the card (%s/aoc) by that module in place of the title's\n", addons, home);
+        if (map) say("prepared, not unpacked: the game's files are read from its NSP by that module, with %s "
+                     "(sdmc:/nx2-flow/romfs-log.txt says how)\n", map);
         return serves ? 2 : 1;
     }
     remove(slot);

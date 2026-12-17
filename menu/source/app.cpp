@@ -3725,8 +3725,21 @@ void App::AskUnpack(const Game& game) {
     // (a 32-bit game's NSP or XCI on the SD card, whole: prepared, its code only (about 30 MB), with the 32-bit module that reads its
     // files from the NSP as it runs. The file stays where it is: moved or deleted, the game can't start. Both consoles: on a Switch 2
     // the module opens the card through kaiHEN, as it does for the saves)
-    unpack_prepare = nsp && game.kind == 4 && Extract::CanPrepare(OnCard(game.File()), game.update.empty() ? std::string{} : OnCard(game.update));
-    if (unpack_prepare) {
+    const bool can_prepare = nsp && Extract::CanPrepare(OnCard(game.File()), game.update.empty() ? std::string{} : OnCard(game.update));
+    unpack_prepare = can_prepare && game.kind == 4;
+    // (a 64-bit game's, a Switch game's or a Switch 2 game's, for kaiHEN's LayeredFS: prepared the same way, its code only, and a map
+    // of its files in the NSP, by which the stand-in module that goes in with it at each start reads them. Unpacking it all is
+    // still offered (X): a prepared game's RomFS mods aren't laid over it. Not on a Switch 1, whose 64-bit games the game loader runs)
+#ifndef NX2FLOW_SWITCH1
+    unpack_prepare64 = can_prepare && game.kind >= 1 && game.kind <= 3;
+#else
+    unpack_prepare64 = false;
+#endif
+    std::uint64_t whole_size = 0; // (unpacked: what the X answer needs)
+    if (unpack_prepare64) {
+        whole_size = game.size;
+        size = 256ull << 20;
+    } else if (unpack_prepare) {
         size = 64ull << 20;
     } else if (nsp) {
         size = game.size; // (about the game folder's size: an NSP's program and files; one compressed in it is checked as it is unpacked)
@@ -3758,6 +3771,20 @@ void App::AskUnpack(const Game& game) {
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
+    if (unpack_prepare64) {
+        const bool whole_fits = !free || free >= whole_size + (64ull << 20);
+        PutQuestion(Ask::Unpack, "Prepare for LayeredFS?",
+                    "Writes the game's code into a game folder with a map of its files in its " + what + ": nothing unpacked. "
+                    "The service stand-in module (/nx2-flow/standin.nso) reads the files from the " + what + " as the game runs, "
+                    "even with Service stand-in off. Experimental. The " + what + (game.update.empty() ? " is" : " are") + " kept and must stay where it is: moved or "
+                    "deleted, the game can't start. RomFS mods are not applied to a prepared game; DLC is not served from the " +
+                    what + "." + (whole_fits ? " X unpacks it all instead (" + HumanSize(whole_size) + ")." : ""),
+                    "Prepare", "Back");
+        if (whole_fits) {
+            ask_x = "Unpack instead";
+        }
+        return;
+    }
     if (unpack_prepare) {
 #ifdef NX2FLOW_SWITCH1
         const std::string via = "Atmosphère";
@@ -3806,7 +3833,9 @@ void App::BeginUnpack() {
     unpack_into = into;
     std::string error;
     const std::string update = unpacking.update.empty() ? std::string{} : OnCard(unpacking.update);
-    const bool ok = unpack_prepare ? Extract::StartPrepare(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
+    const bool ok = unpack_prepare || unpack_prepare64
+                        ? Extract::StartPrepare(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error,
+                                                unpack_prepare64)
                     : unpacking.form == Game::Form::Nsp
                         ? Extract::StartNsp(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error)
                         : Extract::StartNup(NupPartsOf(unpacking), OnCard(into), error);
@@ -3838,8 +3867,8 @@ void App::FinishUnpack(const Extract::Progress& p) {
     Platform::KeepAwake(false);
     Extract::Clear();
     mode = Mode::Shelf;
-    const bool prepared = unpack_prepare;
-    unpack_prepare = false;
+    const bool prepared = unpack_prepare || unpack_prepare64;
+    unpack_prepare = unpack_prepare64 = false;
     if (dumping) {
         dumping = false;
         Extract::CardDone();
@@ -4552,6 +4581,11 @@ Request App::UpdateAsk(const Input& in) {
         }
         if (what == Ask::Dump) {
             BeginDump(true);
+            return {};
+        }
+        if (what == Ask::Unpack) { // (a 64-bit game's NSP: unpacked it all, in place of prepared)
+            unpack_prepare64 = false;
+            BeginUnpack();
             return {};
         }
         if (what == Ask::LeftGame) {
@@ -13251,7 +13285,7 @@ void App::DrawUnpack(Canvas& c) {
     const int W = c.Width();
     const int w = 860, x = (W - w) / 2, y = 150, h = 330;
     c.FillRoundRect(x, y, w, h, 16, kColBg);
-    DrawGameHead(c, x, y, w, unpacking, !dumping ? unpack_prepare ? "Preparing the 32-bit game" : "Unpacking for LayeredFS" : dump_xci ? "Backing up game card" : "Backing up game card for LayeredFS");
+    DrawGameHead(c, x, y, w, unpacking, !dumping ? unpack_prepare ? "Preparing the 32-bit game" : unpack_prepare64 ? "Preparing for LayeredFS" : "Unpacking for LayeredFS" : dump_xci ? "Backing up game card" : "Backing up game card for LayeredFS");
     const Extract::Progress p = Extract::Look();
     const double part = p.total ? std::min(1.0, static_cast<double>(p.done) / static_cast<double>(p.total)) : 0.0;
     int ty = y + 96 + 46;

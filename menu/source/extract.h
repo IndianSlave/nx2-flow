@@ -51,9 +51,12 @@ bool StartNsp(const std::string& nsp, const std::string& update, const std::stri
 /// module loader/rom32 as a subsdk the game hasn't, and its main.npdm let use the SD card) with rom32.map, the map of its files in
 /// the NSP (and its update's): the module reads them from there as the game runs, so the files have to stay where they are. Only
 /// for files on the SD card, each whole (CanPrepare).
+/// code64: a 64-bit game (a Switch game's or a Switch 2 game's, for kaiHEN's LayeredFS): its code alone, and romfs.map, the same map
+/// with an index of its pages, by which the kaiHEN fork's stand-in module (standin/source/romfs.inc), put in at each start, reads
+/// the game's files from its NSP.
 bool CanPrepare(const std::string& nsp, const std::string& update);
 bool StartPrepare(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
-                  std::string& error);
+                  std::string& error, bool code64 = false);
 
 /// The games in an NSP or a game card's dump (a collection's card has several): read with the keys, at once.
 struct Title {

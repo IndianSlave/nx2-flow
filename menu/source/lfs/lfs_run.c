@@ -1229,8 +1229,18 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
     char rom32_map[300];
     snprintf(rom32_map, sizeof rom32_map, "%s/rom32.map", G->home);
     const int rom32 = !image && !loose && G->kind == 4 && exists(rom32_map);
-    if (rom32) image = 1;
-    const int image_file = image && !rom32;  // (a romfs.bin, or a drive's image: what kaiHEN's whole-RomFS marks and nx2.ini name)
+    // (a 64-bit game prepared the same way, a Switch game's or a Switch 2 game's: romfs.map in its folder, by which the stand-in module
+    // (the kaiHEN fork's standin.nso, standin/source/romfs.inc) reads the game's files from its NSP. The map stays in the game's
+    // folder; its path is written into the module. A Switch 2's only: on a Switch 1 the game loader runs 64-bit games)
+    char nsp_map[300];
+    snprintf(nsp_map, sizeof nsp_map, "%s/romfs.map", G->home);
+#ifndef NX2FLOW_SWITCH1
+    const int prepared64 = !image && !loose && G->kind != 4 && exists(nsp_map);
+#else
+    const int prepared64 = 0;
+#endif
+    if (rom32 || prepared64) image = 1;
+    const int image_file = image && !rom32 && !prepared64;  // (a romfs.bin, or a drive's image: what kaiHEN's whole-RomFS marks and nx2.ini name)
     if (lfs_usb_image && lfs_net_host && !lfs_hen_reads_net()) {
         say("an image on a PC needs the nx2 fork's kaiHEN files that read one (hen/main and ro/main): nothing moved\n");
         snprintf(move_why, sizeof move_why, "an image on a PC needs the nx2 fork's kaiHEN files (hen/main and ro/main)");
@@ -1304,7 +1314,7 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         say(exists(from) ? "romfs.whole: romfs.bin is to be served as the whole RomFS (a kaiHEN fork; stock kaiHEN ignores it)\n"
                          : "romfs.whole couldn't be made: romfs.bin is laid over the title's files\n");
     } else {
-        if (G->whole) say(rom32 ? "romfs.whole not made: a prepared game's files are read from its NSP by its module\n"
+        if (G->whole) say(rom32 || prepared64 ? "romfs.whole not made: a prepared game's files are read from its NSP by its module\n"
                                 : "romfs.whole not made: the game's files are a romfs/ folder, not a romfs.bin\n");
         if (exists(from) && remove(from)) say("romfs.whole couldn't be deleted from %s\n", G->home);
     }
@@ -1414,6 +1424,24 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         }
         rom32_refresh(ex, NULL);
     }
+    // (a prepared 64-bit game, over a title that isn't the game: the stand-in module reads its files from its NSP, so it goes in with
+    // Service stand-in off too, and the card has to be reached through kaiHEN as it does for the saves)
+    if (prepared64 && (!hen_serves_npdm() || !standin_fits(G->kind) || standin_file(STANDIN_NSO) <= 0 || !(standin_file(STANDIN_NSO) & STANDIN_ROM))) {
+        say(!hen_serves_npdm() ? "a prepared game's files are read through kaiHEN 20261201 or later, which this card hasn't: nothing started\n"
+                               : "a prepared game needs the stand-in module that reads its files from its NSP (" STANDIN_NSO
+                                 ", from this release): it isn't there, or it is an earlier one. Nothing started\n");
+        snprintf(move_why, sizeof move_why, !hen_serves_npdm() ? "a prepared game needs kaiHEN 20261201 or later"
+                                                               : "a prepared game needs /nx2-flow/standin.nso from this release");
+        flow_put_back();
+        return -1;
+    }
+    if (is_self(donor) && is_dir(ex) && prepared64) {  // (in place of its own copy: the map still, the title's saves)
+        if (!standin_in(at, STANDIN_NSO, title_services(donor), NULL, G->title, NULL, nsp_map)) {
+            snprintf(move_why, sizeof move_why, "the stand-in module that reads a prepared game's files couldn't be put in");
+            flow_put_back();
+            return -1;
+        }
+    }
     // (kaiHEN 20261201: the title's main.npdm with the game's system resource size, stack and graphics memory (word 0x10, honoured:
     // at 1 MB a title closed as it started, 2026-12-03), and the service stand-in; for a title other than the game itself. lfs_core.h)
     if (!is_self(donor) && is_dir(ex)) {
@@ -1424,14 +1452,21 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             return -1;
         }
         // (the module is 64-bit code: a 32-bit game's process can't load it)
-        if (G->standin && standin_fits(G->kind)) {
+        if ((G->standin || prepared64) && standin_fits(G->kind)) {
             // (its saves straight from the card: the module opens the card through kaiHEN 20261201's RO; the game's options)
-            const char *sv = G->sdsaves && G->saves && hen_serves_npdm() ? G->saves : NULL;
+            const char *sv = G->standin && G->sdsaves && G->saves && hen_serves_npdm() ? G->saves : NULL;
             if (sv) mkdirs_for(sv), mkdir(sv, 0777);  // (with its parents)
             else if (G->saves)
-                say(G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
-                               : "saves on the card: off (the game's options): swapped with the title's, as before\n");
-            saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->noaoc ? NULL : G->home) == 2;
+                say(!G->standin  ? "saves: Service stand-in off (the game's options): swapped with the title's\n"
+                    : G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
+                                 : "saves on the card: off (the game's options): swapped with the title's, as before\n");
+            const int put = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->noaoc ? NULL : G->home, prepared64 ? nsp_map : NULL);
+            saves_on_card = put == 2;
+            if (prepared64 && !put) {
+                snprintf(move_why, sizeof move_why, "the stand-in module that reads a prepared game's files couldn't be put in");
+                flow_put_back();
+                return -1;
+            }
             if (sv && !saves_on_card) say("saves: the module on the card can't serve them (an earlier one?): swapped with the title's instead\n");
         }
         else if (G->kind == 4 && rom32) {

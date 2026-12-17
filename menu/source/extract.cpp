@@ -2124,10 +2124,12 @@ std::string Rom32Path(const std::string& path) {
     return path.substr(5);
 }
 
-/// rom32.map (loader/rom32/rom32.c says what it holds): the RomFS section's stretches in the files, and its blocks when it is
-/// compressed.
+/// The map of a prepared game's files in its NSP (and its update's): the RomFS section's stretches in the files, and its blocks
+/// when it is compressed. Version 2, rom32.map, for the 32-bit module (loader/rom32/rom32.c says what it holds, all of it read into
+/// its memory); version 3, romfs.map, for the 64-bit stand-in module (the kaiHEN fork's standin/source/romfs.inc): the same, then
+/// the first place of each 256 stretches and of each 256 blocks, by which it reads the tables a page at a time.
 bool WriteRom32Map(Nca& program, const Section& romfs, const std::vector<std::string>& files, bool update_apart, const std::string& to,
-                   std::string& error) {
+                   std::string& error, u32 version = 2) {
     if (romfs.sparse || (program.under_section && program.under_section->sparse)) {
         error = "sparse RomFS sections are not supported";
         return false;
@@ -2171,8 +2173,8 @@ bool WriteRom32Map(Nca& program, const Section& romfs, const std::vector<std::st
         std::sort(blocks.begin(), blocks.end(), [](const Block& a, const Block& b) { return a.virt < b.virt; });
         for (std::size_t i = 0; i < blocks.size(); ++i) {
             const u64 n = (i + 1 < blocks.size() ? blocks[i + 1].virt : image) - blocks[i].virt;
-            if (blocks[i].kind == 3 && (n > 0x40000 || blocks[i].kept > 0x40000)) { // (rom32.c's BLOCK_MAX)
-                error = "a compressed RomFS block is larger than the 32-bit module takes";
+            if (blocks[i].kind == 3 && (n > 0x40000 || blocks[i].kept > 0x40000)) { // (rom32.c's BLOCK_MAX, romfs.inc's ROM_BLOCK_MOST)
+                error = "a compressed RomFS block is larger than the module takes";
                 return false;
             }
             if (blocks[i].kind != 0 && blocks[i].kind != 1 && blocks[i].kind != 3) {
@@ -2181,14 +2183,16 @@ bool WriteRom32Map(Nca& program, const Section& romfs, const std::vector<std::st
             }
         }
     }
-    if (stretches.size() * 48 + blocks.size() * 24 > kRom32Tables) {
-        error = "the RomFS has too many pieces for the 32-bit module (" + std::to_string(stretches.size()) + " stretches, " +
+    constexpr std::size_t kPage = 256, kPagesMost = 16384; // (romfs.inc's ROM_PAGE, ROM_PAGES_MOST)
+    if (version == 2 ? stretches.size() * 48 + blocks.size() * 24 > kRom32Tables
+                     : stretches.size() > kPage * kPagesMost || blocks.size() > kPage * kPagesMost) {
+        error = "the RomFS has too many pieces for the module (" + std::to_string(stretches.size()) + " stretches, " +
                 std::to_string(blocks.size()) + " blocks)";
         return false;
     }
     std::vector<u8> m(32);
     std::memcpy(m.data(), "NXR32MAP", 8);
-    Wr32(m.data() + 8, 2);
+    Wr32(m.data() + 8, version);
     Wr32(m.data() + 12, static_cast<u32>(stretches.size()));
     Wr64(m.data() + 16, image);
     Wr32(m.data() + 24, static_cast<u32>(files.size()));
@@ -2218,8 +2222,20 @@ bool WriteRom32Map(Nca& program, const Section& romfs, const std::vector<std::st
         e[20] = b.kind;
         m.insert(m.end(), e, e + 24);
     }
+    if (version >= 3) {
+        for (std::size_t i = 0; i < stretches.size(); i += kPage) {
+            u8 e[8];
+            Wr64(e, stretches[i].at);
+            m.insert(m.end(), e, e + 8);
+        }
+        for (std::size_t i = 0; i < blocks.size(); i += kPage) {
+            u8 e[8];
+            Wr64(e, blocks[i].virt);
+            m.insert(m.end(), e, e + 8);
+        }
+    }
     if (!WriteSmall(to, m.data(), m.size())) {
-        error = "could not write rom32.map";
+        error = "could not write the map of the game's files";
         return false;
     }
     return true;
@@ -2246,9 +2262,11 @@ bool NpdmWithSdCard(std::vector<u8>& npdm) {
     return true;
 }
 
-/// rom32: the game prepared in place of unpacked (the Switch 1's, a 32-bit game's): its code only, with the module that reads
-/// its files from its NSP (and its update's) where they are, and their map.
-void RunNsp(std::string path, std::string update_path, std::string keys_path, std::string into, u64 want, bool rom32) {
+/// prepare: 0, unpacked; 1, a 32-bit game prepared in place of unpacked: its code only, with the module that reads its files from
+/// its NSP (and its update's) where they are (loader/rom32), and their map, rom32.map; 2, a 64-bit game prepared: its code only and
+/// the map, romfs.map, by which the stand-in module that goes in with it at its start (the kaiHEN fork's standin) reads its files.
+void RunNsp(std::string path, std::string update_path, std::string keys_path, std::string into, u64 want, int prepare) {
+    const bool rom32 = prepare == 1;
     std::string error;
     const std::string work = Parent(into) + "/." + into.substr(into.rfind('/') + 1) + ".unpacking";
     Keys keys;
@@ -2310,7 +2328,7 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
         for (const auto& [name, e] : modules) {
             total += e.size;
         }
-        const u64 romfs_size = romfs && !rom32 ? RomfsSize(*program, *romfs) : 0; // (a compressed one: its size unpacked)
+        const u64 romfs_size = romfs && !prepare ? RomfsSize(*program, *romfs) : 0; // (a compressed one: its size unpacked)
         total += romfs_size;
         {
             std::lock_guard lock{g_mutex};
@@ -2379,7 +2397,16 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
             ok = WriteRom32Map(*program, *romfs, files, update_apart, work + "/rom32.map", error);
         }
     }
-    if (ok && romfs && !rom32) {
+    if (ok && romfs && prepare == 2) {
+        Stage("Writing the map of the game's files...");
+        std::vector<std::string> files{Rom32Path(path)};
+        const bool update_apart = !update_path.empty() && romfs->patch;
+        if (update_apart) {
+            files.push_back(Rom32Path(update_path));
+        }
+        ok = WriteRom32Map(*program, *romfs, files, update_apart, work + "/romfs.map", error, 3);
+    }
+    if (ok && romfs && !prepare) {
         Stage("Extracting RomFS...");
         Out out;
         ok = OpenRomfs(out, work, RomfsSize(*program, *romfs)) && WriteNspRomfs(*program, *romfs, out, error) && out.Close();
@@ -2517,7 +2544,7 @@ bool StartNsp(const std::string& nsp, const std::string& update, const std::stri
     if (!Begin(error)) {
         return false;
     }
-    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, false};
+    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, 0};
     return true;
 }
 
@@ -2526,7 +2553,7 @@ bool CanPrepare(const std::string& nsp, const std::string& update) {
 }
 
 bool StartPrepare(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
-                  std::string& error) {
+                  std::string& error, bool code64) {
     if (!CanPrepare(nsp, update)) {
         error = "only a whole NSP or XCI file on the SD card can be prepared";
         return false;
@@ -2534,7 +2561,7 @@ bool StartPrepare(const std::string& nsp, const std::string& update, const std::
     if (!Begin(error)) {
         return false;
     }
-    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, true};
+    g_thread = std::thread{RunNsp, nsp, update, keys, into, want, code64 ? 2 : 1};
     return true;
 }
 
