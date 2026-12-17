@@ -1322,6 +1322,15 @@ u64 NupPrepareSize(const NupToc& t, const NupPlan& plan) {
             total += f.size;
         }
     }
+    // (and its DLC, unpacked whole into aoc/ as for an unpacked game: ExtractNupAddons)
+    for (const NupPackage& p : t.packages) {
+        std::vector<std::pair<std::string, u64>> list;
+        if (p.kind == 2 && p.romfs != 0xFFFFFFFF && t.Walk(p.romfs, "", list)) {
+            for (const auto& [path, k] : list) {
+                total += t.File(k).size;
+            }
+        }
+    }
     return total;
 }
 
@@ -1540,6 +1549,7 @@ void RunNupPrepare(std::vector<Nup::Part> parts, std::string into) {
         }
     }
     if (!ok) {
+        map.extra.Close(); // (stopped while repacking: an open file can't be deleted)
         RemoveTree(work);
     }
     std::lock_guard lock{g_mutex};
@@ -2147,7 +2157,13 @@ public:
             }
             u64 src = w.phys + (lo - w.virt), n = hi - lo;
             if (!w.in_patch) {
-                Stretch t{lo - lo_all, n, under->base + under_section->start + src, under_section->start + src, {}, under_file, 0, 3};
+                // (the base game's own: as its section is, plain or AES-CTR)
+                if (under_section->crypto != 1 && under_section->crypto != 3) {
+                    why = "unsupported NCA encryption type (" + std::to_string(under_section->crypto) + ")";
+                    return false;
+                }
+                Stretch t{lo - lo_all, n, under->base + under_section->start + src, under_section->start + src, {}, under_file, 0,
+                          static_cast<u8>(under_section->crypto)};
                 std::memcpy(t.upper, under_section->ctr, 8);
                 out.push_back(t);
                 continue;
@@ -2781,6 +2797,19 @@ void RunNsp(std::string path, std::string update_path, std::string keys_path, st
         } else if (romfs && romfs->patch && !program->under) {
             error = "update-only NSP (place the base game NSP in the same folder)";
             ok = false;
+        } else if (prepare && !romfs) {
+            error = "the game has no RomFS to read from its file: unpack it instead";
+            ok = false;
+        } else if (prepare) {
+            // (prepared for the module of its kind: the 32-bit one, or the stand-in, a 64-bit module; main.npdm's flag 0 says which)
+            const auto it = modules.find("main.npdm");
+            u8 meta[0x10];
+            if (it != modules.end() && it->second.size >= sizeof meta && program->Read(*exefs, it->second.offset, meta, sizeof meta) &&
+                std::memcmp(meta, "META", 4) == 0 && ((meta[0xC] & 1) != 0) != (prepare == 2)) {
+                error = prepare == 2 ? "the game's code is 32-bit: it can't be prepared for LayeredFS this way"
+                                     : "the game's code is 64-bit, not 32-bit";
+                ok = false;
+            }
         }
     }
     if (ok) {

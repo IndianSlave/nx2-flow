@@ -1025,6 +1025,17 @@ static void CardGames(std::vector<Game>& games) {
                 one.want = one.title_id;
                 one.path += std::string{"#"} + id;
                 one.note = "Game card dump (.xci), one of its " + std::to_string(inside.size()) + " games";
+                if (one.title_id != game.title_id) {
+                    // (an update and DLC the library gave the dump by the one id in its name are that game's alone)
+                    one.update.clear();
+                    one.addons = 0;
+                }
+                if (!one.update.empty()) {
+                    one.note += " + Update";
+                }
+                if (one.addons) {
+                    one.note += " + " + std::to_string(one.addons) + " DLC";
+                }
             }
             out.push_back(std::move(one));
         }
@@ -3817,6 +3828,16 @@ void App::AskUnpack(const Game& game) {
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
+    // (X, unpacked it all in place of prepared: as any unpacked game, its source then deleted unless kept)
+    auto instead = [&](bool whole_fits) {
+        return whole_fits ? " X unpacks it all instead (" + HumanSize(whole_size) + ")" +
+                                (keep ? std::string{} : ", then deletes the " + what) +
+                                (nsp ? std::string{"; DLC is not unpacked."} : std::string{"."}) +
+                                (romfs_parts || (card_kind == 1 && whole_size >= (4ull << 30))
+                                     ? std::string{" It writes romfs.bin as 4 GB parts."}
+                                     : std::string{})
+                          : std::string{};
+    };
     if (unpack_prepare64 && !nsp) {
         const bool whole_fits = !free || free >= whole_size + (64ull << 20);
         PutQuestion(Ask::Unpack, "Prepare for LayeredFS?",
@@ -3825,7 +3846,7 @@ void App::AskUnpack(const Game& game) {
                     "LZ4 blocks (" + HumanSize(size) + " at the most, with the code). The service stand-in module "
                     "(/nx2-flow/standin.nso) reads them, even with Service stand-in off. Experimental. The NUP file is kept and must "
                     "stay where it is: moved or deleted, the game can't start. RomFS mods are not applied to a prepared game." +
-                    (whole_fits ? " X unpacks it all instead (" + HumanSize(whole_size) + ")." : ""),
+                    instead(whole_fits),
                     "Prepare", "Back");
         if (whole_fits) {
             ask_x = "Unpack instead";
@@ -3839,7 +3860,7 @@ void App::AskUnpack(const Game& game) {
                     "The service stand-in module (/nx2-flow/standin.nso) reads the files from the " + what + " as the game runs, "
                     "even with Service stand-in off. Experimental. The " + what + (game.update.empty() ? " is" : " are") + " kept and must stay where it is: moved or "
                     "deleted, the game can't start. RomFS mods are not applied to a prepared game; DLC is not served from the " +
-                    what + "." + (whole_fits ? " X unpacks it all instead (" + HumanSize(whole_size) + ")." : ""),
+                    what + "." + instead(whole_fits),
                     "Prepare", "Back");
         if (whole_fits) {
             ask_x = "Unpack instead";
