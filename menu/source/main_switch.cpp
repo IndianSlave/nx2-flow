@@ -985,6 +985,7 @@ int main(int argc, char** argv) {
     Flow::SetCardRoot("sdmc:");
     auto canvas = std::make_unique<Canvas>();
     auto app = std::make_unique<Flow::App>();
+    app->SetSelf(self);
     app->PreStart(); // (the settings: the renderer is one of them. Start, which may put back a start's work, once it can be shown)
 
     // The GPU, unless the settings say software, or "Automatic" and it failed before. Anything wrong: software, as before.

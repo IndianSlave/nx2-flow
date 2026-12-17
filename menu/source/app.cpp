@@ -3304,7 +3304,7 @@ Request App::StartGame(Game& game) {
             return {};
         }
         Finish();
-        const std::string args = Plugins::Arguments(*p, game, OnCard(kMenuNro)) + options;
+        const std::string args = Plugins::Arguments(*p, game, self_nro.empty() ? OnCard(kMenuNro) : self_nro) + options;
         return {Request::Kind::Homebrew, game.launcher, {}, args.empty() ? std::string{} : " " + args, true};
     }
     if (game.form == Game::Form::Installed) {

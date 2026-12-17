@@ -80,6 +80,8 @@ public:
     /// What draws the menu now: the GPU, or software (`why_not`: why the GPU isn't used, when it isn't by choice).
     void SetRenderer(bool on_gpu, const std::string& why_not);
     void SetFrameRate(float fps) { frame_rate = fps; }
+    /// This menu's own path (`sdmc:/...nro`), as the homebrew loader gave it: a plugin's {menu}.
+    void SetSelf(const std::string& path) { self_nro = path; }
     /// What the Joy-Con mouse is doing (main_switch.cpp), shown under the frame rate when that is shown.
     void SetPointerNote(const char* note) { pointer_note = note ? note : ""; }
     /// For the PC's previews: for each game's place as it was last drawn, a point of it that nothing drawn over it covers, and
@@ -355,6 +357,7 @@ private:
 
     // The settings (menu.cfg).
     std::string renderer{"auto"};
+    std::string self_nro;
     bool gpu_now{};
     std::string gpu_why_not;
     bool show_fps{};
