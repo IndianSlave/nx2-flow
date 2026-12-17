@@ -8399,15 +8399,16 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
         if (auto art = Covers::Get(game, budget)) {
             item.cover = &art->image;
             item.full_wrap = art->full_wrap;
-            if (game.form == Game::Form::Plugin) {
-                if (const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin)) {
-                    item.case_aspect = p->case_aspect; // (its cases' own shape: a Wii case's, a CD's...)
-                    item.case_depth = p->case_depth;
-                    item.case_depth_own = Plugins::OwnCaseDepth();
-                    item.case_color = p->case_color;
-                }
-            }
             held.push_back(std::move(art));
+        }
+    }
+    if (game.form == Game::Form::Plugin) {
+        // (its cases' own shape: a Wii case's, a 3DS one's, a CD's... with its cover, or with its icon on the front)
+        if (const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin)) {
+            item.case_aspect = p->case_aspect;
+            item.case_depth = p->case_depth;
+            item.case_depth_own = Plugins::OwnCaseDepth();
+            item.case_color = p->case_color;
         }
     }
     LoadIcon(game, budget);
@@ -12372,6 +12373,18 @@ void App::DrawStyles(Canvas& c) {
     DrawHints(c, {{"A", "Apply"}, {"< >", "In L / R"}, {"X", "Export copy"}, {"Y", "Reload"}, {"B", "Back"}});
 }
 
+// Where a made cover's icon goes, and how many lines its name takes: a case as tall as the menu's own (520 of 320), or
+// shorter, a plugin's case of another shape (a 3DS one's, nearly square).
+static void MadeLayout(int h, int& side, int& top, int& lines) {
+    if (h >= 520) {
+        side = 256, top = 40, lines = 3;
+        return;
+    }
+    top = 24;
+    side = std::clamp(h - 174, 96, 256);
+    lines = h < 480 ? 2 : 3;
+}
+
 void App::StepIcon(Game& game) {
     if (!game.anim || game.anim->Frames() <= 0) {
         return;
@@ -12393,8 +12406,9 @@ void App::StepIcon(Game& game) {
     if (it == made.end() || under == made_under.end() || game.icon.empty()) {
         return;
     }
-    constexpr int side = 256, top = 40;
     Image& image = it->second;
+    int side = 0, top = 0, lines = 0;
+    MadeLayout(image.h, side, top, lines);
     const int left = (image.w - side) / 2;
     Canvas canvas;
     canvas.Resize(side, side);
@@ -12411,7 +12425,16 @@ const Image* App::MadeCover(Game& game) {
     if (const auto it = made.find(game.path); it != made.end()) {
         return &it->second;
     }
-    constexpr int W = 320, H = 520; // (a case's own shape)
+    // (a case's own shape: the menu's, or its plugin's)
+    constexpr int W = 320;
+    int H = 520;
+    if (game.form == Game::Form::Plugin) {
+        if (const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin); p && p->case_aspect > 0.0f) {
+            H = std::clamp(static_cast<int>(W / p->case_aspect + 0.5f), 300, 900);
+        }
+    }
+    int side = 0, top = 0, most_lines = 0;
+    MadeLayout(H, side, top, most_lines);
     Canvas canvas;
     canvas.Resize(W, H);
     // The case takes its colour from the icon: what the icon is, on the whole. With no icon,
@@ -12438,7 +12461,6 @@ const Image* App::MadeCover(Game& game) {
     }
     const u32 base = MakeColor(static_cast<u8>(sum[0]), static_cast<u8>(sum[1]), static_cast<u8>(sum[2]));
     FillGradientV(canvas, 0, 0, W, H, MixColor(base, MakeColor(0, 0, 0), 0.30f), MixColor(base, MakeColor(0, 0, 0), 0.78f));
-    constexpr int side = 256, top = 40;
     if (game.anim && game.anim->Frames() > 0) {
         // (an icon that moves: what is under it kept, for its next frames)
         std::vector<u32>& under = made_under[game.path];
@@ -12457,11 +12479,11 @@ const Image* App::MadeCover(Game& game) {
         font.Draw(canvas, (W - font.Measure(initial, 120)) / 2, top + side / 2 + 42, initial, 120, MakeColor(255, 255, 255));
     }
     std::vector<std::string> lines = WrapLines(font, game.title, 27, W - 40);
-    if (lines.size() > 3) {
-        lines.resize(3);
+    if (lines.size() > static_cast<std::size_t>(most_lines)) {
+        lines.resize(static_cast<std::size_t>(most_lines));
         lines.back() = font.Truncate(lines.back() + " ...", 27, W - 40);
     }
-    int y = top + side + 54;
+    int y = top + side + (H >= 520 ? 54 : 40);
     for (const std::string& line : lines) {
         font.Draw(canvas, (W - font.Measure(line, 27)) / 2, y, line, 27, MakeColor(255, 255, 255));
         y += 34;
