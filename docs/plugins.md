@@ -23,11 +23,11 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `name` | What its games are: their kind on the shelf, and the name of the view the menu adds for them. |
 | `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). Several, `a.nro \| b.nro`: the first that is on the card (a program named one way on the Switch 2 and another on the Switch 1). |
 | `folders` | The folders its games are in, `\|` apart: of the SD card (`/games/3ds`, `sdmc:/games/3ds`), of a USB drive (`usb:/3ds`, or as the program names one, its `usb`: `ums0:/3ds`) or of a PC (`pc:/3ds`, or under its `pc`). See [Games on a USB drive or a PC](#games-on-a-usb-drive-or-a-pc). |
-| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Folders of the SD card (`sdmc:/...`) are taken, and a USB drive's or a PC's when they start with the program's own name of it (its `usb` or `pc`: `ums0:/...`). |
+| `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Folders of the SD card (`sdmc:/...` or `/...`) are taken, a key repeated is taken each time (a file with no `[section]`, `folder = /a` then `folder = /b`), and a USB drive's or a PC's when they start with the program's own name of it (its `usb` or `pc`: `ums0:/...`). |
 | `extensions` | The endings of its games' files, `\|` apart, no dots needed. |
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
-| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an update's or a DLC's CIA isn't listed). `none` (or not said): the file's name is its title. |
+| `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an encrypted one is listed by its file's name, and not at all when a decrypted copy of the same title is in the folders; an update's or a DLC's CIA isn't listed, an encrypted one neither, by the title id its header tells plainly). `none` (or not said): the file's name is its title. |
 | `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Covers > Download missing covers. Only for games whose code was read. |
 | `case` | The shape of its games' cases on the shelf: a platform's name (the table below), or its own measures in mm, `width x height x thickness` (`case = 135x190x14`; `135x190` is as thick as a DVD case). The old form, a width as a share of the height (`0.7`), still works. When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, and as thick as it really is, with no Switch case's lid crease. |
 | `case_color` | Its cases' plastic, as `#RRGGBB`, over the platform's own colour (`case_color = #2a6ebe`). |
@@ -143,7 +143,8 @@ A plugin's game with a code uses the same folder as the rest: `/nx2-flow/covers/
 
 The menu adds a view for each plugin the first time it sees it (`plugin:<id>`, named by its `name`); a view deleted by
 the user is not added again. In Settings > Views and folders a view's source can also be `Plugins` (every plugin's games)
-or any one plugin. The `Everything` view has them too.
+or any one plugin. The `Everything` view has them too. Two plugins of the same platform each get their own view: give
+them different names (`Nintendo 3DS` for Toronja, `Nintendo 3DS (3ds-nx)` for 3ds-nx).
 
 ## Games on a USB drive or a PC
 
@@ -225,6 +226,37 @@ case = 3ds
 Toronja reads a USB drive (`ums0:/...`, waiting a few seconds for it) and a PC (`pc:/...`) itself, so its games there are
 listed too: `--pc "<address:port>"` tells it, for that run only, the PC the menu read the game from.
 
+## Example: 3ds-nx (Nintendo 3DS)
+
+[3ds-nx](https://github.com/Olmectron/3ds-nx)'s NRO with no game inside (`3ds-nx-direct.nro`) runs a 3DS game from its own
+file, recompiled. Given `--game "<path or title id>"`, it shows its launch screen and starts the game; `--return "<nro>"`
+is where it goes when the player leaves its menus or its launch screen before a game ran; `--update on|off` and
+`--dlc on|off` take the newest update and DLC found in its folders, or not; `--options` shows its own options page
+first. Its folders are its own, and the ones listed in `sdmc:/3ds-nx/folders.txt` (`folder = /any/folder`, one a line).
+An encrypted game is listed by its file's name: 3ds-nx offers to install a decrypted copy in `/3ds-nx/roms` before it
+starts, and from then on only that copy is listed.
+
+Once a game has run, the program ends its whole process (the game's threads live in it): it ends at HOME, not in the
+menu. Opening the homebrew menu again then comes back to nx2-flow with the stand-in below, when the program leaves the
+mark (`sdmc:/nx2-flow/return.txt`) again before it ends.
+
+[`plugins/3ds-nx.ini`](plugins/3ds-nx.ini), the start of it (its options follow):
+
+```ini
+[PLUGIN]
+name = Nintendo 3DS (3ds-nx)
+nro = /switch/3ds-nx/3ds-nx-direct.nro | /switch/3ds-nx-direct.nro
+folders = /3ds-nx/roms|/roms/3ds|/roms/n3ds|/3ds|/cias
+folders_from = /3ds-nx/folders.txt|folder
+extensions = 3ds|cci|cxi|cia
+depth = 3
+arguments = --game "{path}" --return "{menu}"
+read = 3ds
+covers = 3ds
+icon = banner
+case = 3ds
+```
+
 ## Going back to the menu
 
 The menu starts the program through the homebrew loader (`envSetNextLoad`) and ends. When the program ends without
@@ -247,6 +279,10 @@ file and starts that menu again. Without the file (or with one more than six hou
 while the program ran), it starts the homebrew menu, as before. It draws nothing; with no homebrew menu where it should
 be it starts `/switch/nx2-flow/nx2-flow.nro`. To take it away, put the homebrew menu back as `sdmc:/hbmenu.nro`; a new
 homebrew menu copied over it takes it away too, and plugins' programs then end in the homebrew menu again.
+
+The mark is two lines: the menu's path (`sdmc:/switch/nx2-flow/nx2-flow.nro`), then the time it was left, as `time()`
+gives it. A program that ends its whole process (to HOME) may leave it again just before, with the path it was given in
+`{menu}`: the next time the homebrew menu is opened, the stand-in starts that menu instead, once.
 
 With dolphin-nx (tried 2026-12-15): leaving the game ("Return to Dolphin launcher" in its quick menu, L+R+Plus) still
 goes to its launcher; its "Exit" (B) then comes back to nx2-flow, in the view the game was started from.

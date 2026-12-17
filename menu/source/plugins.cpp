@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <tuple>
 #include <sys/stat.h>
 
 namespace Plugins {
@@ -368,7 +369,7 @@ std::vector<Plugin> Load() {
                 // (the card's, "sdmc:/...", and a USB drive's or a PC's by the program's own names of them ("ums0:/..."),
                 // which a view's reading lists)
                 std::string there;
-                if (path.rfind("sdmc:", 0) == 0 || Where(p, path, false, there) > 0) {
+                if (path.rfind("sdmc:", 0) == 0 || path.rfind('/', 0) == 0 || Where(p, path, false, there) > 0) {
                     take(path, false);
                 }
             }
@@ -532,6 +533,8 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
         Flow::NroFacts(p.nro, program);
     }
     std::set<std::string> listed;
+    // (a 3DS game's place in the list, its title id, and whether it was read: not encrypted)
+    std::vector<std::tuple<std::size_t, std::uint64_t, bool>> ids;
     const auto look = [&](const auto& self, const std::string& folder, int left) -> void {
         std::vector<std::string> files;
         const std::vector<std::string> inner_folders = Flow::ListFolders(folder, &files);
@@ -560,16 +563,20 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
                 g.cover_code = disc.code;
                 g.title = disc.title;
                 g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
-            } else if (p.read == "3ds" && Ctr::IsCtrFile(g.path) && Ctr::ReadFacts(g.path, ctr)) {
+            } else if (p.read == "3ds" && Ctr::IsCtrFile(g.path)) {
                 // (a 3DS game's: its name and publisher from its icon's file, its code for its cover. An update's or a DLC's
-                // CIA isn't a game to start: not listed)
+                // CIA isn't a game to start: not listed, encrypted too, by the title id its header tells plainly)
+                const bool known = Ctr::ReadFacts(g.path, ctr);
                 const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
                 if (kind == 0x0004000E || kind == 0x0004008C) {
                     continue;
                 }
-                g.cover_code = ctr.code;
-                g.title = ctr.title;
-                g.publisher = ctr.publisher;
+                if (known) {
+                    g.cover_code = ctr.code;
+                    g.title = ctr.title;
+                    g.publisher = ctr.publisher;
+                }
+                ids.emplace_back(out.size(), ctr.title_id, !ctr.title.empty());
             }
             if (g.title.empty()) {
                 g.title = TitleFromFile(file);
@@ -594,6 +601,26 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
     for (const std::string& folder : folders) {
         look(look, CardPath(folder), depth);
     }
+    // (an encrypted game beside its decrypted copy, the same title id: only the copy, which shows its name and icon)
+    std::set<std::uint64_t> decrypted;
+    for (const auto& [at, id, read] : ids) {
+        if (read && id != 0) {
+            decrypted.insert(id);
+        }
+    }
+    std::vector<bool> drop(out.size(), false);
+    for (const auto& [at, id, read] : ids) {
+        if (!read && decrypted.count(id) != 0) {
+            drop[at] = true;
+        }
+    }
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (!drop[i]) {
+            out[kept++] = std::move(out[i]);
+        }
+    }
+    out.resize(kept);
     std::sort(out.begin(), out.end(), [](const Flow::Game& a, const Flow::Game& b) {
         const std::string x = Lower(a.title), y = Lower(b.title);
         return x != y ? x < y : a.path < b.path;
@@ -660,14 +687,17 @@ std::vector<Flow::Game> ScanRemote(const Plugin& p, bool pc, const std::vector<s
                     g.cover_code = disc.code;
                     g.title = disc.title;
                     g.note = p.name + " - " + (disc.wii ? "Wii" : "GameCube");
-                } else if (p.read == "3ds" && Ctr::ReadFactsBy(read, ctr)) {
+                } else if (p.read == "3ds") {
+                    const bool known = Ctr::ReadFactsBy(read, ctr);
                     const std::uint32_t kind = static_cast<std::uint32_t>(ctr.title_id >> 32);
                     if (kind == 0x0004000E || kind == 0x0004008C) {
-                        continue; // (an update's or a DLC's)
+                        continue; // (an update's or a DLC's, encrypted too)
                     }
-                    g.cover_code = ctr.code;
-                    g.title = ctr.title;
-                    g.publisher = ctr.publisher;
+                    if (known) {
+                        g.cover_code = ctr.code;
+                        g.title = ctr.title;
+                        g.publisher = ctr.publisher;
+                    }
                 }
             }
             if (g.title.empty()) {

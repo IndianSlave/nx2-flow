@@ -180,6 +180,11 @@ bool ReadGameIn(File& f, Read& out, bool want_banner, std::string& why) {
             return false;
         }
         const u64 head = tmd + 4 + sig_size;
+        // (its title id, plain in the TMD even when the content is encrypted: an update's or a DLC's is known so)
+        u8 id[8];
+        if (f.Read(head + 0x4C, id, sizeof id)) {
+            out.title_id = (static_cast<u64>(Be32(id)) << 32) | Be32(id + 4);
+        }
         u8 rec[0x30];
         if (!f.Read(head + 0xC4 + 0x900, rec, sizeof rec)) {
             why = "can't be read";
