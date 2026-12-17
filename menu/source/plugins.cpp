@@ -617,7 +617,11 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
     std::size_t kept = 0;
     for (std::size_t i = 0; i < out.size(); ++i) {
         if (!drop[i]) {
-            out[kept++] = std::move(out[i]);
+            // (never a game moved onto itself: its strings would be left empty)
+            if (kept != i) {
+                out[kept] = std::move(out[i]);
+            }
+            ++kept;
         }
     }
     out.resize(kept);
