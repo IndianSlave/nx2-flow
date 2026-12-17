@@ -3731,12 +3731,20 @@ void App::AskUnpack(const Game& game) {
     // of its files in the NSP, by which the stand-in module that goes in with it at each start reads them. Unpacking it all is
     // still offered (X): a prepared game's RomFS mods aren't laid over it. Not on a Switch 1, whose 64-bit games the game loader runs)
 #ifndef NX2FLOW_SWITCH1
-    unpack_prepare64 = can_prepare && game.kind >= 1 && game.kind <= 3;
+    // (a NUP's the same way: the files it keeps whole or in LZ4 blocks are read from it; its Zstandard ones are written again in LZ4
+    // blocks, to romfs.extra)
+    const bool can_prepare_nup = !nsp && !card && Extract::CanPrepareNup(NupPartsOf(game));
+    unpack_prepare64 = (can_prepare || can_prepare_nup) && game.kind >= 1 && game.kind <= 3;
 #else
     unpack_prepare64 = false;
 #endif
     std::uint64_t whole_size = 0; // (unpacked: what the X answer needs)
-    if (unpack_prepare64) {
+    if (unpack_prepare64 && !nsp) {
+        if (!Extract::NupSize(NupPartsOf(game), whole_size, error) || !Extract::NupPrepareSize(NupPartsOf(game), size, error)) {
+            Notice("Could not read NUP: " + error, true);
+            return;
+        }
+    } else if (unpack_prepare64) {
         whole_size = game.size;
         size = 256ull << 20;
     } else if (unpack_prepare) {
@@ -3771,6 +3779,21 @@ void App::AskUnpack(const Game& game) {
     const std::string what = card  ? "XCI file"
                              : nsp ? (game.update.empty() ? "NSP file" : "NSP and update files")
                                    : "NUP file";
+    if (unpack_prepare64 && !nsp) {
+        const bool whole_fits = !free || free >= whole_size + (64ull << 20);
+        PutQuestion(Ask::Unpack, "Prepare for LayeredFS?",
+                    "Writes the game's code into a game folder with a map of its files in its NUP file. The files the NUP keeps "
+                    "whole or in LZ4 blocks are read from it as the game runs; those it keeps in Zstandard are written again, in "
+                    "LZ4 blocks (" + HumanSize(size) + " at the most, with the code). The service stand-in module "
+                    "(/nx2-flow/standin.nso) reads them, even with Service stand-in off. Experimental. The NUP file is kept and must "
+                    "stay where it is: moved or deleted, the game can't start. RomFS mods are not applied to a prepared game." +
+                    (whole_fits ? " X unpacks it all instead (" + HumanSize(whole_size) + ")." : ""),
+                    "Prepare", "Back");
+        if (whole_fits) {
+            ask_x = "Unpack instead";
+        }
+        return;
+    }
     if (unpack_prepare64) {
         const bool whole_fits = !free || free >= whole_size + (64ull << 20);
         PutQuestion(Ask::Unpack, "Prepare for LayeredFS?",
@@ -3833,7 +3856,9 @@ void App::BeginUnpack() {
     unpack_into = into;
     std::string error;
     const std::string update = unpacking.update.empty() ? std::string{} : OnCard(unpacking.update);
-    const bool ok = unpack_prepare || unpack_prepare64
+    const bool ok = unpack_prepare64 && unpacking.form != Game::Form::Nsp
+                        ? Extract::StartPrepareNup(NupPartsOf(unpacking), OnCard(into), error)
+                    : unpack_prepare || unpack_prepare64
                         ? Extract::StartPrepare(OnCard(unpacking.File()), update, OnCard(kKeys), OnCard(into), unpack_want, error,
                                                 unpack_prepare64)
                     : unpacking.form == Game::Form::Nsp

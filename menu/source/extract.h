@@ -55,6 +55,12 @@ bool StartNsp(const std::string& nsp, const std::string& update, const std::stri
 /// with an index of its pages, by which the kaiHEN fork's stand-in module (standin/source/romfs.inc), put in at each start, reads
 /// the game's files from its NSP.
 bool CanPrepare(const std::string& nsp, const std::string& update);
+/// A NUP's 64-bit game prepared the same way (code64): its code, and romfs.map, by which the stand-in module reads the files the
+/// NUP keeps whole or in LZ4 blocks from the NUP where they are; its Zstandard files are written again, in LZ4 blocks, to romfs.extra
+/// in the game's folder. Only for a NUP on the SD card, in at most 7 parts. NupPrepareSize: what it writes, at the most.
+bool CanPrepareNup(const std::vector<Nup::Part>& parts);
+bool StartPrepareNup(const std::vector<Nup::Part>& parts, const std::string& into, std::string& error);
+bool NupPrepareSize(const std::vector<Nup::Part>& parts, std::uint64_t& size, std::string& error);
 bool StartPrepare(const std::string& nsp, const std::string& update, const std::string& keys, const std::string& into, std::uint64_t want,
                   std::string& error, bool code64 = false);
 

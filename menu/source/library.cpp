@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <set>
 #include <utility>
@@ -491,14 +492,25 @@ Game ReadFolderGame(const std::string& card_path) {
         // (prepared, not unpacked: the map's own word for the size of the game's files, which stay in its NSP. rom32.map, a 32-bit
         // game's, read by its module; romfs.map, a 64-bit game's, read by the stand-in module, for kaiHEN's LayeredFS only)
         const bool code64 = !Exists(card_path + "/rom32.map");
-        const std::vector<unsigned char> head = ReadSmall(OnCard(card_path + (code64 ? "/romfs.map" : "/rom32.map")), 32);
-        if (head.size() == 32 && std::memcmp(head.data(), "NXR32MAP", 8) == 0) {
+        const std::vector<unsigned char> head = ReadSmall(OnCard(card_path + (code64 ? "/romfs.map" : "/rom32.map")), 32 + 0x300);
+        std::string from = "file"; // (the map's first file: the game's NSP, XCI or NUP)
+        if (head.size() >= 32 && std::memcmp(head.data(), "NXR32MAP", 8) == 0) {
             for (int k = 7; k >= 0; --k) {
                 game.size = game.size << 8 | head[16 + k];
             }
+            if (head.size() == 32 + 0x300) {
+                const std::string first{reinterpret_cast<const char*>(head.data() + 32), strnlen(reinterpret_cast<const char*>(head.data() + 32), 0x300)};
+                const std::size_t dot = first.rfind('.');
+                if (dot != std::string::npos && first.size() - dot == 4) {
+                    from = first.substr(dot + 1);
+                    for (char& c : from) {
+                        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    }
+                }
+            }
         }
         game.mtime = st.st_mtime;
-        game.note = "Prepared (reads its NSP)";
+        game.note = "Prepared (reads its " + from + ")";
         game.prepared = true;
     }
     return game;
