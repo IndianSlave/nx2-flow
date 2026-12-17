@@ -1223,7 +1223,7 @@ static char *cat_gb(char *e, u32 mb) {  // (one decimal)
 // shows its pictures, and shown in the menu (as they were just before it opened) and, those chosen, in the panel
 static struct {
     int valid;
-    u32 ncores, core[4];  // (percent of each of the game's cores its threads used, each on the core it prefers)
+    u32 ncores, core[6], id[6];  // (percent of each of the game's cores its threads used, each on the core it prefers; that core's number)
     u32 cpu, mhz;         // (percent of all of them; the processor's clock, measured: 0 not known)
     int cpu_known;        // (0: the game's threads couldn't be found)
     int gpu;              // (percent of the time the graphics processor worked on the game's frames: -1 not known)
@@ -1476,7 +1476,9 @@ static void meters_sample(u64 elapsed) {
     static u64 pmask, walked;
     if (!pmask) {
         u64 v = 0;
-        if (svc_ok[SVC_INFO] == 1 && !ovl_svc_info(0, CUR_PROCESS, 0, 0, &v)) pmask = v & 0xF;  // (the cores the game may use)
+        // (the cores the game may use, as its process says: 0 to 3 on a Switch 1, the six on a Switch 2 (0x3f, over a Switch 1
+        // title too); a core it may not use isn't shown)
+        if (svc_ok[SVC_INFO] == 1 && !ovl_svc_info(0, CUR_PROCESS, 0, 0, &v)) pmask = v & 0x3F;
         if (!pmask) pmask = 7;
     }
     if (!th_how || now() - walked > tick_freq * 10) threads_find(), walked = now();
@@ -1484,7 +1486,7 @@ static void meters_sample(u64 elapsed) {
     static u32 prev_h[96], prev_n;
     static u64 prev_t[96];
     u32 new_h[96], nn = 0;
-    u64 new_t[96], used[4] = {0};
+    u64 new_t[96], used[6] = {0};
     for (u32 k = 0; k < th_n && th_how >= 1; k++) {
         const u32 h = th[k];
         u64 total = 0;
@@ -1492,7 +1494,7 @@ static void meters_sample(u64 elapsed) {
         s32 core = -1;
         u64 cm = 0;
         if (svc_ok[SVC_CORE] == 1) ovl_svc_core_mask(h, &core, &cm);
-        if (core < 0 || core > 3) core = (cm & 0xF) ? __builtin_ctz((u32)cm & 0xF) : 0;
+        if (core < 0 || core > 5) core = (cm & 0x3F) ? __builtin_ctz((u32)cm & 0x3F) : 0;
         for (u32 j = 0; j < prev_n; j++)
             if (prev_h[j] == h) {
                 used[core] += total >= prev_t[j] ? total - prev_t[j] : 0;
@@ -1505,9 +1507,10 @@ static void meters_sample(u64 elapsed) {
     if (!elapsed) return;
     u32 n = 0;
     u64 all = 0;
-    for (u32 c = 0; c < 4; c++)
+    for (u32 c = 0; c < 6; c++)
         if (pmask >> c & 1) {
             const u64 pct = used[c] * 100 / elapsed;
+            meters.id[n] = c;
             meters.core[n++] = pct > 100 ? 100 : (u32)pct;
             all += used[c];
         }
@@ -1968,7 +1971,7 @@ static void menu_meters(Canvas *c) {
             fill(c, bx, y, bw, bh, C_ROW);
             frame(c, bx, y, bw, bh, 1, C_LINE);
             if (hgt > 0.5f) fill(c, bx + 1, y + bh - hgt, bw - 2, hgt, level(meters.core[k]));
-            cat_u(t, k);
+            cat_u(t, meters.id[k]);
             text(c, bx + (bw - text_w(t, 18)) / 2, y + bh + 2, 18, t, C_DIM, C_BACK);
         }
         y += bh + 30;
