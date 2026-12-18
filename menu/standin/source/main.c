@@ -26,7 +26,7 @@
 #ifdef __SWITCH2__
 #define NX2_FLOW "sdmc:/switch/nx2-flow/nx2-flow.nro"
 #else
-#define NX2_FLOW "sdmc:/switch/nxflow.nro" // (the Switch 1's menu: nxflow, in /switch itself)
+#define NX2_FLOW "sdmc:/switch/nxflow/nxflow.nro" // (the Switch 1's menu: nxflow, with its game loader)
 #endif
 #define NX2_FLOW_OLD "sdmc:/switch/nx2-flow/nx2-flow.nro"
 #define MARK_HOURS 6

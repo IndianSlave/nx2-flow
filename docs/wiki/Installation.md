@@ -28,7 +28,7 @@
    /nx2-flow/standin.nso              the service stand-in, for games started through LayeredFS
    ```
 
-   On a Switch 1, the menu is `/switch/nxflow.nro` (straight in `/switch/`); the game loader stays in `/switch/nx2-flow/`.
+   On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow/` instead: `/switch/nxflow/nxflow.nro` and `/switch/nxflow/nx2-game.nro`.
 
 3. Copy your games to `/nx2-flow/games/`. Folders inside it are looked into too (three levels deep).
 4. Put the card back in the console.

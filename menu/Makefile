@@ -3,7 +3,7 @@
 # nx2-flow, the menu: a shelf of the games found as NUP files on the card.
 #
 #   make                 the program for the console (ounce-devkit): out/nx2-flow.nro
-#   make CONSOLE=switch1 the program for the Switch 1 (libnx, deko3d): out/switch1/nxflow.nro
+#   make CONSOLE=switch1 the program for the Switch 1 (libnx, deko3d): out/switch1/nxflow.nro, for /switch/nxflow/
 #   make preview         a PC program that renders the menu's screens from a pretend card, and
 #                        the pictures themselves in out/preview/ (needs a PC g++ and Python + Pillow)
 #   make nettest         a PC program that runs the file receiver with a folder for a card, to
@@ -43,7 +43,7 @@ ifeq ($(CONSOLE),switch1)
 # The Switch 1 (CONSOLE=switch1): libnx, the menu drawn with deko3d (gpu_dk.cpp, its shaders compiled here by uam), USB drives
 # through libusbhsfs (usb_switch1.cpp); the same menu otherwise, with no Switch 2 games.
 OUT      := out/switch1
-# (the Switch 1's is nxflow: /switch/nxflow.nro)
+# (the Switch 1's is nxflow: /switch/nxflow/nxflow.nro, its game loader beside it)
 TARGET   := nxflow
 TITLE    := nxflow
 ARCH     := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE

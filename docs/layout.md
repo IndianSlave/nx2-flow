@@ -7,7 +7,7 @@ Two homebrew programs for a Switch 2, both in one folder of the card so that the
 /switch/nx2-flow/nx2-game.nro      the game loader: runs the game of one NUP file. Started by the menu, not by hand
 ```
 
-On a Switch 1, the menu is `/switch/nxflow.nro` (straight in `/switch/`); the game loader stays in `/switch/nx2-flow/`.
+On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow/` instead: `/switch/nxflow/nxflow.nro` and `/switch/nxflow/nx2-game.nro`.
 
 ## On the card
 

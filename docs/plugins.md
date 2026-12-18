@@ -104,7 +104,7 @@ Placeholders in `arguments`, as WiiFlow's:
 | `{title}` | what the shelf calls it |
 | `{id}` | its code (`read = disc`), else nothing |
 | `{nro}` | the program, `sdmc:/...` |
-| `{menu}` | this menu, `sdmc:/switch/nx2-flow/nx2-flow.nro` (on a Switch 1 `sdmc:/switch/nxflow.nro`): for a program that can be told where to go back to |
+| `{menu}` | this menu, `sdmc:/switch/nx2-flow/nx2-flow.nro` (on a Switch 1 `sdmc:/switch/nxflow/nxflow.nro`): for a program that can be told where to go back to |
 | `{pc}` | for a game on a PC, the PC the menu read it from, `address:port` (`192.168.1.20:28380`); empty for any other game |
 
 For a game on a USB drive or a PC, `{path}` is its file under the plugin's `usb` or `pc`: `ums0:/3ds/Game.3ds`,
