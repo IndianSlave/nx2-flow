@@ -134,6 +134,13 @@ void CaseOf(const std::string& said, float& aspect, float& depth, std::uint32_t&
 float OwnCaseDepth() {
     return kOwnCaseDepth;
 }
+std::uint32_t CaseColor(const std::string& console) {
+    float aspect = 0, depth = 0;
+    std::uint32_t color = 0;
+    bool box = false;
+    CaseOf(console, aspect, depth, color, box);
+    return color;
+}
 
 namespace {
 

@@ -1835,10 +1835,12 @@ inline void DrawShelf(Canvas& c, Font& font, const ShelfView& v,
             // A case, not a picture: the side that the angle shows. The tall edge is the
             // one nearer the eye, so the side beyond it is in view; seen square on, a sliver
             // of the spine keeps it a box.
-            static Image plastic;
+            static std::unordered_map<u32, Image> plastics; // (one of each colour, kept)
+            const u32 colour = (item.case_color ? item.case_color : MakeColor(226, 229, 234)) | 0xFF000000u;
+            Image& plastic = plastics[colour];
             if (plastic.Empty()) {
                 plastic.w = plastic.h = 2;
-                plastic.px.assign(4, MakeColor(226, 229, 234) | 0xFF000000u);
+                plastic.px.assign(4, colour);
             }
             const float depth = case_h * 0.085f;
             const float tall = std::max(q.h0, q.h1);

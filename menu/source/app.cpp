@@ -8505,6 +8505,9 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
             item.case_color = p->case_color;
             item.case_box = p->case_box;
         }
+    } else if ((game.IsGame() || game.form == Game::Form::Installed) && IsSwitch2(game)) {
+        static const u32 red = Plugins::CaseColor("switch2"); // (a Switch 2 game's own case; a Switch game's is clear)
+        item.case_color = red;
     }
     LoadIcon(game, budget);
     // (a case of its own, from its icon and its name: once its icon was looked for, when it has one to look for; it is kept)

@@ -177,5 +177,7 @@ std::string WriteOptions(const Plugin& plugin, const Flow::Game& game, const Flo
 const Plugin* Find(const std::vector<Plugin>& plugins, const std::string& id);
 /// The menu's own case's real thickness as a share of its height (a plugin's case_depth is drawn in proportion to it).
 float OwnCaseDepth();
+/// The plastic of a console's case (a name of docs/plugins.md's table: "switch2"), 0xAABBGGRR; 0: the menu's own.
+std::uint32_t CaseColor(const std::string& console);
 
 } // namespace Plugins
