@@ -54,6 +54,10 @@ struct Moving {
     virtual bool Soft() const {
         return false;
     }
+    /// A frame drawn here and now, before it returns (DrawFrame may give one drawn earlier): the computer's test times it.
+    virtual void DrawNow(int frame, std::vector<std::uint32_t>& px, int& w, int& h) {
+        DrawFrame(frame, px, w, h);
+    }
 };
 
 /// A Wii disc's banner (its meta/banner.bin): the whole of its layout, as the Wii's menu shows it once its channel is chosen,

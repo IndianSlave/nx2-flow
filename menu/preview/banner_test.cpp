@@ -25,6 +25,37 @@ int main(int argc, char** argv) {
         const int frames = banner->Frames(), shown = 4;
         std::vector<std::uint32_t> all, px;
         int w = 0, h = 0;
+        if (banner->Soft()) {
+            // (a 3DS game's, drawn by the CPU alone: its frames drawn here, along its loop, and timed; each the best of three, as
+            // the computer does other things too; the fastest of them and the slowest too, as a frame's cost changes with what
+            // is on screen)
+            const int timed = 24;
+            double total = 0, fastest = 1e9, slowest = 0;
+            for (int k = 0; k < timed; ++k) {
+                double best = 1e9;
+                for (int again = 0; again < 3; ++again) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    banner->DrawNow(frames * k / timed, px, w, h);
+                    best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                }
+                total += best, fastest = std::min(fastest, best), slowest = std::max(slowest, best);
+            }
+            for (int k = 0; k < shown; ++k) {
+                banner->DrawNow(frames * k / shown + 30, px, w, h);
+                all.insert(all.end(), px.begin(), px.end());
+            }
+            std::FILE* f = std::fopen(argv[3], "wb");
+            std::fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", w, h * shown);
+            for (const std::uint32_t q : all) {
+                const unsigned char c[4] = {static_cast<unsigned char>(q), static_cast<unsigned char>(q >> 8),
+                                            static_cast<unsigned char>(q >> 16), static_cast<unsigned char>(q >> 24)};
+                std::fwrite(c, 1, 4, f);
+            }
+            std::fclose(f);
+            std::printf("3D banner %dx%d, %d frames (%.1f s at 60 a second), %.2f ms a frame (%.2f to %.2f)\n", w, h, frames,
+                        frames / 60.0, total / timed, fastest, slowest);
+            return 0;
+        }
         const auto t0 = std::chrono::steady_clock::now();
         for (int k = 0; k < shown; ++k) {
             banner->DrawFrame(frames * k / shown + 30, px, w, h);

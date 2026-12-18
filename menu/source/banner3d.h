@@ -1,5 +1,7 @@
 // Brought to nx2-flow from 3ds-nx (port/switch/banner3d.h) as it is, by both projects' author; nx2-flow uses it for a 3DS game's
-// banner on its launch and zoom screens, and its jingle (ctr.cpp).
+// banner on its launch and zoom screens, and its jingle (ctr.cpp). Since then: Toronja Loader's own fixes (a language's scene of
+// textures alone, a texture's clear border), a language other than English swapped in only over a stand-in, and what shows
+// nothing (HiddenBy) passed over, for the CPU's time.
 // The 3D banner of a 3DS game, read and drawn in software: for the screen before the game starts (launch_switch.cpp).
 // Written for Toronja's game menu (its src/citra_switch/banner3d.h, by this project's author) and brought here as it is, but for
 // the namespace.
@@ -84,7 +86,7 @@ struct Material {
     float constant[6][4]{};
     float buffer[4]{0.0f, 0.0f, 0.0f, 1.0f};
     int texture[3]{-1, -1, -1};
-    u8 wrap[3][2]{{2, 2}, {2, 2}, {2, 2}}; // 0, 1 clamp; 2 repeat; 3 mirror
+    u8 wrap[3][2]{{2, 2}, {2, 2}, {2, 2}}; // 0 clamp; 1 nothing outside the texture (its border, clear); 2 repeat; 3 mirror
     Coordinator coord[3];
     std::vector<Stage> stages;
     u32 blend{0x01010000}; // The 3DS's blend word: equation, source and destination factors.
@@ -156,6 +158,7 @@ struct Light {
 struct Model {
     std::vector<Light> lights; // The scene's own, at most four. None: one from the upper right stands in.
     std::vector<Texture> textures;
+    std::vector<std::string> texture_names; // Each texture's name in the file, for a language's scene that only swaps textures.
     std::vector<Material> materials;
     std::vector<Mesh> meshes;
     std::vector<Bone> bones;
@@ -1020,14 +1023,8 @@ inline std::shared_ptr<Model> Scene(const u8* packed, std::size_t packed_size) {
         const std::size_t at = 0x1C + static_cast<std::size_t>(index) * 8;
         return r.U32(at) != 0 ? Dict(r, r.Rel(at + 4)) : std::vector<std::pair<std::string, std::size_t>>{};
     };
-    const auto models = section(0);
-    if (models.empty() || !r.Tag(models[0].second + 4, "CMDL")) {
-        return nullptr;
-    }
-    const std::size_t cmdl = models[0].second;
     auto model = std::make_shared<Model>();
-
-    std::vector<std::string> texture_names;
+    std::vector<std::string>& texture_names = model->texture_names;
     for (const auto& [name, at] : section(1)) {
         Texture texture;
         if (!DecodeTexture(r, at, texture)) {
@@ -1037,6 +1034,16 @@ inline std::shared_ptr<Model> Scene(const u8* packed, std::size_t packed_size) {
         texture_names.push_back(name);
         model->textures.push_back(std::move(texture));
     }
+    const auto models = section(0);
+    if (models.empty() || !r.Tag(models[0].second + 4, "CMDL")) {
+        // A language's scene may hold no model, only the title's texture under the name the shared scene's own (a stand-in)
+        // has: kept as textures alone, for Parse to swap in.
+        if (model->textures.empty()) {
+            return nullptr;
+        }
+        return model;
+    }
+    const std::size_t cmdl = models[0].second;
 
     {
         const auto entries = Dict(r, r.Rel(cmdl + 0xC0));
@@ -1292,8 +1299,11 @@ inline void Merge(Model& into, Model&& more) {
     const int bones = static_cast<int>(into.bones.size());
     into.members.resize(into.bones.size());
     more.members.resize(more.bones.size());
-    for (Texture& texture : more.textures) {
-        into.textures.push_back(std::move(texture));
+    more.texture_names.resize(more.textures.size());
+    into.texture_names.resize(into.textures.size());
+    for (std::size_t i = 0; i < more.textures.size(); ++i) {
+        into.textures.push_back(std::move(more.textures[i]));
+        into.texture_names.push_back(std::move(more.texture_names[i]));
     }
     for (Material& material : more.materials) {
         for (int& index : material.texture) {
@@ -1353,11 +1363,31 @@ inline std::shared_ptr<Model> Parse(const std::vector<u8>& banner) {
         return Scene(banner.data() + start, stop - start);
     };
     std::shared_ptr<Model> model = scene(0);
+    if (model != nullptr && model->meshes.empty()) {
+        model = nullptr;
+    }
     // English of the Americas, then of Europe, then whichever there is.
     static constexpr int preference[] = {10, 1, 12, 5, 9, 2, 3, 4, 6, 7, 8, 11, 13};
     for (const int index : preference) {
         if (std::shared_ptr<Model> title = scene(index); title != nullptr) {
-            if (model == nullptr) {
+            if (title->meshes.empty()) {
+                // Textures alone: they take the place of the shared scene's textures of the same names. An English one
+                // always; another language's (no English scene: the shared scene's title is often the English one already)
+                // only where the shared scene's is a stand-in, smaller than the title's own, so a title in English isn't
+                // swapped for one in Spanish.
+                if (model == nullptr) {
+                    continue;
+                }
+                const bool english = index == 10 || index == 1;
+                for (std::size_t i = 0; i < title->textures.size(); ++i) {
+                    for (std::size_t j = 0; j < model->textures.size(); ++j) {
+                        if (j < model->texture_names.size() && model->texture_names[j] == title->texture_names[i] &&
+                            (english || model->textures[j].w * model->textures[j].h < title->textures[i].w * title->textures[i].h)) {
+                            model->textures[j] = title->textures[i];
+                        }
+                    }
+                }
+            } else if (model == nullptr) {
                 model = title;
             } else {
                 Merge(*model, std::move(*title));
@@ -1420,6 +1450,13 @@ struct Lit {
 
 inline float Clamp01(float v) {
     return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+}
+
+/// Whether a texture with this wrap mode has nothing at `t`: outside it, where the 3DS gives its border colour. A banner
+/// leaves that clear (one material then serves a logo and the sky behind it, each mesh reaching only its own texture: without
+/// this the sky was added over the whole logo, as a glow).
+inline bool Outside(u8 mode, float t) {
+    return mode == 1 && (t < 0.0f || t > 1.0f);
 }
 
 inline float Wrap(u8 mode, float t) {
@@ -1508,6 +1545,62 @@ inline float Combine(u8 mode, float x, float y, float z) {
     default:
         return x;
     }
+}
+
+/// What leaves the alpha the material's combiner gives nothing wherever it is nothing itself, a bit for each: a channel of one of
+/// its textures (bit 4 t + channel, r g b a), a channel of the vertices' colour (12 + channel), and 16 for nothing at all (a
+/// constant of nothing). That alpha, followed through the stages, is one of those times something, or nothing else. Where a
+/// material that blends by its alpha has nothing, nothing of it shows, so such a pixel isn't worked out past what says so (a
+/// logo's plane, a glow's: most of what they cover is clear), nor a triangle whose corners all say so, nor a mesh that does.
+inline u32 HiddenBy(const Material& material) {
+    constexpr u32 kNothing = 1u << 16;
+    u32 previous = 0; // (the alpha the stage before gave: what leaves it nothing)
+    for (const Stage& st : material.stages) {
+        const float* constant = st.constant < 6    ? material.constant[st.constant]
+                                : st.constant == 6 ? material.emission
+                                : st.constant == 7 ? material.ambient
+                                : st.constant == 8 ? material.diffuse
+                                : st.constant == 9 ? material.spec0
+                                : st.constant == 10 ? material.spec1 : nullptr;
+        u32 in[3];
+        for (int k = 0; k < 3; ++k) {
+            const u8 s = st.src_a[k], op = st.op_a[k];
+            // (the channel the operand reads, as it is: alpha, r, g, b; an odd operand is one less it, never nothing)
+            const int channel = op == 0 ? 3 : op == 2 ? 0 : op == 4 ? 1 : op == 6 ? 2 : -1;
+            in[k] = channel < 0                    ? 0u
+                    : s == 0                       ? 1u << (12 + channel)
+                    : s >= 3 && s <= 5             ? 1u << (4 * (s - 3) + channel)
+                    : s == 14                      ? (constant != nullptr && constant[channel] == 0.0f ? kNothing : 0u)
+                    : (s >= 6 && s <= 12) || s == 15 ? (op == 0 ? previous : 0u)
+                                                   : 0u;
+        }
+        switch (st.comb_a) {
+        case 1: // x y
+            previous = in[0] | in[1];
+            break;
+        case 2: // x + y
+        case 4: // x z + y (1 - z)
+            previous = in[0] & in[1];
+            break;
+        case 3: // x + y - 0.5
+        case 5: // x - y (what is taken away might be less than nothing)
+            previous = 0;
+            break;
+        case 8: // x y + z
+            previous = (in[0] | in[1]) & in[2];
+            break;
+        case 9: // (x + y) z
+            previous = (in[0] & in[1]) | in[2];
+            break;
+        default: // x
+            previous = in[0];
+            break;
+        }
+        if (previous & kNothing) {
+            previous = kNothing; // (nothing whatever else)
+        }
+    }
+    return previous;
 }
 
 inline void BlendFactor(u32 code, const float* src, const float* dst, float out[3]) {
@@ -1817,6 +1910,10 @@ inline void Render(const Model& model, float seconds, float yaw, float pitch, u3
             const u32 src_factor = (material.blend >> 16) & 15, dst_factor = (material.blend >> 20) & 15;
             // The usual blend, by the alpha: where that is nothing, the pixel is left as it is.
             const bool see_through = !opaque && equation == 0 && src_factor == 6 && dst_factor == 7;
+            const u32 hidden_by = see_through ? HiddenBy(material) : 0u;
+            if (hidden_by & (1u << 16)) {
+                continue; // Nothing of it shows anywhere.
+            }
             const Texture* textures[3] = {nullptr, nullptr, nullptr};
             for (int t = 0; t < 3; ++t) {
                 const int index = material.texture[t];
@@ -1847,6 +1944,15 @@ inline void Render(const Model& model, float seconds, float yaw, float pitch, u3
                 const Vertex& va = mesh.verts[ia];
                 const Vertex& vb = mesh.verts[ib];
                 const Vertex& vc = mesh.verts[ic];
+                if (hidden_by >> 12 != 0) {
+                    bool clear = false;
+                    for (int k = 0; k < 4; ++k) {
+                        clear = clear || (((hidden_by >> (12 + k)) & 1u) != 0 && (va.color[k] | vb.color[k] | vc.color[k]) == 0);
+                    }
+                    if (clear) {
+                        continue; // Nothing of it shows: its corners' colour leaves it clear.
+                    }
+                }
                 const float inv = 1.0f / area;
                 const float wa_dx = (b.y - c.y) * inv, wb_dx = (c.y - a.y) * inv;
                 for (int y = y0; y <= y1; ++y) {
@@ -1870,21 +1976,7 @@ inline void Render(const Model& model, float seconds, float yaw, float pitch, u3
                                            material.buffer[3]};
                         float previous[4] = {0, 0, 0, 1};
                         float kept[4] = {buffer[0], buffer[1], buffer[2], buffer[3]};
-                        if (uses & 1u) {
-                            for (int k = 0; k < 4; ++k) {
-                                colour[k] = (wa * va.color[k] + wb * vb.color[k] + wc * vc.color[k]) * (1.0f / 255.0f);
-                            }
-                        }
-                        if (uses & 2u) {
-                            for (int k = 0; k < 3; ++k) {
-                                primary[k] = wa * a.primary[k] + wb * b.primary[k] + wc * c.primary[k];
-                            }
-                        }
-                        if (uses & 4u) {
-                            for (int k = 0; k < 4; ++k) {
-                                secondary[k] = wa * a.secondary[k] + wb * b.secondary[k] + wc * c.secondary[k];
-                            }
-                        }
+                        bool hidden = false;
                         for (int ti = 0; ti < 3; ++ti) {
                             const Texture* texture = textures[ti];
                             if (texture == nullptr) {
@@ -1902,6 +1994,11 @@ inline void Render(const Model& model, float seconds, float yaw, float pitch, u3
                             }
                             const float tu = coord.m[0] * u + coord.m[1] * v + coord.m[2];
                             const float tv = coord.m[3] * u + coord.m[4] * v + coord.m[5];
+                            if (Outside(material.wrap[ti][0], tu) || Outside(material.wrap[ti][1], 1.0f - tv)) {
+                                texel[ti][0] = texel[ti][1] = texel[ti][2] = texel[ti][3] = 0.0f;
+                                hidden = hidden || ((hidden_by >> (4 * ti)) & 15u) != 0;
+                                continue;
+                            }
                             const int tx = std::min(texture->w - 1, static_cast<int>(Wrap(material.wrap[ti][0], tu) *
                                                                                      static_cast<float>(texture->w)));
                             const int ty = std::min(texture->h - 1, static_cast<int>(Wrap(material.wrap[ti][1], 1.0f - tv) *
@@ -1911,6 +2008,29 @@ inline void Render(const Model& model, float seconds, float yaw, float pitch, u3
                             texel[ti][1] = static_cast<float>((px >> 8) & 255) * (1.0f / 255.0f);
                             texel[ti][2] = static_cast<float>((px >> 16) & 255) * (1.0f / 255.0f);
                             texel[ti][3] = static_cast<float>(px >> 24) * (1.0f / 255.0f);
+                            if (const u32 by = (hidden_by >> (4 * ti)) & 15u; by != 0) {
+                                for (int k = 0; k < 4; ++k) {
+                                    hidden = hidden || (((by >> k) & 1u) != 0 && ((px >> (8 * k)) & 255u) == 0);
+                                }
+                            }
+                        }
+                        if (hidden) {
+                            continue; // Nothing of it shows here (its texture is clear): what is there stays.
+                        }
+                        if (uses & 1u) {
+                            for (int k = 0; k < 4; ++k) {
+                                colour[k] = (wa * va.color[k] + wb * vb.color[k] + wc * vc.color[k]) * (1.0f / 255.0f);
+                            }
+                        }
+                        if (uses & 2u) {
+                            for (int k = 0; k < 3; ++k) {
+                                primary[k] = wa * a.primary[k] + wb * b.primary[k] + wc * c.primary[k];
+                            }
+                        }
+                        if (uses & 4u) {
+                            for (int k = 0; k < 4; ++k) {
+                                secondary[k] = wa * a.secondary[k] + wb * b.secondary[k] + wc * c.secondary[k];
+                            }
                         }
                         static constexpr float nothing[4] = {0.0f, 0.0f, 0.0f, 1.0f};
                         const float* sources[16] = {colour,   primary,  secondary, texel[0], texel[1], texel[2],

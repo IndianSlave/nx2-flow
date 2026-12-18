@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <cmath>
@@ -13,6 +14,10 @@
 #include <sys/types.h>
 
 #include "banner3d.h"
+
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 
 namespace Ctr {
 namespace {
@@ -315,16 +320,54 @@ private:
     std::vector<u32> px_;
 };
 
-// The banner, drawn by banner3d as the 3DS's HOME Menu shows it: its animation looped; one with none sways a little. Drawn on a
-// thread of its own (a frame takes the CPU tens of milliseconds): DrawFrame asks for a frame and gives the last one drawn, so the
-// screen keeps its pace whatever the banner takes. The thread rests while no frame is asked for.
+/// This thread on core `core` (0 to 2), `under` levels of priority under the thread that made it (the screen's); where it can't
+/// be moved there, one level under it wherever it is, so it never holds the screen's thread up. (A thread made by std::thread
+/// starts on the screen's core at the screen's priority, and the console's cores don't share their time out among threads of
+/// one priority: a frame of the banner there kept the screen waiting tens of milliseconds, each time.)
+void Place(int core, int under) {
+#ifdef __SWITCH__
+    s32 priority = 0;
+    if (R_FAILED(svcGetThreadPriority(&priority, CUR_THREAD_HANDLE))) {
+        return;
+    }
+    const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core));
+    svcSetThreadPriority(CUR_THREAD_HANDLE, static_cast<u32>(priority + (moved ? under : std::max(under, 1))));
+#else
+    (void)core, (void)under;
+#endif
+}
+
+// The banner, drawn by banner3d as the 3DS's HOME Menu shows it: its animation looped; one with none sways a little. Drawn on
+// threads of its own: DrawFrame asks for a frame and gives the last one drawn, so the screen keeps its pace whatever the banner
+// takes. A frame takes one core tens of milliseconds, so its rows are shared out among three threads (on the console one on each
+// core the screen's thread isn't on, and one on the screen's own core under it, which draws while the screen waits): each takes
+// the next share of the rows until none is left, so a busy core does fewer. The threads rest while no frame is asked for.
 class Moving3d : public Banner::Moving {
 public:
-    Moving3d(std::shared_ptr<banner3d::Model> model, int width)
-        : model_{std::move(model)}, w_{width}, h_{width * 3 / 5}, thread_{[this] { Run(); }} {}
+    Moving3d(std::shared_ptr<banner3d::Model> model, int width) : model_{std::move(model)}, w_{width}, h_{width * 3 / 5} {
+        static constexpr int kCore[kHelpers] = {2, 0}, kUnder[kHelpers] = {0, 1};
+        for (int i = 0; i < kHelpers; ++i) {
+            helpers_[i] = std::thread{[this, i] {
+                Place(kCore[i], kUnder[i]);
+                Help();
+            }};
+        }
+        thread_ = std::thread{[this] {
+            Place(1, 0);
+            Run();
+        }};
+    }
     ~Moving3d() override {
         stop_ = true;
         thread_.join();
+        {
+            std::lock_guard<std::mutex> hold(step_mutex_);
+            helpers_stop_ = true;
+        }
+        go_.notify_all();
+        for (std::thread& helper : helpers_) {
+            helper.join();
+        }
     }
     int Frames() const override {
         return model_->Animated() ? std::max(1, static_cast<int>(model_->frames)) : 60 * 7;
@@ -355,8 +398,16 @@ public:
     void Texture(int, std::vector<u32>& px, int& w, int& h) const override {
         px.clear(), w = h = 0;
     }
+    /// (not while DrawFrame is used: the computer's test alone)
+    void DrawNow(int frame, std::vector<u32>& px, int& w, int& h) override {
+        Draw(frame, px);
+        w = w_, h = h_;
+    }
 
 private:
+    static constexpr int kHelpers = 2, kShares = 12;
+    static constexpr u32 kBackground = 0xFFE6E4E4u;
+
     void Run() {
         std::vector<u32> px;
         int done = -1;
@@ -373,20 +424,60 @@ private:
             ready_.swap(px);
         }
     }
-    void Draw(int frame, std::vector<u32>& px) const {
+    void Draw(int frame, std::vector<u32>& px) {
         px.assign(static_cast<std::size_t>(w_) * h_, 0u);
-        const float seconds = frame / 60.0f;
-        const float sway = model_->Animated() ? 0.0f : 0.38f * std::sin(seconds * 0.9f);
-        banner3d::Render(*model_, seconds, sway, 0.0f, px.data(), w_, h_, 0xFFE6E4E4u);
-        // (banner3d gives a pixel's colour times how much of it is covered, the cover in the top byte: as a picture, its colour)
-        for (u32& p : px) {
-            const u32 a = p >> 24;
-            if (a == 0 || a == 255) {
-                continue;
+        seconds_ = frame / 60.0f;
+        sway_ = model_->Animated() ? 0.0f : 0.38f * std::sin(seconds_ * 0.9f);
+        out_ = px.data();
+        // (every vertex once, for every thread's rows; then the rows, shared out)
+        banner3d::Render(*model_, seconds_, sway_, 0.0f, out_, w_, h_, kBackground, 1, 0, &verts_);
+        {
+            std::lock_guard<std::mutex> hold(step_mutex_);
+            next_share_ = 0;
+            helped_ = 0;
+            ++step_;
+        }
+        go_.notify_all();
+        Shares();
+        std::unique_lock<std::mutex> hold(step_mutex_);
+        finished_.wait(hold, [this] { return helped_ == kHelpers; });
+    }
+    void Help() {
+        int seen = 0;
+        for (;;) {
+            {
+                std::unique_lock<std::mutex> hold(step_mutex_);
+                go_.wait(hold, [&] { return step_ != seen || helpers_stop_; });
+                if (helpers_stop_) {
+                    return;
+                }
+                seen = step_;
             }
-            const u32 r = std::min<u32>(255, (p & 0xFF) * 255 / a), g = std::min<u32>(255, (p >> 8 & 0xFF) * 255 / a),
-                      b = std::min<u32>(255, (p >> 16 & 0xFF) * 255 / a);
-            p = a << 24 | b << 16 | g << 8 | r;
+            Shares();
+            {
+                std::lock_guard<std::mutex> hold(step_mutex_);
+                ++helped_;
+            }
+            finished_.notify_all();
+        }
+    }
+    /// The next share of the frame's rows, and the next, until none is left.
+    void Shares() {
+        for (int share; (share = next_share_.fetch_add(1)) < kShares;) {
+            banner3d::Render(*model_, seconds_, sway_, 0.0f, out_, w_, h_, kBackground, kShares, share, nullptr, &verts_);
+            // (banner3d gives a pixel's colour times how much of it is covered, the cover in the top byte: as a picture, its
+            // colour; the share's rows are banner3d's own band of them)
+            u32* const from = out_ + static_cast<std::size_t>(h_ * share / kShares) * w_;
+            u32* const to = out_ + static_cast<std::size_t>(h_ * (share + 1) / kShares) * w_;
+            for (u32* p = from; p < to; ++p) {
+                const u32 a = *p >> 24;
+                if (a == 0 || a == 255) {
+                    continue;
+                }
+                const u32 r = std::min<u32>(255, (*p & 0xFF) * 255 / a), g = std::min<u32>(255, (*p >> 8 & 0xFF) * 255 / a),
+                          b = std::min<u32>(255, (*p >> 16 & 0xFF) * 255 / a);
+                *p = a << 24 | b << 16 | g << 8 | r;
+            }
         }
     }
 
@@ -397,7 +488,17 @@ private:
     std::atomic<int> wanted_{-1};
     std::atomic<long long> asked_{0};
     std::atomic<bool> stop_{false};
-    std::thread thread_; // (last: started once the rest is there)
+    // (the frame being drawn, for every thread drawing a share of it: set before the helpers are told, read after)
+    float seconds_{}, sway_{};
+    u32* out_{};
+    banner3d::Frame verts_;
+    std::mutex step_mutex_;
+    std::condition_variable go_, finished_;
+    int step_{0}, helped_{0};
+    bool helpers_stop_{false};
+    std::atomic<int> next_share_{0};
+    std::thread helpers_[kHelpers];
+    std::thread thread_;
 };
 } // namespace
 
