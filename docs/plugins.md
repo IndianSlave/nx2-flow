@@ -28,7 +28,7 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `depth` | How many levels of folders inside those are looked into. 2 when not said; 0 for none. |
 | `arguments` | The program's arguments after its own path. Placeholders below. |
 | `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an encrypted one is listed by its file's name, and not at all when a decrypted copy of the same title is in the folders; an update's or a DLC's CIA isn't listed, an encrypted one neither, by the title id its header tells plainly). `none` (or not said): the file's name is its title. |
-| `covers` | The GameTDB site its games' covers are on (`wii`, which has the GameCube's too; `3ds`), for Settings > Covers > Download missing covers. Only for games whose code was read. |
+| `covers` | The GameTDB site its games' covers are on, as art.gametdb.com names it (`wii`, which has the GameCube's too; `3ds`; `ds`; `wiiu`; `ps3`; any other: its pictures are looked for as `.jpg` and `.png`, and its list of games as `gametdb.com/<site>tdb.zip`), for Settings > Covers > Download missing covers, on a Switch 2 or a Switch 1 with internet, and for the companion. A game whose code wasn't read is looked up by its name in that site's GameTDB list. |
 | `case` | The shape of its games' cases on the shelf: a platform's name (the table below), or its own measures in mm, `width x height x thickness` (`case = 135x190x14`; `135x190` is as thick as a DVD case). The old form, a width as a share of the height (`0.7`), still works. When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, and as thick as it really is, with no Switch case's lid crease. |
 | `case_color` | Its cases' plastic, as `#RRGGBB`, over the platform's own colour (`case_color = #2a6ebe`). |
 | `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
@@ -64,8 +64,16 @@ hinge on the left:
 | `dvd` | 135 x 190 x 14 | black |
 | `bluray` | 135 x 171.5 x 13 | blue |
 | `square` | 140 x 140 x 10 | the menu's own |
+| `gameboy`, `gb`, `gbc`, `gba` | about 121 x 121 x 25 | a cardboard box |
+| `nes`, `famicom` | about 127 x 184 x 32 | a cardboard box, dark |
+| `snes`, `superfamicom` | about 184 x 127 x 38 | a cardboard box, wider than tall |
+| `n64` | about 184 x 127 x 38 | a cardboard box, dark |
+| `genesis`, `megadrive` | about 140 x 197 x 25 | a black clamshell |
+| `dreamcast`, `saturn` | 142 x 125 x 10 | jewel case, as `ps1` |
 
-For any other platform, give its measures: `case = 128x182x14` and, if it has one, `case_color = #1e1e22`.
+A case of another console is as wide on the shelf as the menu's own and stands on the same floor; only the menu's own has
+the lid's crease. For any other platform, give its measures: `case = 128x182x14` (a box wider than tall too: `184x127x38`)
+and, if it has one, `case_color = #1e1e22`. A platform's name and `case_color` together: its shape, in that colour.
 
 Placeholders in `arguments`, as WiiFlow's:
 
@@ -137,7 +145,13 @@ and CISO keep its files encrypted, and the key isn't the menu's to have: those s
 
 A plugin's game with a code uses the same folder as the rest: `/nx2-flow/covers/<code>.png` (or `.jpg`) for the front,
 `/nx2-flow/covers/full/<code>.png` for the whole case. With `covers = wii`, Settings > Covers > Download missing covers fetches them from
-`art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`. A game with no cover shows its icon (above).
+`art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`; with `covers = 3ds`, from
+`art.gametdb.com/3ds/.../<code>.jpg`. A game with no cover shows its icon (above).
+
+A game's code is the one its file tells (`read = disc` or `3ds`), or one kept for it in `/nx2-flow/covers/ids.txt` as
+`plugin/<plugin>/<file> = <code>`: typed in its own settings (Covers, GameTDB code), or found by its name in GameTDB's list of
+that site's games (`gametdb-names-<site>.txt` beside it, downloaded once). One kept there goes before its file's own: a code
+of another region, or one its file told wrongly, can be put right so.
 
 ## Views
 

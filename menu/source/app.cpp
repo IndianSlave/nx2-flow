@@ -5574,10 +5574,16 @@ std::vector<App::Row> App::NameAndCoverRows(const Game& game) {
              "name). A to type it; an empty one forgets it.",
              false});
     } else {
+        const std::string code = Covers::CodeFor(game);
         add(kCatCovers, kSheetCoverCode,
-            {"GameTDB code", game.cover_code.empty() ? std::string{"Not known"} : game.cover_code,
-             game.cover_site.empty() ? std::string{"Its plugin says of no GameTDB site for its games' covers."}
-                                     : "Read from its file (its plugin's games are filed by it on GameTDB's " + game.cover_site + " site).",
+            {"GameTDB code", code.empty() ? std::string{"Not known"} : code,
+             game.cover_site.empty()
+                 ? std::string{"Its plugin says of no GameTDB site for its games' covers (covers = in its file)."}
+                 : (code == game.cover_code && !code.empty() ? std::string{"Read from its file. "}
+                    : code.empty()                           ? std::string{"Not read from its file: looked up by its name when covers are downloaded. "}
+                                                             : std::string{"Kept in /nx2-flow/covers/ids.txt. "}) +
+                       "Its plugin's games are filed by it on GameTDB's " + game.cover_site + " site (art.gametdb.com/" + game.cover_site +
+                       "/cover/US/<code>). A to type another; an empty one goes back to its file's.",
              false});
     }
     const std::string status = Covers::Status();
@@ -5948,7 +5954,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
         break;
     case kSheetCoverCode:
         if (press) {
-            if (Game* g = Selected(); g && g->form != Game::Form::Plugin) {
+            if (Game* g = Selected(); g && (g->form != Game::Form::Plugin || !g->cover_site.empty())) {
                 std::string code;
                 if (Platform::AskText("GameTDB code", Covers::CodeFor(*g), code)) {
                     std::string clean;

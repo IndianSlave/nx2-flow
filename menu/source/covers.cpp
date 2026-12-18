@@ -10,6 +10,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include "images.h"
 #include "platform.h"
@@ -33,11 +34,29 @@ std::string g_status;
 std::atomic<bool> g_downloading{false};
 std::atomic<bool> g_changed{false};
 
-// GameTDB's list of the console's games: its codes and names. Kept on the card in the form the lookup reads.
-constexpr const char* kNamesList = "http://www.gametdb.com/switchtdb.zip?LANG=EN";
+// GameTDB's list of a site's games (the Switch's, or a plugin's: 3ds, wii, ds...): their codes and names. Kept on the card in
+// the form the lookup reads, one file a site.
+std::string NamesList(const std::string& site) {
+    return "http://www.gametdb.com/" + site + "tdb.zip?LANG=EN";
+}
 
-std::string NamesFile() {
-    return std::string{Flow::kCovers} + "/gametdb-names.txt";
+std::string NamesFile(const std::string& site = "switch") {
+    return std::string{Flow::kCovers} + (site == "switch" ? std::string{"/gametdb-names.txt"} : "/gametdb-names-" + site + ".txt");
+}
+
+// What a game is known by in ids.txt and in the covers kept: its title id, or a plugin's game's plugin and file (it has no
+// title id), as "plugin/<plugin>/<file>".
+std::string KeyOf(const Flow::Game& game) {
+    if (!game.id.empty() || game.form != Flow::Game::Form::Plugin) {
+        return game.id;
+    }
+    std::string key = "plugin/" + game.plugin + "/" + game.file;
+    for (char& c : key) {
+        if (c == '=' || c == '\r' || c == '\n' || c == '#') {
+            c = '_';
+        }
+    }
+    return key;
 }
 std::string IdsFile() {
     return std::string{Flow::kCovers} + "/ids.txt";
@@ -74,6 +93,9 @@ std::vector<std::string> NamesFor(const Flow::Game& game) {
         names.push_back(game.id);
         names.push_back(Upper(game.id));
     }
+    if (!game.cover_code.empty() && std::find(names.begin(), names.end(), game.cover_code) == names.end()) {
+        names.push_back(game.cover_code); // (a plugin's game's own code, when one was typed over it)
+    }
     return names;
 }
 
@@ -94,7 +116,7 @@ bool LookForFile(const Flow::Game& game, std::string& path, bool& wrap) {
     return false;
 }
 bool FindFile(const Flow::Game& game, std::string& path, bool& wrap) {
-    const std::string key = (game.id.empty() ? game.cover_code : game.id) + "|" + game.cover_code;
+    const std::string key = KeyOf(game) + "|" + game.cover_code;
     {
         std::lock_guard lock{g_found_mutex};
         if (const auto it = g_found.find(key); it != g_found.end()) {
@@ -118,6 +140,54 @@ void ForgetFound() {
 /// GameTDB files its art by region; the last letter of the code says which to try first, unless Settings chose one.
 std::vector<std::string> RegionsFor(const std::string& code) {
     std::vector<std::string> out;
+    if (code.size() == 6) {
+        // (a Wii or GameCube disc's, RMCE01: its fourth letter is its region, the two after it its publisher. GameTDB keeps
+        // a European one's art under its language, else under EN)
+        switch (code[3]) {
+        case 'J':
+            out = {"JA", "US", "EN"};
+            break;
+        case 'K':
+        case 'Q':
+        case 'T':
+            out = {"KO", "US", "EN"};
+            break;
+        case 'D':
+            out = {"DE", "EN", "US"};
+            break;
+        case 'F':
+            out = {"FR", "EN", "US"};
+            break;
+        case 'S':
+            out = {"ES", "EN", "US"};
+            break;
+        case 'I':
+            out = {"IT", "EN", "US"};
+            break;
+        case 'H':
+            out = {"NL", "EN", "US"};
+            break;
+        case 'U':
+            out = {"AU", "EN", "US"};
+            break;
+        case 'P':
+        case 'X':
+        case 'Y':
+        case 'Z':
+        case 'L':
+        case 'M':
+            out = {"EN", "US", "JA"};
+            break;
+        default:
+            out = {"US", "EN", "JA"};
+            break;
+        }
+        if (g_options.region != "auto" && !g_options.region.empty()) {
+            out.erase(std::remove(out.begin(), out.end(), g_options.region), out.end());
+            out.insert(out.begin(), g_options.region);
+        }
+        return out;
+    }
     switch (code.empty() ? ' ' : code.back()) {
     case 'J':
         out = {"JA", "US", "EN"};
@@ -149,9 +219,10 @@ std::vector<std::string> RegionsFor(const std::string& code) {
 struct Request {
     std::vector<std::string> codes; // (one, or those of its name in GameTDB's list, the likeliest first; empty: to be looked up)
     std::string site;               // (GameTDB's site for it: "switch", or a plugin's, "wii")
-    std::string id;                 // (its title id: tied to the code found, in ids.txt)
+    std::string id;                 // (what it is known by, KeyOf: tied to the code found, in ids.txt)
     std::string name;               // (its name, to look its code up by)
     bool force{};
+    bool looked_up{};               // (its code was found by its name: kept in ids.txt once its cover is found)
 };
 
 std::vector<unsigned char> ReadAll(const std::string& path) {
@@ -227,10 +298,10 @@ std::string Unzip(const std::vector<unsigned char>& zip) {
 }
 
 /// GameTDB's list read again from the site, into the names file. False, with `error`, when it couldn't be.
-bool FetchNames(std::string& error) {
-    const std::string zip_at = std::string{Flow::kCovers} + "/switchtdb.zip";
-    SetStatus("Downloading GameTDB's list of games...");
-    if (!Platform::Download(kNamesList, Flow::OnCard(zip_at), error)) {
+bool FetchNames(const std::string& site, std::string& error) {
+    const std::string zip_at = std::string{Flow::kCovers} + "/" + site + "tdb.zip";
+    SetStatus("Downloading GameTDB's list of games (" + site + ")...");
+    if (!Platform::Download(NamesList(site), Flow::OnCard(zip_at), error)) {
         if (error.empty()) {
             error = "GameTDB's list couldn't be downloaded";
         }
@@ -243,7 +314,7 @@ bool FetchNames(std::string& error) {
         error = "what GameTDB sent isn't its list of games";
         return false;
     }
-    if (NamesFromXml(xml, NamesFile()) <= 0) {
+    if (NamesFromXml(xml, NamesFile(site)) <= 0) {
         error = "no game in GameTDB's list";
         return false;
     }
@@ -264,57 +335,72 @@ void DownloadThread(std::vector<Request> requests) {
     kinds.push_back({"cover", false});
     int fetched = 0, missing = 0, named = 0, unknown = 0;
     std::string last_error;
-    // (the names looked up: GameTDB's list fetched once, when one is needed and it isn't on the card, or it is forced)
-    bool names_ready = Flow::Exists(NamesFile());
-    bool names_tried = false;
+    // (the names looked up: each site's GameTDB list fetched once, when one is needed and it isn't on the card, or it is forced)
+    std::unordered_map<std::string, bool> names_ready, names_tried;
     for (std::size_t k = 0; k < requests.size(); ++k) {
         Request& r = requests[k];
+        const std::string site = r.site.empty() ? std::string{"switch"} : r.site;
         if (r.codes.empty()) {
-            if ((!names_ready || r.force) && !names_tried) {
-                names_tried = true;
+            if (names_ready.find(site) == names_ready.end()) {
+                names_ready[site] = Flow::Exists(NamesFile(site));
+            }
+            if ((!names_ready[site] || r.force) && !names_tried[site]) {
+                names_tried[site] = true;
                 std::string error;
-                names_ready = FetchNames(error) || names_ready;
+                names_ready[site] = FetchNames(site, error) || names_ready[site];
                 if (!error.empty()) {
                     last_error = error;
                 }
             }
-            if (names_ready) {
-                r.codes = CodesNamed(NamesFile(), r.name);
+            if (names_ready[site]) {
+                r.codes = CodesNamed(NamesFile(site), r.name);
+                r.looked_up = !r.codes.empty();
             }
             if (r.codes.empty()) {
                 ++unknown;
                 continue;
             }
         }
-        // (the Switch's art is JPEG; the other sites' (Wii, GameCube) PNG)
-        const std::string site = r.site.empty() ? std::string{"switch"} : r.site;
-        const std::string ext = site == "switch" || site == "3ds" ? ".jpg" : ".png"; // (3DS art is JPEG too)
+        // (the Switch's and the 3DS's art is JPEG; the Wii's (and GameCube's) PNG. A site the menu doesn't know of, one a
+        // plugin names (covers = <site>): its pictures are looked for as both, the likelier first)
+        const bool jpeg = site == "switch" || site == "3ds";
+        const std::vector<std::string> exts = jpeg ? std::vector<std::string>{".jpg", ".png"} : std::vector<std::string>{".png", ".jpg"};
         SetStatus("Downloading covers: " + std::to_string(k + 1) + " of " + std::to_string(requests.size()) + " (" +
                   (r.name.empty() ? r.codes[0] : r.name) + ")");
         bool got = false;
         for (const std::string& code : r.codes) {
             for (const Kind& kind : kinds) {
                 for (const std::string& region : RegionsFor(code)) {
-                    // (plainly: the site gives its pictures that way too, and the console then needs no secure connection)
-                    const std::string url = "http://art.gametdb.com/" + site + "/" + kind.folder + "/" + region + "/" + code + ext;
-                    const std::string path = std::string{Flow::kCovers} + (kind.wrap ? "/full/" : "/") + code + ext;
-                    // (into a file of its own first: a cover there stays until a new one is whole)
-                    const std::string part = path + ".part";
-                    std::string error;
-                    if (Platform::Download(url, Flow::OnCard(part), error)) {
-                        std::remove(Flow::OnCard(path).c_str());
-                        std::rename(Flow::OnCard(part).c_str(), Flow::OnCard(path).c_str());
-                        if (r.force) {
-                            // (the other kind's file of it, from before, would be found first or shown instead)
-                            const std::string other = std::string{Flow::kCovers} + (kind.wrap ? "/" : "/full/") + code + ext;
-                            std::remove(Flow::OnCard(other).c_str());
+                    for (const std::string& ext : exts) {
+                        // (plainly: the site gives its pictures that way too, and the console then needs no secure connection)
+                        const std::string url = "http://art.gametdb.com/" + site + "/" + kind.folder + "/" + region + "/" + code + ext;
+                        const std::string path = std::string{Flow::kCovers} + (kind.wrap ? "/full/" : "/") + code + ext;
+                        // (into a file of its own first: a cover there stays until a new one is whole)
+                        const std::string part = path + ".part";
+                        std::string error;
+                        if (Platform::Download(url, Flow::OnCard(part), error)) {
+                            std::remove(Flow::OnCard(path).c_str());
+                            std::rename(Flow::OnCard(part).c_str(), Flow::OnCard(path).c_str());
+                            // (the files of it from before, of the other kind or the other ending, would be found first or shown
+                            // instead)
+                            for (const bool full : {true, false}) {
+                                for (const char* other_ext : {".jpg", ".png", ".jpeg"}) {
+                                    const std::string other = std::string{Flow::kCovers} + (full ? "/full/" : "/") + code + other_ext;
+                                    if (other != path && (r.force || full == kind.wrap)) {
+                                        std::remove(Flow::OnCard(other).c_str());
+                                    }
+                                }
+                            }
+                            got = true;
+                            break;
                         }
-                        got = true;
-                        break;
+                        std::remove(Flow::OnCard(part).c_str());
+                        if (!error.empty()) {
+                            last_error = error;
+                        }
                     }
-                    std::remove(Flow::OnCard(part).c_str());
-                    if (!error.empty()) {
-                        last_error = error;
+                    if (got) {
+                        break;
                     }
                 }
                 if (got) {
@@ -322,7 +408,7 @@ void DownloadThread(std::vector<Request> requests) {
                 }
             }
             if (got) {
-                if (!r.id.empty() && site == "switch") {
+                if (!r.id.empty() && (site == "switch" || r.looked_up)) {
                     // (the code it was found under: tied to the game, so that its cover is found by it from now on)
                     std::lock_guard lock{g_codes_mutex};
                     Flow::Settings ids = Flow::ReadSettings(IdsFile());
@@ -482,36 +568,38 @@ std::vector<std::string> CodesNamed(const std::string& names_card_path, const st
 }
 
 std::string CodeFor(const Flow::Game& game) {
-    if (!game.cover_code.empty()) {
-        return game.cover_code; // (a plugin's game: its own file said it)
-    }
-    std::lock_guard lock{g_codes_mutex};
-    ReadCodes();
-    for (const std::string& key : {game.id, Upper(game.id)}) {
-        if (const auto it = g_codes.find(key); it != g_codes.end()) {
-            return it->second;
+    // (one typed for it, or found by its name, first: over a plugin's game's own too, which may be another region's or wrong)
+    const std::string id = KeyOf(game);
+    if (!id.empty()) {
+        std::lock_guard lock{g_codes_mutex};
+        ReadCodes();
+        for (const std::string& key : {id, Upper(id)}) {
+            if (const auto it = g_codes.find(key); it != g_codes.end() && !it->second.empty()) {
+                return it->second;
+            }
         }
     }
-    return {};
+    return game.cover_code; // (a plugin's game: its own file said it; else none)
 }
 
 bool SetCode(const Flow::Game& game, const std::string& code) {
-    if (game.id.empty()) {
+    const std::string id = KeyOf(game);
+    if (id.empty()) {
         return false;
     }
     std::lock_guard lock{g_codes_mutex};
     Flow::Settings ids = Flow::ReadSettings(IdsFile());
-    ids.erase(Upper(game.id));
+    ids.erase(Upper(id));
     if (code.empty()) {
-        ids.erase(game.id);
+        ids.erase(id);
     } else {
-        ids[game.id] = Upper(code);
+        ids[id] = Upper(code);
     }
     Flow::MakeFolders(Flow::kCovers);
     const bool ok = Flow::WriteSettings(IdsFile(), ids);
     g_codes = ids;
     g_codes_read = true;
-    g_cache.erase(game.id);
+    g_cache.erase(id);
     ForgetFound();
     return ok;
 }
@@ -529,8 +617,8 @@ std::string FileOf(const Flow::Game& game, bool& wrap) {
 }
 
 std::shared_ptr<const Art> Get(const Flow::Game& game, int& budget) {
-    // (a plugin's game has no title id: its code is its key)
-    const std::string& key = game.id.empty() ? game.cover_code : game.id;
+    // (a plugin's game has no title id: its plugin and file are its key)
+    const std::string key = KeyOf(game);
     if (key.empty()) {
         return nullptr;
     }
@@ -569,11 +657,13 @@ void EnsureFolders() {
                    "<ID> is the game's title id (16 hex digits; the name of its folder beside this one),\n"
                    "or the code GameTDB files the game under. A game has the title id and not that\n"
                    "code: ids.txt ties them, one line a game:\n\n"
-                   "  <title id>=<GameTDB code>\n\n"
+                   "  <title id>=<GameTDB code>\n"
+                   "  plugin/<plugin>/<file>=<GameTDB code>   (a plugin's game: it has no title id)\n\n"
                    "The menu downloads covers when the console has internet access (Settings, Covers),\n"
                    "from art.gametdb.com/switch/coverfull/<region>/<code>.jpg and .../cover/... A game\n"
                    "with no line in ids.txt is looked up by its name in GameTDB's own list of games\n"
-                   "(kept here as gametdb-names.txt), and the code found is written in ids.txt. A game's\n"
+                   "(kept here as gametdb-names.txt; a plugin's games in their site's, gametdb-names-3ds.txt,\n"
+                   "gametdb-names-wii.txt...), and the code found is written in ids.txt. A game's\n"
                    "own settings (Covers) can give its code by hand. A game with no cover shows its icon.\n",
                    f);
         std::fclose(f);
@@ -600,9 +690,18 @@ bool StartDownload(const std::vector<Flow::Game>& games, bool force) {
     int unknown = 0;
     for (const Flow::Game& game : games) {
         if (game.form == Flow::Game::Form::Plugin) {
-            // (a plugin's game: only when its file told its code and the plugin says where GameTDB has its art)
-            if (!game.cover_code.empty() && !game.cover_site.empty() && (force || !HasFile(game))) {
-                requests.push_back({{game.cover_code}, game.cover_site, {}, game.title, force});
+            // (a plugin's game: only when its plugin says where GameTDB has its art (covers =); by the code its file told,
+            // one typed for it, or its name in that site's list)
+            if (game.cover_site.empty() || (!force && HasFile(game))) {
+                continue;
+            }
+            const std::string code = CodeFor(game);
+            if (!code.empty()) {
+                requests.push_back({{code}, game.cover_site, KeyOf(game), game.title, force});
+            } else if (g_options.match_names && !game.title.empty()) {
+                requests.push_back({{}, game.cover_site, KeyOf(game), game.title, force});
+            } else {
+                ++unknown;
             }
             continue;
         }

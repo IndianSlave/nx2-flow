@@ -237,7 +237,8 @@ int main() {
     const Flow::Game* jp = game("Japanese One (Japan).iso");
     Check(jp && jp->cover_code == "GEEJ01" && jp->title == "Japanese One", "a Shift JIS title: its file's name instead");
     const Flow::Game* text = game("not a disc.iso");
-    Check(text && text->cover_code.empty() && text->title == "not a disc" && text->cover_site.empty(), "not a disc: its file's name, no code");
+    Check(text && text->cover_code.empty() && text->title == "not a disc" && text->cover_site == "wii",
+          "not a disc: its file's name, no code (its site kept: looked up by its name)");
     Check(Plugins::TitleFromFile("Some_Game (Europe) [b].rvz") == "Some Game", "a title from a file's name");
 
     if (plain && d) {
@@ -350,7 +351,7 @@ int main() {
         for (const std::string& f : t ? t->folders : std::vector<std::string>{}) {
             std::printf("     toronja folder: %s\n", f.c_str());
         }
-        Check(t && t->folders.size() == 2, "toronja: /switch/toronja/roms and roms_dir_2's /more3ds (roms_dir the same folder)");
+        Check(t && t->folders.size() == 3, "toronja: /switch/toronja/roms, roms_dir_2's /more3ds and roms_dir_4's /bare (roms_dir the same folder)");
         Check(t && t->usb_folders == std::vector<std::string>{"/3ds"} && t->pc_folders.empty(), "toronja: roms_dir_3's USB drive's /3ds");
         Check(t && t->read == "3ds" && t->icon == "banner" && t->case_aspect > 0.85f && t->case_aspect < 0.95f, "toronja: read 3ds, its icon, its case");
         const std::vector<Flow::Game> found = t ? Plugins::ScanFolders(*t, t->folders, t->depth) : std::vector<Flow::Game>{};

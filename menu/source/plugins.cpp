@@ -51,6 +51,13 @@ constexpr CaseShape kCaseShapes[] = {
     {"dvd", 135, 190, 14, 26, 26, 30},
     {"bluray bd", 135, 171.5f, 13, 36, 90, 180},
     {"square", 140, 140, 10, 0, 0, 0},
+    // (cardboard boxes, about as big as they were sold in: drawn as a case with no hinge, its sides in the box's colour)
+    {"gameboy gb gbc gameboycolor gba gameboyadvance", 121, 121, 25, 200, 200, 204},
+    {"nes famicom fc", 127, 184, 32, 58, 58, 62},
+    {"snes superfamicom sfc superfc", 184, 127, 38, 210, 210, 214}, // (wider than tall)
+    {"n64 nintendo64", 184, 127, 38, 40, 40, 44},
+    {"genesis megadrive md", 140, 197, 25, 26, 26, 30}, // (a plastic clamshell)
+    {"dreamcast dc saturn", 142, 125, 10, 64, 66, 72}, // (a CD jewel case, as the PlayStation's)
 };
 // (the menu's own case: what its thickness on the shelf is drawn as, in its real measures)
 constexpr float kOwnCaseDepth = 10.0f / 170.0f;
@@ -581,7 +588,7 @@ std::vector<Flow::Game> ScanFolders(const Plugin& p, const std::vector<std::stri
             if (g.title.empty()) {
                 g.title = TitleFromFile(file);
             }
-            g.cover_site = g.cover_code.empty() ? std::string{} : p.covers;
+            g.cover_site = p.covers; // (a game whose code wasn't read is looked up there by its name)
             g.banner_icon = p.icon == "banner";
             struct stat st {};
             if (stat(Flow::OnCard(g.path).c_str(), &st) == 0) {
@@ -707,7 +714,7 @@ std::vector<Flow::Game> ScanRemote(const Plugin& p, bool pc, const std::vector<s
             if (g.title.empty()) {
                 g.title = TitleFromFile(e.name);
             }
-            g.cover_site = g.cover_code.empty() ? std::string{} : p.covers;
+            g.cover_site = p.covers; // (a game whose code wasn't read is looked up there by its name)
             g.banner_icon = false; // (its banner is read from the card only: its program's icon, or its cover)
             g.note += pc ? ", on the PC" : ", on the USB drive";
             out.push_back(std::move(g));
