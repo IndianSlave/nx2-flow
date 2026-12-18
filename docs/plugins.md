@@ -215,8 +215,8 @@ has neither, as `dolphin-nx2.nro` has no USB drives at all.
 
 ## Example: dolphin-nx (GameCube and Wii)
 
-[dolphin-nx](https://github.com/NaGaa95/dolphin-nx) is Dolphin for the Switch and, as `dolphin-nx2.nro`, for the Switch 2
-under kaiHEN. It starts a game given as `--game "<path>"` and keeps its own list of game folders in
+[dolphin-nx](https://github.com/NaGaa95/dolphin-nx) is Dolphin for the Switch (`dolphin.nro`) and, as `dolphin-nx2.nro`, for the Switch 2
+under kaiHEN, both in `/switch/dolphin/`. It starts a game given as `--game "<path>"` and keeps its own list of game folders in
 `sdmc:/switch/dolphin/launcher.ini` (`Library/Source0`, `Library/Source1`, ...), which `folders_from` reads.
 
 [`plugins/dolphin.ini`](plugins/dolphin.ini):
@@ -224,7 +224,7 @@ under kaiHEN. It starts a game given as `--game "<path>"` and keeps its own list
 ```ini
 [PLUGIN]
 name = GameCube and Wii
-nro = /switch/dolphin/dolphin-nx2.nro
+nro = /switch/dolphin/dolphin-nx2.nro | /switch/dolphin/dolphin.nro
 folders = /games/wii|/games/gamecube|/wbfs
 folders_from = /switch/dolphin/launcher.ini|Library/Source
 extensions = iso|gcm|tgc|wbfs|ciso|gcz|rvz|wia|nfs|wad|dol|elf

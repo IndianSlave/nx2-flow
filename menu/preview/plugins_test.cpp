@@ -304,6 +304,12 @@ int main() {
         std::printf("     shipped: %d options, icon %s, case %.3f\n", sd ? static_cast<int>(sd->options.size()) : -1, sd ? sd->icon.c_str() : "", sd ? sd->case_aspect : 0.0f);
         Check(sd && sd->options.size() == 10 && sd->icon == "banner" && sd->case_aspect > 0.7f && sd->options[0].group == "Graphics",
               "docs/plugins/dolphin.ini: its 10 options, its icon and its case");
+        // (on a Switch 1's card: dolphin-nx's program there has another name)
+        fs::rename(card / "switch/dolphin/dolphin-nx2.nro", card / "switch/dolphin/dolphin.nro");
+        const std::vector<Plugins::Plugin> one = Plugins::Load();
+        const Plugins::Plugin* s1 = Plugins::Find(one, "dolphin");
+        Check(s1 && !s1->missing && s1->nro == "/switch/dolphin/dolphin.nro", "docs/plugins/dolphin.ini: the Switch 1's program");
+        fs::rename(card / "switch/dolphin/dolphin.nro", card / "switch/dolphin/dolphin-nx2.nro");
     }
     // (a 3DS plugin, as docs/ gives Toronja's: its program found by its second name, its folders from config.ini's roms_dir and
     // roms_dir_2, and its games' facts read from the files)
