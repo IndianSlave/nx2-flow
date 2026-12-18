@@ -1138,9 +1138,8 @@ int main(int argc, char** argv) {
     // what is left open here stays taken. usb:hs gives one session only: the game loader couldn't open the drive (2026-12-14).
     Platform::UsbClose();
     Platform::PcClose();
-    if (!Covers::Downloading()) {
-        Platform::StopNetwork(); // (a download's thread is left to end by itself)
-    }
+    Covers::Stop(); // (its thread waited for: one still running when this program ends would run into its code taken away)
+    Platform::StopNetwork();
     mouse.Stop();
     if (g_use_gpu) {
         std::remove(kGpuStarting); // (left before a second of frames: not the GPU's doing)

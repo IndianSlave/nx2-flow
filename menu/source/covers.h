@@ -66,6 +66,8 @@ void Reset();
 /// (no network here, nothing to fetch, or a download is already under way); Status() says which.
 bool StartDownload(const std::vector<Flow::Game>& games, bool force = false);
 bool Downloading();
+/// Before the menu ends: a download still going is stopped after the file it is on, and waited for.
+void Stop();
 /// One line on the last or the running download; empty before the first.
 std::string Status();
 /// True once after a download that brought something: the shelf should look again.

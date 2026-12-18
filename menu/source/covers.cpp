@@ -32,6 +32,11 @@ std::unordered_map<std::string, std::pair<std::string, bool>> g_found;
 std::mutex g_status_mutex;
 std::string g_status;
 std::atomic<bool> g_downloading{false};
+// (the download's thread, kept to be joined: never let go of. The Switch 1's libnx can't detach a thread (std::thread::detach
+// throws, and the menu ended at once, 2026-12-17); and a thread still running when the menu ends runs into its code taken
+// away, as the homebrew loader starts the next program in the same process)
+std::thread g_thread;
+std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_changed{false};
 
 // GameTDB's list of a site's games (the Switch's, or a plugin's: 3ds, wii, ds...): their codes and names. Kept on the card in
@@ -337,7 +342,7 @@ void DownloadThread(std::vector<Request> requests) {
     std::string last_error;
     // (the names looked up: each site's GameTDB list fetched once, when one is needed and it isn't on the card, or it is forced)
     std::unordered_map<std::string, bool> names_ready, names_tried;
-    for (std::size_t k = 0; k < requests.size(); ++k) {
+    for (std::size_t k = 0; k < requests.size() && !g_cancel; ++k) {
         Request& r = requests[k];
         const std::string site = r.site.empty() ? std::string{"switch"} : r.site;
         if (r.codes.empty()) {
@@ -372,6 +377,9 @@ void DownloadThread(std::vector<Request> requests) {
             for (const Kind& kind : kinds) {
                 for (const std::string& region : RegionsFor(code)) {
                     for (const std::string& ext : exts) {
+                        if (g_cancel) {
+                            break;
+                        }
                         // (plainly: the site gives its pictures that way too, and the console then needs no secure connection)
                         const std::string url = "http://art.gametdb.com/" + site + "/" + kind.folder + "/" + region + "/" + code + ext;
                         const std::string path = std::string{Flow::kCovers} + (kind.wrap ? "/full/" : "/") + code + ext;
@@ -723,9 +731,20 @@ bool StartDownload(const std::vector<Flow::Game>& games, bool force) {
                           : "Every game has its cover");
         return false;
     }
+    if (g_thread.joinable()) {
+        g_thread.join(); // (the last one's: it has ended, g_downloading said so)
+    }
+    g_cancel = false;
     g_downloading = true;
-    std::thread{DownloadThread, std::move(requests)}.detach();
+    g_thread = std::thread{DownloadThread, std::move(requests)};
     return true;
+}
+
+void Stop() {
+    g_cancel = true;
+    if (g_thread.joinable()) {
+        g_thread.join();
+    }
 }
 
 bool Downloading() {
