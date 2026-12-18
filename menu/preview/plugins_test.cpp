@@ -353,7 +353,7 @@ int main() {
         }
         Check(t && t->folders.size() == 3, "toronja: /switch/toronja/roms, roms_dir_2's /more3ds and roms_dir_4's /bare (roms_dir the same folder)");
         Check(t && t->usb_folders == std::vector<std::string>{"/3ds"} && t->pc_folders.empty(), "toronja: roms_dir_3's USB drive's /3ds");
-        Check(t && t->read == "3ds" && t->icon == "banner" && t->case_aspect > 0.85f && t->case_aspect < 0.95f, "toronja: read 3ds, its icon, its case");
+        Check(t && t->read == "3ds" && t->icon == "banner" && t->case_aspect > 1.05f && t->case_aspect < 1.15f, "toronja: read 3ds, its icon, its case (wider than tall)");
         const std::vector<Flow::Game> found = t ? Plugins::ScanFolders(*t, t->folders, t->depth) : std::vector<Flow::Game>{};
         const auto named = [&](const std::string& file) -> const Flow::Game* {
             for (const Flow::Game& g : found) {

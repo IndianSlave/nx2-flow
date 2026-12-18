@@ -27,7 +27,7 @@
 
 namespace Flow {
 
-inline constexpr const char* kVersion = "0.8.2";
+inline constexpr const char* kVersion = "0.9.0";
 
 /// What was pressed since the last frame (a direction held repeats: the caller sees to it).
 struct Input {
@@ -45,6 +45,9 @@ struct Input {
     bool touch{};
     int tx{}, ty{};
     bool up{}, down{}, left{}, right{};
+    // (the right stick's position, -1 to 1, up positive; 0 inside its dead zone. Where the menu turns a case with it
+    // (TurnsByStick), its directions don't move the cursor)
+    float rsx{}, rsy{};
 };
 
 /// What the menu asks of its caller after a frame.
@@ -84,6 +87,8 @@ public:
     void SetSelf(const std::string& path) { self_nro = path; }
     /// What the Joy-Con mouse is doing (main_switch.cpp), shown under the frame rate when that is shown.
     void SetPointerNote(const char* note) { pointer_note = note ? note : ""; }
+    /// The right stick turns the game brought forward, by hand: its directions are not the cursor's then.
+    bool TurnsByStick() const { return mode == Mode::Zoom && !zoom_out; }
     /// For the PC's previews: for each game's place as it was last drawn, a point of it that nothing drawn over it covers, and
     /// its game (-1: an empty place); and the game selected now.
     std::vector<std::array<int, 3>> PointerTargets() const;
@@ -560,6 +565,9 @@ private:
     void BackToViews(int k);
     int ViewStyleIndex(const ViewDef& v) const; // (its layout: the one chosen, or its plugin's; -1: the menu's)
     std::string ViewStyleName(const ViewDef& v, bool capital) const;
+    /// A plugin's view whose program isn't on the card: what is missing and where it goes, in words; empty when nothing is.
+    /// Such a view is passed over by L and R (and isn't opened in), and Settings > Views says so.
+    std::string ViewMissing(const ViewDef& v) const;
     void AddPluginStyles();
     void DrawViews(SwitchFrontend::Ui::Canvas& c);
     void OpenPlace();
@@ -767,6 +775,8 @@ private:
     int zoom_focus{};
     float zoom_flip{};
     bool zoom_flipped{};
+    float zoom_spin_yaw{}, zoom_spin_pitch{}; // (turned by hand, the right stick: back as it is let go)
+    std::vector<std::string> BackgroundFolders() const; // (where the styles look for a game's own background)
     float zoom_x0{}, zoom_y0{}, zoom_x1{}, zoom_y1{}; // (where the case was on the shelf as it was chosen)
     // The launch screen (Mode::Launch), as the style says (style.json's "launch"): the chosen game's own screen (its picture
     // or its icon floating, Back, Start and its options), or the intro played before it starts (launch_intro).

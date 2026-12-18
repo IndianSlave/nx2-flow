@@ -23,7 +23,12 @@
 
 #define MARK "sdmc:/nx2-flow/return.txt"
 #define REAL_MENU "sdmc:/nx2-flow/hbmenu.nro"
+#ifdef __SWITCH2__
 #define NX2_FLOW "sdmc:/switch/nx2-flow/nx2-flow.nro"
+#else
+#define NX2_FLOW "sdmc:/switch/nxflow.nro" // (the Switch 1's menu: nxflow, in /switch itself)
+#endif
+#define NX2_FLOW_OLD "sdmc:/switch/nx2-flow/nx2-flow.nro"
 #define MARK_HOURS 6
 
 static int IsNro(const char* path) {
@@ -92,7 +97,11 @@ int main(int argc, char** argv) {
     (void)argv;
     char back[512];
     ReadMark(back, sizeof back);
-    const char* next = back[0] ? back : IsNro(REAL_MENU) ? REAL_MENU : IsNro(NX2_FLOW) ? NX2_FLOW : NULL;
+    const char* next = back[0]             ? back
+                       : IsNro(REAL_MENU)    ? REAL_MENU
+                       : IsNro(NX2_FLOW)     ? NX2_FLOW
+                       : IsNro(NX2_FLOW_OLD) ? NX2_FLOW_OLD
+                                             : NULL;
     if (next) {
         char args[600];
         snprintf(args, sizeof args, "\"%s\"", next);

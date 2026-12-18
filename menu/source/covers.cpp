@@ -24,6 +24,8 @@ Flow::Settings g_codes;
 bool g_codes_read = false;
 std::mutex g_codes_mutex; // (ids.txt: written by the download's thread too)
 Options g_options;
+// (the download's own copy, taken as it starts: Settings may change g_options meanwhile, on the screen's thread)
+Options g_job;
 // (where each game's cover file is, as found: Settings and a game's options ask on every frame, and each look is some 18 of the
 // card's file lookups. Forgotten by Reset, after a download, and when a code is set)
 std::mutex g_found_mutex;
@@ -187,9 +189,9 @@ std::vector<std::string> RegionsFor(const std::string& code) {
             out = {"US", "EN", "JA"};
             break;
         }
-        if (g_options.region != "auto" && !g_options.region.empty()) {
-            out.erase(std::remove(out.begin(), out.end(), g_options.region), out.end());
-            out.insert(out.begin(), g_options.region);
+        if (g_job.region != "auto" && !g_job.region.empty()) {
+            out.erase(std::remove(out.begin(), out.end(), g_job.region), out.end());
+            out.insert(out.begin(), g_job.region);
         }
         return out;
     }
@@ -214,9 +216,9 @@ std::vector<std::string> RegionsFor(const std::string& code) {
         out = {"US", "EN", "JA"};
         break;
     }
-    if (g_options.region != "auto" && !g_options.region.empty()) {
-        out.erase(std::remove(out.begin(), out.end(), g_options.region), out.end());
-        out.insert(out.begin(), g_options.region);
+    if (g_job.region != "auto" && !g_job.region.empty()) {
+        out.erase(std::remove(out.begin(), out.end(), g_job.region), out.end());
+        out.insert(out.begin(), g_job.region);
     }
     return out;
 }
@@ -228,7 +230,164 @@ struct Request {
     std::string name;               // (its name, to look its code up by)
     bool force{};
     bool looked_up{};               // (its code was found by its name: kept in ids.txt once its cover is found)
+    bool cover{true};               // (false: it has its cover; only its background is wanted)
+    std::string background;         // (the name of its background in the styles' folders; empty: none wanted)
 };
+
+std::vector<std::string> g_background_folders;
+std::mutex g_background_mutex;
+
+/// A name the card takes: none of FAT's forbidden characters.
+std::string SafeName(const std::string& s) {
+    std::string out;
+    for (const char c : s) {
+        if (static_cast<unsigned char>(c) < 0x20 || std::strchr("\\/:*?\"<>|", c) != nullptr) {
+            continue;
+        }
+        out += c;
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+std::vector<std::string> BackgroundFolders() {
+    std::lock_guard lock{g_background_mutex};
+    return g_background_folders.empty() ? std::vector<std::string>{"/nx2-flow/backgrounds"} : g_background_folders;
+}
+
+/// Whether a style would find a background of the game's (style.cpp's GamePicture): <folder>/<name>/ with a picture, or
+/// <folder>/<name>.jpg and the like.
+bool HasBackground(const std::string& name) {
+    for (const std::string& folder : BackgroundFolders()) {
+        std::vector<std::string> files;
+        Flow::ListFolders(folder + "/" + name, &files);
+        for (const std::string& f : files) {
+            const std::size_t dot = f.rfind('.');
+            std::string ext = dot == std::string::npos ? std::string{} : f.substr(dot);
+            for (char& ch : ext) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            if (ext == ".jpg" || ext == ".png" || ext == ".jpeg" || ext == ".gif") {
+                return true;
+            }
+        }
+        for (const char* ext : {".jpg", ".png", ".gif", ".jpeg"}) {
+            if (Flow::Exists(folder + "/" + name + ext)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::string UrlEncode(const std::string& s) {
+    static const char* kHex = "0123456789ABCDEF";
+    std::string out;
+    for (const unsigned char c : s) {
+        if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += static_cast<char>(c);
+        } else {
+            out += '%';
+            out += kHex[c >> 4];
+            out += kHex[c & 15];
+        }
+    }
+    return out;
+}
+
+/// The value of the first "key": in a piece of JSON, from `from` on: a number or a string (its \/ undone). Empty: none.
+std::string JsonValue(const std::string& json, const std::string& key, std::size_t from = 0) {
+    if (from == std::string::npos) {
+        return {};
+    }
+    const std::size_t at = json.find("\"" + key + "\":", from);
+    if (at == std::string::npos) {
+        return {};
+    }
+    std::size_t i = at + key.size() + 3;
+    while (i < json.size() && json[i] == ' ') {
+        ++i;
+    }
+    std::string out;
+    if (i < json.size() && json[i] == '"') {
+        for (++i; i < json.size() && json[i] != '"'; ++i) {
+            if (json[i] == '\\' && i + 1 < json.size()) {
+                ++i;
+            }
+            out += json[i];
+        }
+    } else {
+        while (i < json.size() && (std::isdigit(static_cast<unsigned char>(json[i])) || json[i] == '-')) {
+            out += json[i++];
+        }
+    }
+    return out;
+}
+
+std::string ReadText(const std::string& path) {
+    std::string text;
+    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+        char block[4096];
+        std::size_t n;
+        while ((n = std::fread(block, 1, sizeof block, f)) > 0) {
+            text.append(block, n);
+        }
+        std::fclose(f);
+    }
+    return text;
+}
+
+/// One of SteamGridDB's answers (JSON), with the key; empty when there was none.
+std::string AskSgdb(const std::string& path, const std::string& key, std::string& error) {
+    const std::string to = Flow::OnCard(std::string{Flow::kCovers} + "/sgdb.json");
+    std::string text;
+    if (Platform::Download("https://www.steamgriddb.com/api/v2" + path, to, error, "Authorization: Bearer " + key + "\r\n")) {
+        text = ReadText(to);
+    }
+    std::remove(to.c_str());
+    return text;
+}
+
+/// A game's background from SteamGridDB, by its name, into /nx2-flow/backgrounds (where the built-in layouts look; a layout's
+/// own folder is only looked in, as it may be a .zip's or replaced with it). True when one came.
+bool FetchBackground(const Request& r, int quality, std::string& error) {
+    const std::string key = g_job.sgdb_key;
+    const std::string found = AskSgdb("/search/autocomplete/" + UrlEncode(r.name), key, error);
+    if (found.find("\"success\":true") == std::string::npos) {
+        if (error.empty()) {
+            error = "SteamGridDB didn't answer (is the key right?)";
+        }
+        return false;
+    }
+    const std::string id = JsonValue(found, "id", found.find("\"data\""));
+    if (id.empty()) {
+        return false;
+    }
+    // (the size asked first by the quality, then any; pictures only, not moving ones, which the menu can't show)
+    const std::vector<std::string> sizes = quality >= 2 ? std::vector<std::string>{"3840x1240", "1920x620", ""}
+                                                        : std::vector<std::string>{"1920x620", "1600x650", ""};
+    for (const std::string& size : sizes) {
+        const std::string list = AskSgdb("/heroes/game/" + id + "?types=static&nsfw=false&humor=false&mimes=image/jpeg,image/png" +
+                                             (size.empty() ? std::string{} : "&dimensions=" + size),
+                                         key, error);
+        const std::size_t data = list.find("\"data\"");
+        const std::string url = JsonValue(list, "url", data);
+        if (url.empty()) {
+            continue;
+        }
+        const std::string hero = JsonValue(list, "id", data);
+        const std::string ext = url.size() > 4 && url.substr(url.size() - 4) == ".png" ? ".png" : ".jpg";
+        const std::string folder = std::string{"/nx2-flow/backgrounds/"} + r.background;
+        Flow::MakeFolders(folder);
+        const std::string path = folder + "/sgdb-" + hero + ext;
+        if (Platform::Download(url, Flow::OnCard(path), error)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::vector<unsigned char> ReadAll(const std::string& path) {
     std::vector<unsigned char> out;
@@ -333,18 +492,46 @@ void DownloadThread(std::vector<Request> requests) {
         bool wrap;
     };
     // The whole wrap if GameTDB has it, the front otherwise (or the front alone, when Settings say so).
+    // (the size Settings say first, then the smaller ones: the Wii's has no medium; GameTDB's names for them: cover, coverM,
+    // coverHQ, and coverfull...)
+    static const char* const kFull[] = {"coverfull", "coverfullM", "coverfullHQ"};
+    static const char* const kFront[] = {"cover", "coverM", "coverHQ"};
+    const int quality = std::clamp(g_job.quality, 0, 2);
     std::vector<Kind> kinds;
-    if (!g_options.front_only) {
-        kinds.push_back({"coverfull", true});
+    if (!g_job.front_only) {
+        for (int q = quality; q >= 0; --q) {
+            kinds.push_back({kFull[q], true});
+        }
     }
-    kinds.push_back({"cover", false});
-    int fetched = 0, missing = 0, named = 0, unknown = 0;
+    for (int q = quality; q >= 0; --q) {
+        kinds.push_back({kFront[q], false});
+    }
+    int fetched = 0, missing = 0, named = 0, unknown = 0, backgrounds = 0, covers_asked = 0;
+    const bool want_backgrounds = g_job.backgrounds && !g_job.sgdb_key.empty();
     std::string last_error;
     // (the names looked up: each site's GameTDB list fetched once, when one is needed and it isn't on the card, or it is forced)
     std::unordered_map<std::string, bool> names_ready, names_tried;
     for (std::size_t k = 0; k < requests.size() && !g_cancel; ++k) {
         Request& r = requests[k];
         const std::string site = r.site.empty() ? std::string{"switch"} : r.site;
+        // (its background, with its cover or alone: SteamGridDB's, by its name)
+        const auto background = [&] {
+            if (!want_backgrounds || r.background.empty() || r.name.empty() || g_cancel || (!r.force && HasBackground(r.background))) {
+                return;
+            }
+            SetStatus("Downloading backgrounds: " + std::to_string(k + 1) + " of " + std::to_string(requests.size()) + " (" + r.name + ")");
+            std::string error;
+            if (FetchBackground(r, quality, error)) {
+                ++backgrounds;
+            } else if (!error.empty()) {
+                last_error = error;
+            }
+        };
+        if (!r.cover) {
+            background();
+            continue;
+        }
+        ++covers_asked;
         if (r.codes.empty()) {
             if (names_ready.find(site) == names_ready.end()) {
                 names_ready[site] = Flow::Exists(NamesFile(site));
@@ -363,6 +550,7 @@ void DownloadThread(std::vector<Request> requests) {
             }
             if (r.codes.empty()) {
                 ++unknown;
+                background();
                 continue;
             }
         }
@@ -430,19 +618,25 @@ void DownloadThread(std::vector<Request> requests) {
             }
         }
         got ? ++fetched : ++missing;
+        background();
     }
     std::string summary = std::to_string(fetched) + (fetched == 1 ? " cover" : " covers") + " downloaded";
+    if (backgrounds != 0) {
+        summary += ", " + std::to_string(backgrounds) + (backgrounds == 1 ? " background" : " backgrounds");
+    }
     if (missing != 0) {
         summary += ", " + std::to_string(missing) + " not on GameTDB";
     }
     if (unknown != 0) {
         summary += ", " + std::to_string(unknown) + (unknown == 1 ? " game" : " games") + " not found by name (Game settings, Covers: its GameTDB code)";
     }
-    if (fetched == 0 && !last_error.empty()) {
+    if (fetched == 0 && backgrounds == 0 && !last_error.empty()) {
         summary += " (" + last_error + ")";
+    } else if (covers_asked == 0 && backgrounds == 0 && last_error.empty()) {
+        summary = "Every game has its cover and its background";
     }
     SetStatus(summary);
-    if (fetched != 0 || named != 0) {
+    if (fetched != 0 || named != 0 || backgrounds != 0) {
         ForgetFound();
         g_changed = true;
     }
@@ -463,6 +657,10 @@ std::string Unescape(std::string s) {
 
 void SetOptions(const Options& options) {
     g_options = options;
+}
+void SetBackgroundFolders(const std::vector<std::string>& folders) {
+    std::lock_guard lock{g_background_mutex};
+    g_background_folders = folders;
 }
 const Options& GetOptions() {
     return g_options;
@@ -644,7 +842,9 @@ std::shared_ptr<const Art> Get(const Flow::Game& game, int& budget) {
         art = std::make_shared<Art>();
         art->full_wrap = wrap;
         // (a case on the shelf is some 400 pixels tall at its nearest: twice that is plenty)
-        if (!Images::LoadFile(Flow::OnCard(path), art->image, wrap ? 1100 : 640)) {
+        // (larger with the large pictures, a Switch 2's: a case brought forward is some 520 pixels tall)
+        const bool large = g_options.quality >= 2;
+        if (!Images::LoadFile(Flow::OnCard(path), art->image, wrap ? (large ? 1700 : 1100) : (large ? 800 : 640))) {
             art.reset();
         }
     }
@@ -696,11 +896,32 @@ bool StartDownload(const std::vector<Flow::Game>& games, bool force) {
     }
     std::vector<Request> requests;
     int unknown = 0;
+    const bool want_backgrounds = g_options.backgrounds && !g_options.sgdb_key.empty();
+    // (its background's name in the styles' folders: its title id, else its name as the card takes it)
+    const auto background_of = [&](const Flow::Game& game) {
+        return !want_backgrounds ? std::string{} : !game.id.empty() ? game.id : SafeName(game.title);
+    };
+    // (one with its cover already: only its background, when it has none: looked at by the download's thread, not here, as
+    // the card read for every game kept the screen still for seconds)
+    const auto background_only = [&](const Flow::Game& game) {
+        const std::string name = background_of(game);
+        if (!name.empty() && !game.title.empty()) {
+            Request r;
+            r.name = game.own_title.empty() ? game.title : game.own_title;
+            r.cover = false;
+            r.background = name;
+            requests.push_back(std::move(r));
+        }
+    };
     for (const Flow::Game& game : games) {
         if (game.form == Flow::Game::Form::Plugin) {
             // (a plugin's game: only when its plugin says where GameTDB has its art (covers =); by the code its file told,
             // one typed for it, or its name in that site's list)
-            if (game.cover_site.empty() || (!force && HasFile(game))) {
+            if (game.cover_site.empty()) {
+                continue;
+            }
+            if (!force && HasFile(game)) {
+                background_only(game);
                 continue;
             }
             const std::string code = CodeFor(game);
@@ -710,20 +931,30 @@ bool StartDownload(const std::vector<Flow::Game>& games, bool force) {
                 requests.push_back({{}, game.cover_site, KeyOf(game), game.title, force});
             } else {
                 ++unknown;
+                background_only(game);
+                continue;
             }
+            requests.back().background = background_of(game);
             continue;
         }
-        if (game.id.empty() || (!force && HasFile(game))) {
+        if (game.id.empty()) {
+            continue;
+        }
+        if (!force && HasFile(game)) {
+            background_only(game);
             continue;
         }
         const std::string code = CodeFor(game);
         if (!code.empty()) {
-            requests.push_back({{code}, {}, game.id, game.title, force});
+            requests.push_back({{code}, {}, game.id, game.own_title.empty() ? game.title : game.own_title, force});
         } else if (g_options.match_names && !game.title.empty()) {
             requests.push_back({{}, {}, game.id, game.own_title.empty() ? game.title : game.own_title, force});
         } else {
             ++unknown;
+            background_only(game);
+            continue;
         }
+        requests.back().background = background_of(game);
     }
     if (requests.empty()) {
         SetStatus(unknown ? std::to_string(unknown) + (unknown == 1 ? " game has" : " games have") +
@@ -734,6 +965,7 @@ bool StartDownload(const std::vector<Flow::Game>& games, bool force) {
     if (g_thread.joinable()) {
         g_thread.join(); // (the last one's: it has ended, g_downloading said so)
     }
+    g_job = g_options; // (no thread reads it now)
     g_cancel = false;
     g_downloading = true;
     g_thread = std::thread{DownloadThread, std::move(requests)};

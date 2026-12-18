@@ -3,7 +3,7 @@
 # nx2-flow, the menu: a shelf of the games found as NUP files on the card.
 #
 #   make                 the program for the console (ounce-devkit): out/nx2-flow.nro
-#   make CONSOLE=switch1 the program for the Switch 1 (libnx, deko3d): out/switch1/nx2-flow.nro
+#   make CONSOLE=switch1 the program for the Switch 1 (libnx, deko3d): out/switch1/nxflow.nro
 #   make preview         a PC program that renders the menu's screens from a pretend card, and
 #                        the pictures themselves in out/preview/ (needs a PC g++ and Python + Pillow)
 #   make nettest         a PC program that runs the file receiver with a folder for a card, to
@@ -29,7 +29,8 @@ include $(DEVKITPRO)/libounce/switch2_rules
 endif
 
 TARGET   := nx2-flow
-VERSION  := 0.8.2
+TITLE    := nx2-flow
+VERSION  := 0.9.0
 OUT      := out
 SOURCES  := app covers diagnostics images library nup transfer nup_health extract compat_extract main_switch gpu style sound parts usb_switch pc_switch media plugins standin banner ctr
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
@@ -42,6 +43,9 @@ ifeq ($(CONSOLE),switch1)
 # The Switch 1 (CONSOLE=switch1): libnx, the menu drawn with deko3d (gpu_dk.cpp, its shaders compiled here by uam), USB drives
 # through libusbhsfs (usb_switch1.cpp); the same menu otherwise, with no Switch 2 games.
 OUT      := out/switch1
+# (the Switch 1's is nxflow: /switch/nxflow.nro)
+TARGET   := nxflow
+TITLE    := nxflow
 ARCH     := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 DEFINES  := -D__SWITCH__ -DNX2FLOW_SWITCH1 -DNX2FLOW_VERSION=\"$(VERSION)\"
 LIBDIRS  := $(PORTLIBS) $(LIBNX)
@@ -192,7 +196,7 @@ $(OUT)/$(TARGET).elf: $(OBJECTS)
 
 # (made again when the version here changes: the homebrew menu shows it)
 $(OUT)/$(TARGET).nacp: Makefile | $(OUT)
-	$(TOOLS)/nacptool --create "nx2-flow" "Olmectron" "$(VERSION)" $@
+	$(TOOLS)/nacptool --create "$(TITLE)" "Olmectron" "$(VERSION)" $@
 
 $(OUT)/$(TARGET).nro: $(OUT)/$(TARGET).elf $(OUT)/$(TARGET).nacp icon.jpg
 	$(TOOLS)/elf2nro $< $@ --nacp=$(OUT)/$(TARGET).nacp --icon=icon.jpg

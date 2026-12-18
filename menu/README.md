@@ -57,6 +57,7 @@ For the console (ounce-devkit, in devkitPro's shell):
 
 ```
 make                    out/nx2-flow.nro
+make CONSOLE=switch1    out/switch1/nxflow.nro    (the Switch 1's: drawn with deko3d; it goes in /switch/ itself)
 ```
 
 Nothing else is needed: the text is drawn from glyph pictures made beforehand (`source/font_baked.h`, from

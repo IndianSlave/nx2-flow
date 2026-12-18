@@ -21,7 +21,7 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | key | what it says |
 | --- | --- |
 | `name` | What its games are: their kind on the shelf, and the name of the view the menu adds for them. |
-| `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). Several, `a.nro \| b.nro`: the first that is on the card (a program named one way on the Switch 2 and another on the Switch 1). |
+| `nro` | The program, a path of the card (`/switch/<it>/<it>.nro`; `sdmc:` before it is fine). Several, `a.nro \| b.nro`: the first that is on the card (a program named one way on the Switch 2 and another on the Switch 1). When none is there, the plugin's games are in no view and L and R pass its view over; Settings > Views lists it, "(program missing)", and says which file goes where. |
 | `folders` | The folders its games are in, `\|` apart: of the SD card (`/games/3ds`, `sdmc:/games/3ds`), of a USB drive (`usb:/3ds`, or as the program names one, its `usb`: `ums0:/3ds`) or of a PC (`pc:/3ds`, or under its `pc`). See [Games on a USB drive or a PC](#games-on-a-usb-drive-or-a-pc). |
 | `folders_from` | `<settings file>\|<key start>`: more folders, read from the program's own settings: every key that is so, or starts so and ends in a number (`Source0`, or `roms_dir_2` after `_`). Folders of the SD card (`sdmc:/...` or `/...`) are taken, a key repeated is taken each time (a file with no `[section]`, `folder = /a` then `folder = /b`), and a USB drive's or a PC's when they start with the program's own name of it (its `usb` or `pc`: `ums0:/...`). |
 | `extensions` | The endings of its games' files, `\|` apart, no dots needed. |
@@ -29,8 +29,9 @@ Lines of `key = value`. Lines starting with `#`, lines with no `=`, and a `[PLUG
 | `arguments` | The program's arguments after its own path. Placeholders below. |
 | `read` | `disc`: read each file's header for the game's code and title (GameCube and Wii discs: iso, gcm, wbfs, ciso, rvz, wia). `3ds`: a 3DS game's name, publisher and product code from the file itself (3ds, cci, cxi, cia, 3dsx; only what isn't encrypted: a decrypted dump, a CIA whose content isn't; an encrypted one is listed by its file's name, and not at all when a decrypted copy of the same title is in the folders; an update's or a DLC's CIA isn't listed, an encrypted one neither, by the title id its header tells plainly). `none` (or not said): the file's name is its title. |
 | `covers` | The GameTDB site its games' covers are on, as art.gametdb.com names it (`wii`, which has the GameCube's too; `3ds`; `ds`; `wiiu`; `ps3`; any other: its pictures are looked for as `.jpg` and `.png`, and its list of games as `gametdb.com/<site>tdb.zip`), for Settings > Covers > Download missing covers, on a Switch 2 or a Switch 1 with internet, and for the companion. A game whose code wasn't read is looked up by its name in that site's GameTDB list. |
-| `case` | The shape of its games' cases on the shelf: a platform's name (the table below), or its own measures in mm, `width x height x thickness` (`case = 135x190x14`; `135x190` is as thick as a DVD case). The old form, a width as a share of the height (`0.7`), still works. When not said: `wii` with `covers = wii`, `3ds` with `covers = 3ds`, else `switch`. A case of another shape is drawn as wide as the menu's, shorter, and as thick as it really is, with no Switch case's lid crease. |
+| `case` | The shape of its games' cases on the shelf: a platform's name (the table below), or its own measures in mm, `width x height x thickness` (`case = 135x190x14`; `135x190` is as thick as a DVD case). The old form, a width as a share of the height (`0.7`), still works. When not said: the console `covers` names (`wii`, `3ds`, `ds`, `wiiu`, `ps3`), else `switch`. A case of another shape is drawn as wide as the menu's, shorter, and as thick as it really is, with no Switch case's lid crease. |
 | `case_color` | Its cases' plastic, as `#RRGGBB`, over the platform's own colour (`case_color = #2a6ebe`). |
+| `case_kind` | `box` (a cardboard box: printed to its edges) or `case` (a plastic case, with its rim), over the shape's own. |
 | `icon` | What a game without a cover shows: `banner` (its disc's banner, moving as a Wii channel's, `read = disc`; a 3DS game's icon, `read = 3ds`: its 3D banner and its jingle then show on its launch and zoom screens), `program` (the program's own icon) or `none`. When not said: `banner` with `read = disc` or `read = 3ds`, else `program`. |
 | `layout` | The layout its view opens in when the user chose none for it (Settings > Views > the view > Layout, where the user can still pick another): a built-in style's id or name (`channels`, `Coverflow`), the folder or `.zip` name of a style in `/nx2-flow/styles` (`my-style`, `my-style.zip`), or the full path of a style's folder or `.zip` anywhere on the card (`/switch/dolphin/nx2-layout` or `/switch/dolphin/nx2-layout.zip`). A layout that can't be found or read is said once, and the menu's own is used. |
 | `start` | `sheet` (when not said): A opens the game's Start page, with its options and START GAME, as for the menu's own games. `direct`: A starts it at once. |
@@ -44,14 +45,16 @@ hinge on the left:
 
 | `case` | Measures | Plastic |
 |---|---|---|
-| `switch` | 104 x 170 x 10 | the menu's own |
-| `switch2` | 104 x 170 x 10 | red |
-| `3ds`, `2ds` | 122 x 135 x 12 | white |
-| `ds` | 122 x 135 x 15 | black |
+| `switch` | 105 x 170 x 11 | the menu's own, clear |
+| `switch2` | 105 x 170 x 11 | red |
+| `3ds`, `2ds` | 136 x 124 x 12 | white (wider than tall) |
+| `ds` | 136 x 124 x 15 | black |
 | `wii` | 135 x 190 x 14 | white |
 | `wiiu` | 135 x 190 x 14 | blue |
 | `gamecube`, `gc` | 135 x 190 x 14 | black |
+| `gamecubejp` | 107 x 149 x 17 | black (Japan's) |
 | `ps1`, `playstation`, `cd` | 142 x 125 x 10 | jewel case, dark tray |
+| `ps1pal` | 142 x 127 x 18 | black (Europe's) |
 | `ps2` | 135 x 190 x 14 | black |
 | `ps3` | 135 x 171 x 14 | clear |
 | `ps4` | 135 x 171 x 13 | blue |
@@ -62,18 +65,34 @@ hinge on the left:
 | `xbox360` | 135 x 190 x 14 | lime green |
 | `xboxone`, `xboxseries` | 135 x 171 x 12 | green |
 | `dvd` | 135 x 190 x 14 | black |
-| `bluray` | 135 x 171.5 x 13 | blue |
+| `bluray` | 135 x 171.5 x 12 | blue |
 | `square` | 140 x 140 x 10 | the menu's own |
-| `gameboy`, `gb`, `gbc`, `gba` | about 121 x 121 x 25 | a cardboard box |
-| `nes`, `famicom` | about 127 x 184 x 32 | a cardboard box, dark |
-| `snes`, `superfamicom` | about 184 x 127 x 38 | a cardboard box, wider than tall |
-| `n64` | about 184 x 127 x 38 | a cardboard box, dark |
-| `genesis`, `megadrive` | about 140 x 197 x 25 | a black clamshell |
-| `dreamcast`, `saturn` | 142 x 125 x 10 | jewel case, as `ps1` |
+| `dreamcast` | 142 x 125 x 10 | jewel case, as `ps1` |
+| `dreamcastpal` | 143 x 126 x 21 | black |
+| `saturn`, `segacd` | 145 x 207 x 22 | black (America's long case) |
+| `saturnjp` | 142 x 125 x 13 | jewel case |
+| `genesis`, `megadrive` | 128 x 198 x 27 | a black clamshell |
+| `gameboy`, `gb`, `gbc`, `gba` | 127 x 127 x 25 | a cardboard box |
+| `gbcjp` | 98 x 126 x 21 | a cardboard box |
+| `gbajp` | 135 x 84 x 21 | a cardboard box |
+| `nes` | 127 x 179 x 24 | a cardboard box |
+| `famicom` | 142 x 98 x 22 | a cardboard box |
+| `snes` | 180 x 127 x 31 | a cardboard box, wider than tall |
+| `superfamicom` | 107 x 190 x 31 | a cardboard box, taller than wide |
+| `n64` | 178 x 125 x 30 | a cardboard box |
+| `n64jp` | 137 x 191 x 30 | a cardboard box |
+| `atari2600` | 141 x 192 x 27 | a cardboard box |
+| `wonderswan` | 89 x 111 x 21 | a cardboard box |
+
+The measures are real cases' and boxes' (as protector makers and case sellers measure them), and in the same proportions
+as GameTDB's art: its 3DS covers are wider than tall, as the cases are. A cardboard box has its print to its edges, with no
+plastic round it; its sides are the box's colour (`case_color`), or the cover's when none is given.
 
 A case of another console is as wide on the shelf as the menu's own and stands on the same floor; only the menu's own has
-the lid's crease. For any other platform, give its measures: `case = 128x182x14` (a box wider than tall too: `184x127x38`)
-and, if it has one, `case_color = #1e1e22`. A platform's name and `case_color` together: its shape, in that colour.
+the lid's crease. Brought forward (A on it), it is as large as fits beside its card, in the middle of that room, and the
+right stick turns it while it is held. For any other platform, give its measures: `case = 128x182x14` (a box wider than
+tall too: `184x127x38`) and, if it has one, `case_color = #1e1e22`. A platform's name and `case_color` together: its shape,
+in that colour. `case_kind = box` draws it as a cardboard box, `case_kind = case` as a plastic case, over the shape's own.
 
 Placeholders in `arguments`, as WiiFlow's:
 
@@ -85,7 +104,7 @@ Placeholders in `arguments`, as WiiFlow's:
 | `{title}` | what the shelf calls it |
 | `{id}` | its code (`read = disc`), else nothing |
 | `{nro}` | the program, `sdmc:/...` |
-| `{menu}` | this menu, `sdmc:/switch/nx2-flow/nx2-flow.nro`: for a program that can be told where to go back to |
+| `{menu}` | this menu, `sdmc:/switch/nx2-flow/nx2-flow.nro` (on a Switch 1 `sdmc:/switch/nxflow.nro`): for a program that can be told where to go back to |
 | `{pc}` | for a game on a PC, the PC the menu read it from, `address:port` (`192.168.1.20:28380`); empty for any other game |
 
 For a game on a USB drive or a PC, `{path}` is its file under the plugin's `usb` or `pc`: `ums0:/3ds/Game.3ds`,
@@ -147,6 +166,15 @@ A plugin's game with a code uses the same folder as the rest: `/nx2-flow/covers/
 `/nx2-flow/covers/full/<code>.png` for the whole case. With `covers = wii`, Settings > Covers > Download missing covers fetches them from
 `art.gametdb.com/wii/coverfull/<region>/<code>.png` and `.../cover/...`; with `covers = 3ds`, from
 `art.gametdb.com/3ds/.../<code>.jpg`. A game with no cover shows its icon (above).
+
+Settings > Covers > Cover quality says how large they are asked for: low (GameTDB's `cover`, `coverfull`), medium (`coverM`,
+`coverfullM`) or high (`coverHQ`, `coverfullHQ`); a size a site doesn't have (the Wii's has no medium), the next smaller.
+Medium is the Switch 1's own (less memory), high the Switch 2's.
+
+With a SteamGridDB key (Settings > Covers > SteamGridDB key; steamgriddb.com, Preferences, API), a game's own background
+comes with its cover, for the layouts that show one behind the game: SteamGridDB's "hero" picture, found by the game's name,
+in `/nx2-flow/backgrounds/<title id or name>/` (or the layout's own `images` folder), as the companion puts them. A game with
+a cover and no background gets one at the next download. Settings > Covers > Backgrounds turns it off.
 
 A game's code is the one its file tells (`read = disc` or `3ds`), or one kept for it in `/nx2-flow/covers/ids.txt` as
 `plugin/<plugin>/<file> = <code>`: typed in its own settings (Covers, GameTDB code), or found by its name in GameTDB's list of

@@ -77,6 +77,8 @@ struct Plugin {
     std::string description, author, version, url;
     std::string nro;        // a path of the card
     std::string program;    // its program's own name (its NRO's), when it is there
+    std::vector<std::string> nro_choices; // (every path its nro= names, "a.nro | b.nro": where its program may be)
+    bool missing{};         // (its program is on the card at none of them: its view is passed over, and Views says so)
     std::vector<std::string> folders;     // (of the card)
     std::vector<std::string> usb_folders; // (of a USB drive, "/x": listed only by a view's reading, on its thread)
     std::vector<std::string> pc_folders;  // (of a PC, "/x": the same)
@@ -89,6 +91,7 @@ struct Plugin {
     float case_aspect{};    // (its cases' width as a share of their height; 0: the menu's own)
     float case_depth{};     // (their thickness as a share of their height; 0: as thick as the menu's own)
     std::uint32_t case_color{}; // (their plastic, 0xAABBGGRR as the canvas takes it; 0: the menu's own)
+    bool case_box{};            // (cardboard boxes, not cases: printed to their edges; case_kind = box, or the shape's own)
     std::string icon;       // banner, program or none
     std::string usb, pc;    // (how the program names a USB drive's root and a PC's; empty: it can't read them)
     bool direct{};          // (A starts a game at once, with no Start page)

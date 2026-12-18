@@ -52,6 +52,9 @@ Flow::HostInfo QueryHost() {
 bool HasNetwork() {
     return false;
 }
+bool Download(const std::string&, const std::string&, std::string&, const std::string&) {
+    return false;
+}
 bool Download(const std::string&, const std::string&, std::string&) {
     return false;
 }
@@ -778,6 +781,33 @@ int main(int argc, char** argv) {
     run.Shot("01-shelf");
     if (std::getenv("PREVIEW_VIEWS")) {
         ViewsManager(run); // (that part alone)
+        return 0;
+    }
+    if (std::getenv("PREVIEW_CASES")) {
+        // (that part alone: the views of PREVIEW_CASES's plugins, "Test <case>", a comma-separated list of cases (a card with
+        // plugins' games of other consoles), its game brought forward, then turned by the right stick, then let go)
+        std::vector<std::string> cases;
+        for (std::string list = std::getenv("PREVIEW_CASES"); !list.empty();) {
+            const std::size_t comma = list.find(',');
+            cases.push_back(list.substr(0, comma));
+            list = comma == std::string::npos ? std::string{} : list.substr(comma + 1);
+        }
+        for (const std::string& at : cases) {
+            run.Act(("view:Test " + at).c_str(), 200);
+            run.Shot(("cases-" + at + "-shelf").c_str());
+            run.Press(Key('a'), 90);
+            run.Shot(("cases-" + at + "-zoom").c_str());
+            Flow::Input turn;
+            turn.rsx = 0.8f;
+            turn.rsy = 0.4f;
+            for (int k = 0; k < 30; ++k) {
+                run.Press(turn, 1);
+            }
+            run.Shot(("cases-" + at + "-turned").c_str());
+            run.Press({}, 60);
+            run.Shot(("cases-" + at + "-let-go").c_str());
+            run.Press(Key('b'), 60);
+        }
         return 0;
     }
     if (std::getenv("PREVIEW_STYLES")) {

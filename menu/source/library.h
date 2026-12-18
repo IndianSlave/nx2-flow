@@ -28,7 +28,13 @@ inline constexpr const char* kPcGames = "/nx2-flow/pc";     // (the card's side 
 inline constexpr const char* kUsbGames = "/nx2-flow/usb";   // (the card's side of the games on a USB drive: Game::usb_image)
 inline constexpr const char* kCache = "/nx2-flow/cache";
 inline constexpr const char* kMenuCfg = "/nx2-flow/menu.cfg";
+// (the Switch 1's menu is nxflow, straight in /switch; the Switch 2's keeps its folder. Its data is /nx2-flow on both, and
+// the game loader stays in /switch/nx2-flow)
+#ifdef NX2FLOW_SWITCH1
+inline constexpr const char* kMenuNro = "/switch/nxflow.nro";
+#else
 inline constexpr const char* kMenuNro = "/switch/nx2-flow/nx2-flow.nro";
+#endif
 inline constexpr const char* kGameNro = "/switch/nx2-flow/nx2-game.nro";
 
 const std::string& CardRoot();

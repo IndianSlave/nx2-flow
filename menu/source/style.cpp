@@ -1503,7 +1503,17 @@ bool IsPicture(const std::string& name) {
 /// A game's own background: <folder>/<key>/ (one of its pictures at random) or <folder>/<key>.jpg/.png/.gif; key its title
 /// id, then its name. Empty when it has none.
 std::string GamePicture(const std::string& folder, const StyleSelected& sel) {
-    for (const std::string& key : {sel.id, sel.name}) {
+    // (its name as the card takes it too: what the menu and the companion write a background under)
+    std::string safe;
+    for (const char c : sel.name) {
+        if (static_cast<unsigned char>(c) >= 0x20 && std::strchr("\\/:*?\"<>|", c) == nullptr) {
+            safe += c;
+        }
+    }
+    while (!safe.empty() && (safe.back() == ' ' || safe.back() == '.')) {
+        safe.pop_back();
+    }
+    for (const std::string& key : {sel.id, sel.name, safe == sel.name ? std::string{} : safe}) {
         if (key.empty()) {
             continue;
         }

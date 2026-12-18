@@ -34,7 +34,22 @@ struct Options {
     std::string region{"auto"}; // GameTDB's region tried first (US, EN, JA, KO, FR, DE, ES, IT, NL, PT, RU, AU, ZH); auto: by the code
     bool front_only{};          // the front alone, never the whole wrap
     bool match_names{true};     // a game with no code: looked up by its name in GameTDB's list
+    // How large the pictures are asked for: 0 small (GameTDB's cover, coverfull), 1 medium (coverM, coverfullM), 2 large
+    // (coverHQ, coverfullHQ); a size the site doesn't have, the next smaller. A Switch 1 has less memory: medium there.
+#ifdef NX2FLOW_SWITCH1
+    int quality{1};
+#else
+    int quality{2};
+#endif
+    // A game's own background for the styles that show one (SteamGridDB's "hero" pictures, as the companion takes them),
+    // downloaded with its cover: only with a SteamGridDB key (steamgriddb.com, Preferences, API).
+    bool backgrounds{true};
+    std::string sgdb_key;
 };
+/// Quality's names, for Settings and menu.cfg.
+inline const char* QualityName(int q) { return q <= 0 ? "low" : q == 1 ? "medium" : "high"; }
+/// Where the styles look for a game's own background (each style's "images"); /nx2-flow/backgrounds when none is given.
+void SetBackgroundFolders(const std::vector<std::string>& folders);
 void SetOptions(const Options& options);
 const Options& GetOptions();
 /// GameTDB's regions, in the order Settings goes through them ("auto" first).

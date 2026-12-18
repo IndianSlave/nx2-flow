@@ -510,6 +510,7 @@ struct ShelfItem {
     float case_depth{}; // (its thickness as a share of its height, in proportion to case_depth_own; 0: this console's)
     float case_depth_own{};
     u32 case_color{}; // (its plastic; 0: this console's)
+    bool case_box{};  // (a cardboard box, not a case: printed to its edges, no rim, hinge or seams, its sides its colour)
 };
 
 /// A Wii or GameCube case: 135 mm by 191.
@@ -976,8 +977,15 @@ inline void DrawCase3D(Canvas& c, Font& font, const ShelfItem& item, const BoxPo
         v[0].v = v[1].v = 0.0f;
         v[2].v = v[3].v = 1.0f;
         BoxFace info;
-        info.kind = pose.plain ? 6 : face.kind;
+        info.kind = pose.plain || item.case_box ? 6 : face.kind;
         info.hinge = item.case_aspect <= 0.0f;
+        if (item.case_box && !pose.plain) {
+            // (a box: its corners barely rounded; its plain sides the box's colour, or the cover's when it has none)
+            info.radius = 0.006f;
+            if (face.kind >= 3) {
+                solid = item.case_color ? (face.kind == 5 ? plastic_dark : plastic) : card;
+            }
+        }
         info.w = face.kind == 2 || face.kind == 3 ? pose.depth : pose.aspect;
         info.h = face.kind >= 4 ? pose.depth : 1.0f;
         info.u0 = u0;

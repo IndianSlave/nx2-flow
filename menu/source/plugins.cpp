@@ -29,16 +29,20 @@ struct CaseShape {
     const char* names; // (its names, space apart, in lower case and with no spaces, hyphens or underscores of their own)
     float w, h, d;     // (mm)
     std::uint8_t r, g, b; // (its plastic; 0, 0, 0: the menu's own)
+    bool box{};        // (a cardboard box: the print to its edges, no plastic round it)
 };
 constexpr CaseShape kCaseShapes[] = {
-    {"switch ns nx", 104, 170, 10, 0, 0, 0}, // (the menu's own)
-    {"switch2 ns2", 104, 170, 10, 196, 46, 52}, // (the same shape, in its red)
-    {"3ds n3ds 2ds", 122, 135, 12, 236, 236, 238},
-    {"ds nds", 122, 135, 15, 34, 34, 38},
+    // (measured cases and boxes, as collectors' protector makers and case sellers give them, and GameTDB's art in proportion)
+    {"switch ns nx", 105, 170, 11, 0, 0, 0}, // (the menu's own: its clear plastic)
+    {"switch2 ns2", 105, 170, 11, 196, 46, 52}, // (the same case, in red)
+    {"3ds n3ds 2ds", 136, 124, 12, 236, 236, 238}, // (wider than tall, as GameTDB's art is)
+    {"ds nds", 136, 124, 15, 34, 34, 38},
     {"wii", 135, 190, 14, 236, 236, 238},
     {"wiiu", 135, 190, 14, 38, 110, 190},
     {"gamecube gc ngc", 135, 190, 14, 30, 30, 34},
+    {"gamecubejp gcjp", 107, 149, 17, 30, 30, 34}, // (Japan's: smaller)
     {"ps1 psx playstation playstation1 cd jewel", 142, 125, 10, 64, 66, 72}, // (a jewel case: clear, over a black tray)
+    {"ps1pal psxpal", 142, 127, 18, 30, 30, 34}, // (Europe's: thicker, black)
     {"ps2 playstation2", 135, 190, 14, 26, 26, 30},
     {"ps3 playstation3", 135, 171, 14, 204, 208, 214},
     {"ps4 playstation4", 135, 171, 13, 30, 82, 172},
@@ -49,24 +53,35 @@ constexpr CaseShape kCaseShapes[] = {
     {"xbox360 x360", 135, 190, 14, 122, 190, 64},
     {"xboxone xone xboxseries xboxseriesx xboxseriess series", 135, 171, 12, 20, 128, 60},
     {"dvd", 135, 190, 14, 26, 26, 30},
-    {"bluray bd", 135, 171.5f, 13, 36, 90, 180},
+    {"bluray bd", 135, 171.5f, 12, 36, 90, 180},
     {"square", 140, 140, 10, 0, 0, 0},
-    // (cardboard boxes, about as big as they were sold in: drawn as a case with no hinge, its sides in the box's colour)
-    {"gameboy gb gbc gameboycolor gba gameboyadvance", 121, 121, 25, 200, 200, 204},
-    {"nes famicom fc", 127, 184, 32, 58, 58, 62},
-    {"snes superfamicom sfc superfc", 184, 127, 38, 210, 210, 214}, // (wider than tall)
-    {"n64 nintendo64", 184, 127, 38, 40, 40, 44},
-    {"genesis megadrive md", 140, 197, 25, 26, 26, 30}, // (a plastic clamshell)
-    {"dreamcast dc saturn", 142, 125, 10, 64, 66, 72}, // (a CD jewel case, as the PlayStation's)
+    {"dreamcast dc", 142, 125, 10, 64, 66, 72}, // (a CD jewel case, as the PlayStation's)
+    {"dreamcastpal dcpal", 143, 126, 21, 30, 30, 34},
+    {"saturnjp", 142, 125, 13, 64, 66, 72},
+    {"saturn segacd megacd", 145, 207, 22, 30, 30, 34}, // (America's long case)
+    {"genesis megadrive md", 128, 198, 27, 26, 26, 30}, // (a plastic clamshell)
+    // (cardboard boxes, as big as they were sold in: printed to their edges, no plastic round them)
+    {"gameboy gb gbc gameboycolor gba gameboyadvance", 127, 127, 25, 0, 0, 0, true},
+    {"gbcjp gameboycolorjp", 98, 126, 21, 0, 0, 0, true},
+    {"gbajp gameboyadvancejp", 135, 84, 21, 0, 0, 0, true},
+    {"nes", 127, 179, 24, 0, 0, 0, true},
+    {"famicom fc", 142, 98, 22, 0, 0, 0, true},
+    {"snes", 180, 127, 31, 0, 0, 0, true}, // (wider than tall)
+    {"superfamicom sfc superfc", 107, 190, 31, 0, 0, 0, true}, // (Japan's: taller than wide)
+    {"n64 nintendo64", 178, 125, 30, 0, 0, 0, true},
+    {"n64jp nintendo64jp", 137, 191, 30, 0, 0, 0, true},
+    {"atari2600 atari 2600 vcs", 141, 192, 27, 0, 0, 0, true},
+    {"wonderswan ws wsc", 89, 111, 21, 0, 0, 0, true},
 };
 // (the menu's own case: what its thickness on the shelf is drawn as, in its real measures)
-constexpr float kOwnCaseDepth = 10.0f / 170.0f;
+constexpr float kOwnCaseDepth = 11.0f / 170.0f;
 
 /// A plugin's case= made into its shape: its width and thickness as shares of its height, and its colour (0: the menu's own).
 /// Nothing for the menu's own case, or a value it doesn't understand.
-void CaseOf(const std::string& said, float& aspect, float& depth, std::uint32_t& color) {
+void CaseOf(const std::string& said, float& aspect, float& depth, std::uint32_t& color, bool& box) {
     aspect = depth = 0;
     color = 0;
+    box = false;
     std::string name;
     for (const char c : said) {
         if (c != ' ' && c != '-' && c != '_') {
@@ -81,7 +96,7 @@ void CaseOf(const std::string& said, float& aspect, float& depth, std::uint32_t&
         if (names.find(" " + name + " ") == std::string::npos) {
             continue;
         }
-        if (s.w == 104 && s.h == 170) {
+        if (s.w == 105 && s.h == 170) {
             aspect = 0; // (the menu's own shape, as it draws it: its colour alone)
         } else {
             aspect = s.w / s.h;
@@ -90,6 +105,7 @@ void CaseOf(const std::string& said, float& aspect, float& depth, std::uint32_t&
         if (s.r || s.g || s.b) {
             color = 0xFF000000u | static_cast<std::uint32_t>(s.b) << 16 | static_cast<std::uint32_t>(s.g) << 8 | s.r;
         }
+        box = s.box;
         return;
     }
     // (its own measures: 135x190x14, in mm; or 135x190, as thick as a DVD's; or the old width as a share of the height, 0.7)
@@ -339,6 +355,10 @@ std::vector<Plugin> Load() {
         // (its program; several, "a.nro | b.nro": the first that is on the card, as one program is named on each console)
         for (const std::string& nro : Split(value("nro"), '|')) {
             const std::string at = CardPath(Trim(nro));
+            if (at.empty()) {
+                continue;
+            }
+            p.nro_choices.push_back(at);
             if (p.nro.empty() || (!Flow::Exists(p.nro) && Flow::Exists(at))) {
                 p.nro = at;
             }
@@ -399,9 +419,13 @@ std::vector<Plugin> Load() {
         {
             std::string shape = Lower(value("case"));
             if (shape.empty()) {
-                shape = p.covers == "wii" ? "wii" : p.covers == "3ds" ? "3ds" : "";
+                shape = p.covers; // (GameTDB's site is the console's name: wii, 3ds, ds, wiiu, ps3...; one it isn't, the menu's own)
             }
-            CaseOf(shape, p.case_aspect, p.case_depth, p.case_color);
+            CaseOf(shape, p.case_aspect, p.case_depth, p.case_color, p.case_box);
+            // (a box or a case, over the shape's own: case_kind = box | case)
+            if (const std::string kind = Lower(value("case_kind")); kind == "box" || kind == "case") {
+                p.case_box = kind == "box";
+            }
             // (its plastic's colour, over the shape's own: #RRGGBB)
             if (const std::string color = value("case_color"); color.size() == 7 && color[0] == '#') {
                 const unsigned long rgb = std::strtoul(color.c_str() + 1, nullptr, 16);
@@ -518,8 +542,10 @@ std::vector<Plugin> Load() {
         p.options_arguments = value("options_arguments");
         if (p.nro.empty()) {
             p.error = "Its plugin file names no program (nro=)";
+            p.missing = true;
         } else if (!Flow::Exists(p.nro)) {
             p.error = "Its program isn't on the SD card: " + p.nro;
+            p.missing = true;
         } else {
             Flow::Game program;
             if (Flow::NroFacts(p.nro, program)) {

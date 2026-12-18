@@ -113,7 +113,7 @@ The surest host for a game is the same game. A user's table of what each host ha
 /switch/nx2-flow/nx2-game.nro      the game loader
 ```
 
-Your games go in `/nx2-flow/games/`. `docs/layout.md` says where everything else is.
+On a Switch 1, the menu is `/switch/nxflow.nro` (straight in `/switch/`); the game loader stays in `/switch/nx2-flow/`. Your games go in `/nx2-flow/games/`. `docs/layout.md` says where everything else is.
 
 ### Step 4: dump your own games with KaiDump
 

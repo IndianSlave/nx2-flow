@@ -1223,7 +1223,8 @@ std::vector<Game> ScanHomebrewIn(const std::string& in, int depth) {
             return;
         }
         // (the game loader, which needs a game to be given it, and this menu)
-        if (path == kGameNro || path == kMenuNro || Lower(name) == "nx2-game.nro") {
+        if (path == kGameNro || path == kMenuNro || Lower(name) == "nx2-game.nro" || Lower(name) == "nx2-flow.nro" ||
+            Lower(name) == "nxflow.nro") {
             return;
         }
         Game g;

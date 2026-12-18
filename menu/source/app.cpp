@@ -410,7 +410,8 @@ enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
 enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
-                  kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetRowCount };
+                  kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetCoverQuality, kSetCoverBackgrounds, kSetSgdbKey,
+                  kSetRowCount };
 constexpr int kSetSourceRow = 100; // (a row of USB drive and PC: kSetSourceRow + its SourceRow)
 constexpr int kSetViewRow = 1000;  // (a row of Views: kSetViewRow + its row in ViewsRows)
 // The settings' categories, and where each row is
@@ -452,6 +453,9 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatCovers,   // kSetCoverMatch
     kSetCatCovers,   // kSetCoverRegion
     kSetCatCovers,   // kSetCoverKind
+    kSetCatCovers,   // kSetCoverQuality
+    kSetCatCovers,   // kSetCoverBackgrounds
+    kSetCatCovers,   // kSetSgdbKey
 };
 
 // The buttons a combination that opens the game loader's overlay may have: the names menu.cfg's overlay_keys uses (and the
@@ -774,6 +778,10 @@ void App::LoadSettings() {
         co.region = Value(cfg, "cover_region").empty() ? std::string{"auto"} : Value(cfg, "cover_region");
         co.front_only = Value(cfg, "cover_kind") == "front";
         co.match_names = Value(cfg, "cover_match") != "off";
+        const std::string q = Value(cfg, "cover_quality");
+        co.quality = q == "low" ? 0 : q == "medium" ? 1 : q == "high" ? 2 : co.quality;
+        co.backgrounds = Value(cfg, "backgrounds") != "off";
+        co.sgdb_key = Value(cfg, "sgdb_key");
         Covers::SetOptions(co);
     }
     source_usb = Value(cfg, "source") == "usb";
@@ -864,6 +872,13 @@ void App::SaveSettings() {
     cfg["cover_region"] = Covers::GetOptions().region;
     cfg["cover_kind"] = Covers::GetOptions().front_only ? "front" : "full";
     cfg["cover_match"] = Covers::GetOptions().match_names ? "on" : "off";
+    cfg["cover_quality"] = Covers::QualityName(Covers::GetOptions().quality);
+    cfg["backgrounds"] = Covers::GetOptions().backgrounds ? "on" : "off";
+    if (!Covers::GetOptions().sgdb_key.empty()) {
+        cfg["sgdb_key"] = Covers::GetOptions().sgdb_key;
+    } else {
+        cfg.erase("sgdb_key");
+    }
     cfg["cases"] = cases ? "on" : "off";
     cfg["theme"] = light ? "light" : "dark";
     // The receiver's four numbers are always written, so that whoever opens the file finds them.
@@ -1214,6 +1229,15 @@ void App::Rescan() {
         LoadViews();
     }
     AddPluginViews();
+    if (!views.empty() && !ViewMissing(views[view]).empty()) {
+        // (the view it was left in is a plugin's whose program is gone: the first that can be shown, instead)
+        for (std::size_t k = 0; k < views.size(); ++k) {
+            if (!views[k].hidden && ViewMissing(views[k]).empty()) {
+                view = static_cast<int>(k);
+                break;
+            }
+        }
+    }
     // (the first time: the view the menu opens in takes its own layout, as when it is switched to; later, the one in use stays)
     FitStyle(!view_fitted);
     view_fitted = true;
@@ -2171,7 +2195,7 @@ void App::BuildView(const std::string& keep) {
             StartViewScan(7);
         }
         const std::vector<Game>& pool = own ? view_games : library;
-        const auto shown = [&](const Game& g) {
+        const auto listed = [&](const Game& g) {
             if (v.source == "games") {
                 return g.IsGame();
             }
@@ -2197,6 +2221,17 @@ void App::BuildView(const std::string& keep) {
                 return std::find(v.picks.begin(), v.picks.end(), g.path) != v.picks.end();
             }
             return g.form != Game::Form::Installed; // (all: what is on the card. The installed titles have their own view)
+        };
+        // (a plugin's game whose program isn't on the card: in no view, as it couldn't be started; Settings > Views says what is
+        // missing)
+        const auto shown = [&](const Game& g) {
+            if (g.form == Game::Form::Plugin) {
+                const Plugins::Plugin* p = Plugins::Find(plugins, g.plugin);
+                if (p && p->missing) {
+                    return false;
+                }
+            }
+            return listed(g);
         };
         // (folders, where the style shows them: what is in one isn't at the top)
         // (folders only in a grid style that says it shows them)
@@ -2262,11 +2297,11 @@ void App::StepView(int dir) {
     int next = view;
     for (int k = 0; k < n; ++k) {
         next = ((next + dir) % n + n) % n;
-        if (!views[next].hidden) {
-            break; // (a hidden one is passed over)
+        if (!views[next].hidden && ViewMissing(views[next]).empty()) {
+            break; // (a hidden one is passed over; a plugin's whose program isn't on the card too)
         }
     }
-    if (next == view || views[next].hidden) {
+    if (next == view || views[next].hidden || !ViewMissing(views[next]).empty()) {
         return;
     }
     view = next;
@@ -2478,6 +2513,11 @@ Request App::UpdateInner(const Input& in, float dt) {
         const bool forward = (mode == Mode::Zoom && !zoom_out) || (mode == Mode::Sheet && sheet_back == Mode::Zoom);
         zoom = mode == Mode::Zoom || forward ? zoom + ((forward ? 1.0f : 0.0f) - zoom) * std::min(1.0f, dt * 8.0f) : 0.0f;
         zoom_flip += ((zoom_flipped ? 1.0f : 0.0f) - zoom_flip) * std::min(1.0f, dt * 7.0f);
+        // (the right stick turns it while it is held, as far as the stick is pushed; let go, it turns back)
+        const bool spin = TurnsByStick();
+        const float ease = std::min(1.0f, dt * 10.0f);
+        zoom_spin_yaw += ((spin ? in.rsx * 1.35f : 0.0f) - zoom_spin_yaw) * ease;
+        zoom_spin_pitch += ((spin ? -in.rsy * 0.55f : 0.0f) - zoom_spin_pitch) * ease;
         if (mode == Mode::Zoom && zoom_out && zoom < 0.03f) {
             mode = Mode::Shelf;
             zoom = 0.0f;
@@ -5974,6 +6014,7 @@ void App::ChangeSheet(int row, int dir, bool press) {
     case kSheetCoverForce:
         if (press) {
             if (Game* g = Selected()) {
+                Covers::SetBackgroundFolders(BackgroundFolders());
                 if (!Covers::StartDownload({*g}, row == kSheetCoverForce)) {
                     const std::string said = Covers::Status();
                     Notice(said, said.rfind("Every game", 0) != 0);
@@ -6920,6 +6961,20 @@ std::vector<App::Row> App::SettingsRows() {
                         "Whole case: the back, the spine and the front, which a case on the shelf turns to; the front alone when GameTDB "
                         "has no more. Front only: never the whole case.",
                         true});
+        const char* const quality_names[] = {"Low", "Medium", "High"};
+        rows.push_back({"Cover quality", quality_names[std::clamp(co.quality, 0, 2)],
+                        "How large the pictures are downloaded: low (GameTDB's small ones), medium or high (its largest), and the "
+                        "backgrounds the same way. A size GameTDB doesn't have, the next smaller. Larger pictures take more of the "
+                        "console's memory: medium is the Switch 1's own, high the Switch 2's. Downloading all again brings them in it.",
+                        true});
+        rows.push_back({"Backgrounds", !co.backgrounds ? std::string{"Off"} : co.sgdb_key.empty() ? std::string{"On (needs a key)"} : std::string{"On"},
+                        "With a game's cover, its own background for the layouts that show one behind it (SteamGridDB's, by the "
+                        "game's name, into /nx2-flow/backgrounds). GameTDB has none: it needs a SteamGridDB key, the row below.",
+                        true});
+        rows.push_back({"SteamGridDB key", co.sgdb_key.empty() ? std::string{"None"} : "Set (" + co.sgdb_key.substr(0, 4) + "...)",
+                        "Your own key for SteamGridDB, where the backgrounds come from: steamgriddb.com, Preferences, API. Kept in "
+                        "/nx2-flow/menu.cfg. A to type it; empty takes it out.",
+                        false});
     }
     // (pushed in SettingRow's order: each its id and its category; Games from and USB drive and PC give way to the rows of
     // the sources, in their own category)
@@ -7063,6 +7118,7 @@ void App::ChangeSetting(int row, int dir, bool press) {
                     all.push_back(g);
                 }
             }
+            Covers::SetBackgroundFolders(BackgroundFolders());
             if (!Covers::StartDownload(all, row == kSetCoverForce)) {
                 const std::string said = Covers::Status();
                 Notice(said, said.rfind("Every game", 0) != 0);
@@ -7088,6 +7144,38 @@ void App::ChangeSetting(int row, int dir, bool press) {
         settings_changed = true;
         return;
     }
+    case kSetCoverQuality: {
+        Covers::Options co = Covers::GetOptions();
+        co.quality = (std::clamp(co.quality, 0, 2) + (dir < 0 ? 2 : 1)) % 3; // (A and right: up, and round; left: down)
+        Covers::SetOptions(co);
+        Covers::Reset(); // (the covers decoded again, at the size this quality keeps)
+        settings_changed = true;
+        return;
+    }
+    case kSetCoverBackgrounds: {
+        Covers::Options co = Covers::GetOptions();
+        co.backgrounds = !co.backgrounds;
+        Covers::SetOptions(co);
+        settings_changed = true;
+        return;
+    }
+    case kSetSgdbKey:
+        if (press) {
+            Covers::Options co = Covers::GetOptions();
+            std::string typed;
+            if (Platform::AskText("SteamGridDB API key", co.sgdb_key, typed)) {
+                std::string key;
+                for (const char c : typed) {
+                    if (std::isalnum(static_cast<unsigned char>(c))) {
+                        key += c;
+                    }
+                }
+                co.sgdb_key = key;
+                Covers::SetOptions(co);
+                settings_changed = true;
+            }
+        }
+        return;
     case kSetTransfer:
         if (press) {
             OpenTransfer();
@@ -8415,6 +8503,7 @@ ShelfItem App::ItemFor(Game& game, int& budget, std::vector<std::shared_ptr<cons
             item.case_depth = p->case_depth;
             item.case_depth_own = Plugins::OwnCaseDepth();
             item.case_color = p->case_color;
+            item.case_box = p->case_box;
         }
     }
     LoadIcon(game, budget);
@@ -8558,8 +8647,9 @@ void App::DrawLaunchBanner(Canvas& c, int x0, int y0, int x1, int y1, float alph
         }
         return;
     }
-    // (no GPU: a frame drawn by the CPU now and then, every fourth; a 3DS game's, drawn on its own thread, taken every other)
-    const int every = soft ? 2 : 4;
+    // (no GPU: a frame drawn by the CPU now and then, every fourth; a 3DS game's, drawn by threads of its own on the other
+    // cores, taken at each of its 60 a second, as Toronja Loader shows it)
+    const int every = soft ? 1 : 4;
     if (launch_banner_soft.Empty() || frame / every != launch_banner_soft_frame) {
         launch_banner_soft_frame = frame / every;
         b->DrawFrame(frame, launch_banner_soft.px, launch_banner_soft.w, launch_banner_soft.h);
@@ -9008,6 +9098,32 @@ void App::OpenZoom() {
     mode = Mode::Zoom;
 }
 
+std::vector<std::string> App::BackgroundFolders() const {
+    // (each style's "images", for its launch screen and its layers: absolute, or in the style's own folder)
+    std::vector<std::string> out{"/nx2-flow/backgrounds"};
+    const auto folder_of = [](const Style& st, const std::string& images) {
+        return images[0] == '/' ? images : st.folder + "/" + images;
+    };
+    const auto add = [&](const Style& st, const std::string& images) {
+        if (!images.empty() && std::find(out.begin(), out.end(), folder_of(st, images)) == out.end()) {
+            out.push_back(folder_of(st, images));
+        }
+    };
+    for (const Style& st : styles) {
+        add(st, st.launch.images);
+        for (const StyleLayer& l : st.background) {
+            add(st, l.images);
+        }
+    }
+    // (the one in use first: what is downloaded goes there)
+    if (!styles.empty() && style >= 0 && style < static_cast<int>(styles.size()) && !styles[style].launch.images.empty()) {
+        const std::string mine = folder_of(styles[style], styles[style].launch.images);
+        out.erase(std::find(out.begin(), out.end(), mine));
+        out.insert(out.begin(), mine);
+    }
+    return out;
+}
+
 Request App::UpdateZoom(const Input& in) {
     Game* game = Selected();
     if (!game) {
@@ -9118,15 +9234,24 @@ void App::DrawZoom(Canvas& c) {
         x0 = W / 2.0f - ch * kCaseAspect / 2, x1 = W / 2.0f + ch * kCaseAspect / 2, y0 = cy - ch / 2, y1 = cy + ch / 2;
     }
     const float big = std::min(H * 0.72f, 540.0f);
-    BoxPose pose;
-    pose.cx = (x0 + x1) / 2 + (W * 0.30f - (x0 + x1) / 2) * t;
-    pose.cy = (y0 + y1) / 2 + (H * 0.47f - (y0 + y1) / 2) * t;
-    pose.h = (y1 - y0) + (big - (y1 - y0)) * t;
-    pose.yaw = 0.16f * std::sin(time * 0.8f) * t - 3.14159265f * zoom_flip;
-    pose.pitch = 0.035f * std::sin(time * 0.6f) * t;
     int budget = 1;
     std::vector<std::shared_ptr<const Covers::Art>> held;
     const ShelfItem item = ItemFor(*game, budget, held);
+    // (its own shape, another console's case or box as it really is: as large as fits left of the card, in the middle of that
+    // room, up and across. From its place on the shelf, where it stood as wide as this console's, on the same floor)
+    const float aspect = item.case_aspect > 0.0f ? item.case_aspect : kCaseAspect;
+    const float card_left = W * 0.30f + big * kCaseAspect / 2 + 34; // (the card's edge: where it is for this console's case)
+    const float room_l = 60.0f, room_r = card_left - 44.0f;
+    const float big_h = std::min(big, (room_r - room_l) / aspect);
+    const float h0 = (y1 - y0) * kCaseAspect / aspect, cy0 = y1 - h0 / 2;
+    BoxPose pose;
+    pose.aspect = aspect;
+    pose.cx = (x0 + x1) / 2 + ((room_l + room_r) / 2 - (x0 + x1) / 2) * t;
+    pose.cy = cy0 + (H * 0.47f - cy0) * t;
+    pose.h = h0 + (big_h - h0) * t;
+    pose.yaw = 0.16f * std::sin(time * 0.8f) * t * (1.0f - std::min(1.0f, std::abs(zoom_spin_yaw) * 2.0f)) - 3.14159265f * zoom_flip +
+               zoom_spin_yaw;
+    pose.pitch = 0.035f * std::sin(time * 0.6f) * t + zoom_spin_pitch;
     {
         // (by the GPU when there is one, after the dimming; else on the canvas)
         const Canvas* gpu_canvas = g_gpu_canvas;
@@ -9137,7 +9262,7 @@ void App::DrawZoom(Canvas& c) {
             DrawCase3D(c, font, item, pose, kColShelfTop, true);
         } else {
             const float turn = std::abs(std::cos(3.14159265f * zoom_flip));
-            const float fw = pose.h * kCaseAspect * std::max(0.02f, turn);
+            const float fw = pose.h * aspect * std::max(0.02f, turn);
             const bool back = zoom_flip > 0.5f;
             Quad q;
             q.x0 = pose.cx - fw / 2, q.x1 = pose.cx + fw / 2;
@@ -9153,7 +9278,7 @@ void App::DrawZoom(Canvas& c) {
         }
         g_gpu_canvas = gpu_canvas;
     }
-    const float half_w = pose.h * kCaseAspect / 2;
+    const float half_w = pose.h * aspect / 2;
     if (own) {
         hits.push_back({pose.cx - half_w, pose.cy - pose.h / 2, pose.cx + half_w, pose.cy + pose.h / 2, -1, -1, "zoom_flip"});
     }
@@ -9345,7 +9470,9 @@ void App::ActOnViewRow(int k, const Input& in) {
             OpenViewEdit(k);
             return;
         }
-        if (in.y) {
+        if (in.y && !ViewMissing(v).empty()) {
+            Notice(ViewMissing(v), true); // (its program isn't there: its games couldn't be started)
+        } else if (in.y) {
             // (shown now, as before the manager: the view in use)
             view = k;
             open_group.clear();
@@ -9416,18 +9543,40 @@ void App::ActOnViewRow(int k, const Input& in) {
     }
 }
 
+std::string App::ViewMissing(const ViewDef& v) const {
+    if (v.source.rfind("plugin:", 0) != 0) {
+        return {};
+    }
+    const Plugins::Plugin* p = Plugins::Find(plugins, v.source.substr(7));
+    if (!p || !p->missing) {
+        return {};
+    }
+    if (p->nro_choices.empty()) {
+        return "Its plugin (" + std::string{Plugins::kFolder} + "/" + p->id + ".ini) names no program (nro=).";
+    }
+    std::string where;
+    for (std::size_t k = 0; k < p->nro_choices.size(); ++k) {
+        const std::string& at = p->nro_choices[k];
+        const std::size_t slash = at.rfind('/');
+        where += (k == 0 ? "" : k + 1 == p->nro_choices.size() ? " or " : ", ") + at.substr(slash + 1) + " at sdmc:" + at;
+    }
+    return "Its program isn't on the SD card: put " + where + ". Until then, L and R pass this view over.";
+}
+
 std::vector<App::Row> App::ViewsRows() {
     std::vector<Row> rows;
     for (std::size_t k = 0; k < views.size(); ++k) {
         Row r;
         const ViewDef& v = views[k];
         r.label = v.name;
+        const std::string missing = ViewMissing(v);
         r.value = SourceName(v.source, plugins) + (v.from.empty() ? "" : ", " + Count(v.from.size(), "folder", "folders")) +
-                  (v.hidden ? " (hidden)" : "");
+                  (v.hidden ? " (hidden)" : !missing.empty() ? " (program missing)" : "");
         r.arrows = true;
         r.check = static_cast<int>(k) == view;
         const std::string style_name = ViewStyleName(v, false);
-        r.help = "A: its page (what it shows, its folders, its layout: " + style_name + "). Y: shown now.";
+        r.help = (missing.empty() ? std::string{} : missing + " ") + "A: its page (what it shows, its folders, its layout: " +
+                 style_name + "). Y: shown now.";
         rows.push_back(std::move(r));
     }
     rows.push_back({"New view", "A", "A view of its own: what it shows, from folders of its own (the SD card, a USB drive, a PC), in its own layout."});
@@ -11293,7 +11442,7 @@ void App::BuildCardView(const std::vector<Game>& pool, const std::string& root) 
     std::vector<Game> folders, programs;
     for (const std::string& d : ListFolders(here)) {
         const std::string full = here + "/" + d;
-        if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro) {
+        if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro || full + "/nx2-game.nro" == kGameNro) {
             continue; // (hidden, or a program's own folder: that program; this menu's, not listed)
         }
         Game group;
@@ -11641,7 +11790,7 @@ Request App::UpdateNro(const Input& in) {
         const std::function<void(const std::string&, int)> walk = [&](const std::string& dir, int level) {
             for (const std::string& d : ListFolders(dir)) {
                 const std::string full = dir + "/" + d;
-                if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro ||
+                if (d.empty() || d[0] == '.' || AppFolder(full) || full + "/nx2-flow.nro" == kMenuNro || full + "/nx2-game.nro" == kGameNro ||
                     (folder && (full == item || full.rfind(item + "/", 0) == 0))) {
                     continue;
                 }

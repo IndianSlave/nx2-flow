@@ -197,7 +197,7 @@ bool Open(Line& line, const std::string& host, bool tls, std::string& error) {
 
 /// One GET. 1: the body is in the file; 0: the site says no (404 and the like); -1: an error.
 /// `moved` is where the site sends us instead, when it does.
-int Get(const std::string& url, const std::string& to_file, std::string& moved, std::string& error) {
+int Get(const std::string& url, const std::string& to_file, std::string& moved, std::string& error, const std::string& headers = {}) {
     const bool tls = url.rfind("https://", 0) == 0;
     const std::size_t start = url.find("://");
     if (start == std::string::npos) {
@@ -210,7 +210,8 @@ int Get(const std::string& url, const std::string& to_file, std::string& moved, 
     if (!Open(line, host, tls, error)) {
         return -1;
     }
-    const std::string request = "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: covers/1.0\r\nConnection: close\r\n\r\n";
+    const std::string request =
+        "GET " + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: covers/1.0\r\n" + headers + "Connection: close\r\n\r\n";
     if (!line.Send(request.data(), request.size())) {
         error = "failed to send HTTP request";
         line.Close();
@@ -278,8 +279,8 @@ int Get(const std::string& url, const std::string& to_file, std::string& moved, 
     line.Close();
     if (out) {
         std::fclose(out);
-        // (a picture is thousands of bytes: less is a page that says there is none)
-        if (result == 1 && body > 2000) {
+        // (a picture is thousands of bytes: less is a page that says there is none; an answer to a question can be short)
+        if (result == 1 && (body > 2000 || (!headers.empty() && body > 0))) {
             std::remove(to_file.c_str());
             std::rename((to_file + ".part").c_str(), to_file.c_str());
         } else {
@@ -345,6 +346,28 @@ bool Download(const std::string& url, const std::string& to_file, std::string& e
             return true;
         }
         if (moved.empty() || moved.find("://") == std::string::npos) {
+            return false;
+        }
+        at = moved;
+    }
+    return false;
+}
+
+bool Download(const std::string& url, const std::string& to_file, std::string& error, const std::string& headers) {
+    if (!Sockets()) {
+        error = "no network";
+        return false;
+    }
+    std::string at = url;
+    for (int hop = 0; hop < 4; ++hop) {
+        std::string moved;
+        if (Get(at, to_file, moved, error, headers) == 1) {
+            return true;
+        }
+        // (sent on only to the same site, over a secure connection: what goes with it, a key, is that site's alone)
+        const std::size_t end = at.find('/', 8);
+        const std::string site = at.substr(0, end == std::string::npos ? at.size() : end) + "/";
+        if (moved.rfind(site, 0) != 0 || site.rfind("https://", 0) != 0) {
             return false;
         }
         at = moved;
@@ -1074,6 +1097,20 @@ int main(int argc, char** argv) {
         u64 drop = 0;
         mouse.Update(pad, dt, in, drop);
         app->SetPointerNote(mouse.note);
+        constexpr u64 kStickR = HidNpadButton_StickRUp | HidNpadButton_StickRDown | HidNpadButton_StickRLeft | HidNpadButton_StickRRight;
+        if (!(drop & kStickR)) {
+            // (the right stick's position: a game brought forward turns with it, and back as it is let go)
+            const HidAnalogStickState rs = padGetStickPos(&pad, 1);
+            const auto axis = [](s32 v) {
+                const float f = std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
+                return std::abs(f) < 0.12f ? 0.0f : (f - std::copysign(0.12f, f)) / 0.88f;
+            };
+            in.rsx = axis(rs.x);
+            in.rsy = axis(rs.y);
+        }
+        if (app->TurnsByStick()) {
+            drop |= kStickR; // (it turns the case there: it doesn't move the cursor)
+        }
         const u64 dir_pressed = pressed & ~drop, dir_held = held & ~drop;
         in.up = up.Step(dir_pressed & HidNpadButton_AnyUp, dir_held & HidNpadButton_AnyUp, dt);
         in.down = down.Step(dir_pressed & HidNpadButton_AnyDown, dir_held & HidNpadButton_AnyDown, dt);
