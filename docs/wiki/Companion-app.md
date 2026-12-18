@@ -10,23 +10,21 @@
 | **Linux** | [**AppImage**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-linux-x86_64.AppImage) | Make it executable (`chmod +x`), then double-click it. |
 | **Linux**, as a folder | [**.tar.gz**](https://github.com/Olmectron/nx2-flow-companion/releases/latest/download/nx2-flow-companion-linux-x86_64.tar.gz) | Unpack it and run `nx2-flow-companion`. |
 
-> [!CAUTION]
-> **To try: [0.6.0, a pre-release](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.6.0), with
-> [Serve games](#serve-games-060-pre-release-highly-experimental)**: the games stay on this computer and are played on the
-> console over the local network. **Highly experimental, at your own risk.** It needs nx2-flow 0.7.0 and the nx2 fork's
-> kaiHEN files that come with it: see [Games from a PC](Games-from-a-PC.md).
+> [!TIP]
+> **For nx2-flow 0.9.0: [0.8.0, a pre-release](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.8.0)**, with the [layout editor](#layout-editor-080-pre-release) and
+> covers for plugins' games. The links above are the latest stable version, 0.7.0.
 
 **0.7.0** adds the [Mods](#mods) page, serves NSP, XCI and NUP files as they are for nx2-flow 0.8.0's game loader (no fork of kaiHEN
 needed for those), and fixes what kept it from starting on some Windows (*VCRUNTIME140.dll was not found*).
 
-0.6.0 also has what [0.5.0](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.5.0) brought:
+0.6.0 brought [Serve games](#serve-games-060-pre-release-highly-experimental) (**highly experimental, at your own risk**) and what [0.5.0](https://github.com/Olmectron/nx2-flow-companion/releases/tag/v0.5.0) brought:
 [Send a game](#send-a-game-050-pre-release), files in parts for a FAT32 card, the card's type found by itself, and
 `prod.keys` sent to the console.
 
 The companion is a program for your computer (Windows, macOS, Linux) that gets the SD card ready for nx2-flow: the games'
 pictures, styles, views and settings, and games unpacked for LayeredFS. It works with the card in a reader or over the local
 network; the console needs no internet connection. Its source is at
-[nx2-flow-companion](https://github.com/Olmectron/nx2-flow-companion). This page is about version 0.4.1, and 0.5.0 to 0.7.0
+[nx2-flow-companion](https://github.com/Olmectron/nx2-flow-companion). This page is about version 0.4.1, and 0.5.0 to 0.8.0
 where it says so.
 
 ![The styles page](images/companion-styles.png)
@@ -37,7 +35,7 @@ where it says so.
 | [Games](#games) | Lists your games and the pictures each one has. |
 | [Mods](#mods) | Puts a game's mods and patches on the card, turns them on and off (0.7.0). |
 | [Download art](#download-art-steamgriddb) | Gets pictures from SteamGridDB. |
-| [Styles](#styles) | Turns styles on and off, installs, shares and downloads them. |
+| [Styles](#styles) | Turns styles on and off, installs, shares and downloads them, and edits them (0.8.0). |
 | [Views](#views-and-folders) | Edits the menu's views and folders, and the folders' pictures. |
 | [Menu settings](#menu-settings) | Edits the menu's settings. |
 | [Transfers](#transfers) | What is being sent, with its progress. |
@@ -118,13 +116,16 @@ icon over the one sent when it reads that file again.
 You need your own SteamGridDB API key (free: steamgriddb.com > Preferences > API). Put it in the companion's settings (the
 gear, top right). It stays on your computer, in the companion's own settings file.
 
+**Plugins' games** (0.8.0): the GameCube, Wii and 3DS games of the menu's [plugins](../plugins.md) are listed too, and their covers
+come from GameTDB, by the code in the game's file or by its name.
+
 ## Styles
 
 **On the console** lists the menu's own styles and the ones on the card:
 
-- Turn each style on or off in the L/R cycle (the menu keeps this as `styles_off` in `menu.cfg`), or **Use** it. A style made for
+- Turn each style on or off in the cycle of a stick pressed in (the menu keeps this as `styles_off` in `menu.cfg`), or **Use** it. A style made for
   one kind of view (the menu's Homebrew) is not used this way: it is that view's, chosen in Views.
-- **Colours and fonts** (the palette button): the style's colours (its six and its own), its font, the size of its text, a
+- **Colours and fonts** (0.8.0, the palette button): the style's colours (its six and its own), its font, the size of its text, a
   shadow under it and its glass, as on the console in Settings > Look > Colours and fonts. They are written to
   `/nx2-flow/style-looks.json`, apart from the style; **Back to the layout's** takes them away. See
   [Styles](Styles.md#the-users-colours-and-fonts).
@@ -139,6 +140,20 @@ gear, top right). It stays on your computer, in the companion's own settings fil
   are read, not MP3 or OGG.
 
 How to make a style: [Style files guide](Style-files-guide.md) and [Styles](Styles.md).
+
+### Layout editor (0.8.0, pre-release)
+
+Makes a style, or changes one, on its picture. It is drawn as the menu draws it, with games that don't exist, and its `layout.js`
+is run by the same JavaScript engine as on the console.
+
+![The layout editor](images/companion-editor.png)
+
+- **Open** a built-in style (as a copy of yours), one on the card, a folder or a `.zip`, or start an empty one.
+- Click what you want to change on the picture: drag it, or change its size, colours and the rest beside it. Backgrounds, panels,
+  texts, buttons, the palette and the glass are in the list on the left.
+- **Layout** picks how the games stand: a built-in style's way, or a `layout.js` typed there. **JSON** is the whole `style.json`.
+- **Save** it to a folder or a `.zip`, **Send to the console** puts it on the card, and **Share** takes it to the shared styles.
+  On the console, Settings > Look > Style and **Y** reads it again.
 
 ### Shared styles
 
