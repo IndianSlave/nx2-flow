@@ -9,8 +9,10 @@
 > be given.
 
 > [!TIP]
-> **New in 0.8.0:** [Switch games](Switch-games.md) straight from their NSP, XCI or folder, with [an overlay](Overlay.md) over the
-> game. They need three files of your own console, once: [Switch modules](Switch-modules.md).
+> **New in 0.9.0 (pre-release):** [plugins](../plugins.md) for GameCube, Wii and 3DS games,
+> [nxflow for the Switch 1](Installation.md#on-a-switch-1-nxflow), LayeredFS games
+> [prepared instead of unpacked](Compatibility-and-LayeredFS.md#preparing-or-unpacking-nup-nsp-and-xci-files), and
+> [an overlay for 32-bit games](Overlay.md#32-bit-games). The latest stable version is 0.8.2.
 
 > [!CAUTION]
 > **HIGHLY EXPERIMENTAL, at your own risk (since 0.7.0):** games played from a
@@ -19,7 +21,7 @@
 > kaiHEN files, attached to the release. A PC needs the [companion](Companion-app.md).
 
 nx2-flow is a homebrew game menu for the Switch 2. It shows the games on your SD card as a shelf of covers, in the manner of
-WiiFlow, and starts them.
+WiiFlow, and starts them. On a Switch 1 with Atmosphère it is called **nxflow**.
 
 ![The shelf](images/shelf.png)
 
@@ -34,7 +36,10 @@ WiiFlow, and starts them.
   and graphics. This is the default way for Switch 2 games.
 - Starts [Switch games](Switch-games.md) with its own **game loader** (`nx2-game.nro`), straight from their NSP, XCI or folder, with
   an overlay over the game. It can start Switch 2 games too.
-- Unpacks NUP, NSP and XCI files into game folders for LayeredFS, once, when you first start them that way.
+- Prepares or unpacks NUP, NSP and XCI files for LayeredFS, once, when you first start them that way.
+- Shows other programs' games with [plugins](../plugins.md) (experimental): GameCube and Wii with dolphin-nx, 3DS with Toronja or
+  Toronja Loader.
+- Downloads covers and background pictures, and draws each console's case in its size and colour.
 - Keeps each game's options: mods, slots of saved data, the title it runs in place of, and more.
 - Backs up the game card in the slot, to an XCI file or straight to a game folder.
 - Receives files from a computer over the local network.
@@ -48,19 +53,19 @@ WiiFlow, and starts them.
 
 | | |
 |---|---|
-| Console | A Switch 2 that runs **kaiHEN**. Follow kaiHEN's own pages to set it up. |
-| kaiHEN | **20261128.1 or later** to start games through LayeredFS. With an older kaiHEN, games start with the game loader only. |
+| Console | A Switch 2 that runs **kaiHEN** (follow kaiHEN's own pages to set it up), or a Switch 1 with **Atmosphère**. |
+| kaiHEN | (Switch 2) **20261201 or later** for everything here. From 20261128.1 games start through LayeredFS, but with their saves swapped with the donor's; with an older one, with the game loader only. |
 | SD card | Room for your games. **exFAT** is best. On FAT32, files of 4 GB or more are kept in parts (kaiHEN 20261201 or later; not tried on a FAT32 card yet). |
 | Games | Backups of games you own, made by yourself: NUP, NSP or XCI files, or game folders. |
 | Keys (for NSP and XCI only) | Your own console's keys, dumped by yourself (for example with Lockpick_RCM), at `/switch/prod.keys`. |
 
 ## Install, in short
 
-1. Download the zip of the [latest release](https://github.com/Olmectron/nx2-flow/releases/latest).
+1. Download the zip for your console from the [releases](https://github.com/Olmectron/nx2-flow/releases).
 2. Unzip it onto the root of the SD card.
 3. Put your games in `/nx2-flow/games/`.
 4. Hold **R** while you start a game on the console, to open the homebrew menu.
-5. Start **nx2-flow**.
+5. Start **nx2-flow** (**nxflow** on a Switch 1).
 
 [Installation](Installation.md) has every step and what goes where on the card.
 
@@ -68,7 +73,7 @@ WiiFlow, and starts them.
 
 | Page | What it covers |
 |---|---|
-| [Installation](Installation.md) | Requirements, putting it on the card, updating, removing it. |
+| [Installation](Installation.md) | Requirements, putting it on the card (Switch 2 and Switch 1), plugins, updating, removing it. |
 | [Using the menu](Using-the-menu.md) | The shelf, the buttons, touch, the Joy-Con 2 pointer, starting a game, a game's options, slots of saved data. |
 | [Switch games](Switch-games.md) | Games of the first Switch with the game loader: files it reads, the options and their risks. |
 | [Switch modules](Switch-modules.md) | The three files of your own console those games need, and how nx2-flow takes them out. |
@@ -78,6 +83,7 @@ WiiFlow, and starts them.
 | [Settings](Settings.md) | Every row of the Settings screen. |
 | [Views and folders](Views-and-folders.md) | What the shelf shows (games, homebrew, both) and folders of games. |
 | [Game card backup](Game-card-backup.md) | Backing up the card in the slot. |
+| [Plugins](../plugins.md) | Other programs' games on the shelf: the plugins included, and how to write one. |
 | [USB drives and PCs in your emulator](Emulators-USB-and-PC.md) | For developers: how an emulator reads games from a USB drive or a PC, as nx2-flow does, and tells nx2-flow it can. |
 | [Games from a USB drive](Games-from-a-USB-drive.md) | Highly experimental (0.7.0): games read from a USB drive as they run. What it needs, turning it on, speeds. |
 | [Games from a PC](Games-from-a-PC.md) | Highly experimental (0.7.0): games read from a computer over the network, served by the companion. Cable and Wi-Fi, speeds. |

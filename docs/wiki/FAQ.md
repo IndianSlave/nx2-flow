@@ -10,14 +10,14 @@ time on, the homebrew menu opens. It opens over a Switch 2 game, a Switch 2 Edit
 
 ### The shelf says "No games here yet".
 
-- Your games must be in the games folder: `/nx2-flow/games/` unless you picked another in **Settings > Games folder**.
+- Your games must be in the games folder: `/nx2-flow/games/` unless you picked another in **Settings > Library > Games folder**.
 - Folders inside it are looked into, three levels deep.
-- After copying games with the card in a computer, use **Settings > Look for games again**.
+- After copying games with the card in a computer, use **Settings > Library > Rescan library**.
 - The view in use may hide them. Press **L** or **R** for another view, or see [Views and folders](Views-and-folders.md).
 
 ### How do I open Settings, a game's options, or exit?
 
-Move past the games with the D-pad (for example down from the shelf). The focus moves onto the buttons at the bottom. Choose
+**-** opens Settings and **X** the selected game's options; **Y** turns its case round. For the others, move past the games with the D-pad (for example down from the shelf). The focus moves onto the buttons at the bottom. Choose
 one and press **A**. You can also tap them, or click them with a Joy-Con 2 used as a mouse. See
 [Using the menu](Using-the-menu.md).
 
@@ -37,13 +37,18 @@ also use your own copy on the PC, and can send it to your own card or console (i
 
 ### Why is my NUP (or NSP, XCI) file gone?
 
-The first time you start it through LayeredFS, the menu unpacks it into a game folder and deletes the file once the folder is
-whole. It asks first. To keep a NUP file as it is, set the game's options > **Start with** to *Game loader* before you
-start it: the loader reads NUP, NSP and XCI files as they are.
+It was unpacked for LayeredFS: the menu asks first, and deletes the file once the game folder is whole. Since 0.9.0 the question offers
+**Prepare** first, which keeps the file. To keep it when you unpack too: **Settings > Library > Extraction**, *Keep the file*. With
+the game loader (the game's options > **Start with**) files are read as they are.
+
+### Can I delete the file of a game I prepared?
+
+No. A prepared game reads its files from that NUP, NSP or XCI as it runs: moved, renamed or deleted, the game can't start. To have the
+room back, [unpack the game](Compatibility-and-LayeredFS.md#preparing-or-unpacking-nup-nsp-and-xci-files) instead.
 
 ### The same game is on the card twice.
 
-Its game folder and its file are shown as one game. Starting it asks whether to delete the file. **Settings > Check for
+Its game folder and its file are shown as one game. Starting it asks whether to delete the file. **Settings > Library > Check for
 duplicates** lists them all, to delete at once. See [Settings](Settings.md#check-for-duplicates).
 
 ### My card is FAT32 and the game is larger than 4 GB.
@@ -67,7 +72,7 @@ start those games through LayeredFS; before 0.8.0, to list them at all. Restart 
 ### How do I delete a game?
 
 The menu doesn't delete games. Delete its file or folder from the games folder (with the card in a computer, or a file
-manager), then **Settings > Look for games again**. Its saves and settings stay in `/nx2-flow/<title id>/`.
+manager), then **Settings > Library > Rescan library**. Its saves and settings stay in `/nx2-flow/<title id>/`.
 
 ### A game doesn't start, or the screen stays black.
 
@@ -79,6 +84,25 @@ manager), then **Settings > Look for games again**. Its saves and settings stay 
 3. Try another title in the game's options > **In place of** (LayeredFS), or the other way in **Start with**.
 4. Read [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md).
 
+### How do I play GameCube, Wii or 3DS games?
+
+With a [plugin](../plugins.md) (0.9.0, experimental) and the program that runs them, which you install yourself. The release has plugins
+for dolphin-nx (GameCube and Wii), Toronja and Toronja Loader (3DS). Once the program is on the card, its games have a view of their own.
+
+### A plugin's games don't show.
+
+**Settings > Views** lists the plugin's view. *(program missing)*: its program isn't where the plugin looks for it, and the help says which
+file goes where. If the program is there, check that your games are in the folders the plugin names, then use **Settings > Library >
+Rescan library**.
+
+### An emulator ends in the homebrew menu, not in nx2-flow.
+
+Turn on **Settings > Starting games > Back here after plugins**.
+
+### Does it run on a Switch 1?
+
+Yes, as **nxflow** (0.9.0), with Atmosphère. See [Installation](Installation.md#on-a-switch-1-nxflow).
+
 ### What is "In place of"?
 
 Through LayeredFS, the console starts a title that is installed on it, and kaiHEN gives it your game's code and files. That
@@ -87,7 +111,7 @@ title is the one the game runs "in place of". It must be of the same kind as the
 
 ### How do I open the overlay?
 
-Hold **+** and **-** for two seconds in a game started with the game loader. If nothing happens, see
+Hold **+** and **-** for two seconds in a game started with the game loader, or in a 32-bit game. If nothing happens, see
 [It doesn't open](Overlay.md#it-doesnt-open).
 
 ### Where do mods go, and why does mine do nothing?
@@ -103,7 +127,7 @@ Through LayeredFS, with a `standin.nso` older than 0.8.0. Copy the one of the la
 
 Yes. Switch games start with the [game loader](Switch-games.md) and Switch 2 games through LayeredFS unless you say otherwise: in
 **Settings > Starting games** for all of them, or in a game's options > **Start with** for one. A 32-bit Switch game only has
-LayeredFS.
+LayeredFS, with its saves on the card and [an overlay](Overlay.md#32-bit-games) since 0.9.0.
 
 ### It says *Switch modules needed*
 
@@ -125,7 +149,7 @@ The saves of the titles games ran in place of are kept once in `/nx2/.donor-save
 ### Are my saves safe?
 
 **Back up your saves before you use nx2-flow.** By default, a game started through LayeredFS saves straight in its slot on the card,
-and the saves of the title it runs in place of aren't touched. A 32-bit game, or one with *Saves on the card* off, saves into that
+and the saves of the title it runs in place of aren't touched. One with *Saves on the card* off saves into that
 title instead: the next time nx2-flow opens, the game's saves go back to its slot and the title's own are put back. So:
 
 - Open nx2-flow again after playing.
@@ -138,14 +162,14 @@ details. Send it with a report.
 
 ### I had saves from an earlier version (the game loader).
 
-Open the game's options > **Saved data** > **Use the game loader's saves**. They are copied into the slot in use, for each
+Open the game's options > **Saved data** > **Import game loader saves**. They are copied into the slot in use, for each
 user.
 
 ## The menu
 
 ### The menu is slow, or draws in software.
 
-Look at **Settings > Renderer**. *Automatic* uses the GPU, unless it stopped the menu before; then it draws in software. Set
+Look at **Settings > Look > Renderer**. *Automatic* uses the GPU, unless it stopped the menu before; then it draws in software. Set
 it to *GPU* to try again. The change takes effect the next time nx2-flow opens. **Show frame rate** shows which one draws.
 
 ### A cursor appears on the screen.
@@ -155,31 +179,32 @@ A Joy-Con 2 slid on a table works as a mouse. The cursor hides after 8 seconds w
 
 ### The Joy-Con 2 mouse does nothing.
 
-Older builds never showed the cursor on the console: update nx2-flow. If it still does nothing, turn on **Settings > Show
+Older builds never showed the cursor on the console: update nx2-flow. If it still does nothing, turn on **Settings > Look > Show
 frame rate**: the line under it says what the menu reads. *mouse: no Joy-Con 2*: the Joy-Cons give no mouse. *in hand*:
 the Joy-Con hasn't slid on a surface yet. *on table*: the cursor should show. *unavailable*: the system didn't give the
 menu the mouse.
 
 ### The style doesn't change.
 
-A stick pressed in on the shelf changes the style; L and R go through the views. While a Joy-Con 2 is used as a mouse, its L, R, ZL and ZR are its clicks. Also, a style can be left out of L and R in
-**Settings > Style** (press **A** on the row, then left or right on a style). See [Styles](Styles.md).
+A stick pressed in on the shelf changes the style; L and R go through the views. While a Joy-Con 2 is used as a mouse, its L, R, ZL and ZR are its clicks. Also, a style can be left out of them in
+**Settings > Look > Style** (press **A** on the row, then left or right on a style). See [Styles](Styles.md).
 
 ### Covers don't download.
 
 - The console needs internet access.
-- Only games with a line in `/nx2-flow/covers/ids.txt` are downloaded (`<title id>=<GameTDB code>`).
-- Only the games of the view in use are looked at.
+- Use **Settings > Covers > Download missing covers**, with **Find by name** on.
+- A game GameTDB has under another name isn't found: type its code in the game's options > **Covers** > **GameTDB code**.
+- Backgrounds need a SteamGridDB key of your own (**Settings > Covers**).
 - You can also put covers on the card by hand. See [Installation](Installation.md#covers).
 
 ### How do I copy games without taking the card out?
 
-Use the receiver: the signal button on the shelf, or **Settings > Receive files from a computer**. It listens on port
+Use the receiver: the signal button on the shelf, or **Settings > Transfer > Receive files from a computer**. It listens on port
 **28302**. Send from the [Companion app](Companion-app.md) or any program that sends to Toronja Transfer.
 
 ### How do I put a game in a folder?
 
-Select the game, open its **Options**, and press **A** on **Views and folders**. In the arranged styles (Channels, Glass,
+Select the game, open its options (**X**), and press **A** on **Library > Views and folders**. In the arranged styles (Channels, Glass,
 Pastel), you can also pick the game up (hold **A**) and put it down on a folder, and press **A** on an empty place to make
 a new folder. See [Views and folders](Views-and-folders.md#putting-things-in-a-view-or-a-folder).
 
@@ -190,7 +215,7 @@ Put a square PNG or JPEG, best 256 × 256, at `/nx2-flow/folders/<folder name>.p
 
 ### The menu makes no sound, or a style's music doesn't play.
 
-- Check **Settings > Sounds** and **Settings > Music**: Off is silent. If the console's audio output can't be used, the
+- Check **Settings > Sound > Sounds** and **Settings > Sound > Music**: Off is silent. If the console's audio output can't be used, the
   help of these rows says why.
 - No built-in style has music: only a style on the card that names a WAV file has.
 - A WAV file the menu can't read is skipped, and the reason is in `/nx2-flow/style-log.txt`. See

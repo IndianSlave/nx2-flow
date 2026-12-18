@@ -241,7 +241,7 @@ steps.
 ![Unpack a game for LayeredFS](images/companion-unpack.png)
 
 Makes the game folder that nx2-flow starts through kaiHEN's LayeredFS, as the menu makes it on the console (see
-[Unpacking NUP, NSP and XCI into game folders](Compatibility-and-LayeredFS.md#unpacking-nup-nsp-and-xci-into-game-folders)), so
+[Unpacking NUP, NSP and XCI into game folders](Compatibility-and-LayeredFS.md#preparing-or-unpacking-nup-nsp-and-xci-files)), so
 that the console doesn't have to. It is **for LayeredFS**: the game loader runs NUP, NSP and XCI files as they are, so a 64-bit Switch
 game needs no unpacking with nx2-flow 0.8.0.
 
@@ -254,7 +254,7 @@ game needs no unpacking with nx2-flow 0.8.0.
 | --- | --- |
 | **SD card** | The card in a reader. The game goes in the menu's games folder. |
 | **FTP** | An FTP program running on the console. |
-| **nx2-flow's Transfer screen** | The menu's own receiver, open on the console until it ends: the signal button on the shelf, or **Settings > Receive files from a computer**. |
+| **nx2-flow's Transfer screen** | The menu's own receiver, open on the console until it ends: the signal button on the shelf, or **Settings > Transfer > Receive files from a computer**. |
 | **A folder** | Any folder of the computer. |
 
 4. Press **Unpack**. The game is sent as it is unpacked, so it takes no room on the computer. **Stop** deletes what was sent.

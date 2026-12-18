@@ -25,8 +25,12 @@ Some styles move, hide or replace these parts. See [Styles](Styles.md).
 | **L** / **R** | The previous or next view: all games, Switch 2, Switch 1, installed, homebrew... |
 | Left or right stick pressed in | The next style. |
 | **ZL** / **ZR** | Jump several games back or forward (a page of a grid, a screenful of a list, five on a shelf). |
-| **X** / **Y** | The selected game's options on their Start page (X), or its options (Y). A style can give them other work. |
-| Left stick pressed in | The next view (see [Views and folders](Views-and-folders.md)). |
+| **X** | The selected game's options. On a homebrew program or a folder of the card: what can be done with it. |
+| **Y** | Turn the case round: its back shows the version, title id and file. |
+| **-** | Settings. |
+
+A style can give **X** and **Y** other work (*Front* opens the options with both). These are the buttons since 0.9.0: before, **Y**
+opened the options and **X** turned the case.
 
 Held directions repeat. With **Endless shelf** on (see [Settings](Settings.md)), the first game comes again after the last.
 
@@ -50,7 +54,7 @@ See [Views and folders](Views-and-folders.md#making-a-folder-on-the-shelf), and 
 
 ### The buttons on the screen
 
-Settings, Options, Start settings, Exit and the others have no button of the pad of their own. You reach them with the
+Receive files, Exit and some others have no button of the pad of their own. You reach every button on the screen with the
 D-pad:
 
 1. Move past the last game in a direction (for example, down from the shelf).
@@ -63,12 +67,11 @@ D-pad:
 | Button | What it does |
 |---|---|
 | Play (or Start) | As **A**: brings the selected game forward, or starts it. |
-| Flip | Turns the case round: its back shows the version, title id, slot of saved data, file and size. |
-| Options | The selected game's options. On a homebrew program: its views and folders. |
-| Start settings | The selected game's options, on their Start page (below). |
+| Flip | As **Y**: turns the case round. Its back shows the version, title id, slot of saved data, file and size. |
+| Game settings (or Options) | As **X**: the selected game's options. |
 | Style | The next style. |
 | Views | The next view. |
-| Gear | Settings. |
+| Gear | As **-**: Settings. |
 | Signal | Receive files from a computer. |
 | Power | Exit nx2-flow. |
 
@@ -79,7 +82,7 @@ top right.
 
 ### When there are no games
 
-The shelf says **No games here yet**, and where it looks for them. Put games in that folder, pick another folder in
+The shelf says **No games found**, and where it looks for them. Put games in that folder, pick another folder in
 [Settings](Settings.md), or receive them from a computer (the signal button). In a view with nothing in it, the shelf says
 **Nothing in this view**: press **L** or **R** for another view.
 
@@ -116,7 +119,7 @@ has moved a little. Its R or ZR (L or ZL on a left Joy-Con) is the left click, a
   Joy-Con's buttons work as always.
 - The style decides the cursor: an arrow, a hand, or a picture of its own, its size and colours
   ([Styles](Styles.md#cursor)).
-- **Settings > Show frame rate** also shows what the mouse is doing, under the frame rate: which Joy-Con (L or R),
+- **Settings > Look > Show frame rate** also shows what the mouse is doing, under the frame rate: which Joy-Con (L or R),
   *on table* or *in hand*, and where it points.
 
 ## Starting a game
@@ -131,8 +134,9 @@ buttons under that.
 |---|---|
 | Left / Right | Choose **Start** or **Options**. |
 | **A** | Start the game, or open its options. |
-| **Y** | Its options. **B** there comes back here. |
-| **X** | Turn the case round. |
+| **X** | Its options. **B** there comes back here. |
+| **Y** | Turn the case round. |
+| Right stick | Turn the case a little, any way. It comes back when you let go. |
 | **B** | Back to the shelf. |
 
 A tap or a click works on the buttons too; beside them, it goes back. In a grid, a list or an arranged style, **A** starts the
@@ -153,21 +157,28 @@ If the same game is also on the card as a NUP, NSP or XCI file, the menu asks fi
 
 ### A NUP, NSP or XCI file (through LayeredFS)
 
-The first time, the menu asks **Unpack it for LayeredFS?**
+The first time, the menu asks **Prepare for LayeredFS?** (0.9.0). A prepared game isn't unpacked: its files stay in the NUP, NSP or XCI
+file and are read from there as it runs.
 
-![The unpack question](images/unpack-question.png)
+![The prepare question](images/unpack-question.png)
 
-1. It says how much room the game folder takes. It needs that much free, besides the file.
-2. **A** (Unpack) starts. A bar shows how far it got, the speed, and the time left. **B** stops it (what was unpacked is
-   deleted, the file stays).
-3. When the folder is whole, the file is deleted. A NUP file's DLC is unpacked too; **an NSP's or XCI's isn't**: keep a copy of the
-   file if it has any. A dump of a card with several games is kept.
-4. The new game folder is selected. Press **A** to start it.
+| Answer | What it does |
+|---|---|
+| **A**, Prepare | Writes the game's code and a map of its files into a game folder. It is quick and takes little room (a NUP file with Zstandard files in it takes more: those are written again). **Keep the file where it is: moved or deleted, the game can't start.** RomFS mods don't work on a prepared game. |
+| **X**, Unpack instead | Writes the whole game into a game folder, for a game with RomFS mods. It needs that much free room, besides the file, which is deleted once the folder is whole (unless **Settings > Library > Extraction** says to keep it). It isn't offered for a 32-bit game, or when the card hasn't the room. |
+| **B**, Back | Nothing is done. |
+
+A bar shows how far it got, the speed and the time left; **B** stops it, and what was written is deleted. Then the new game folder is
+selected: press **A** to start it.
+
+**DLC:** a NUP file's is taken both ways. **An NSP's or XCI's isn't**: the [companion](Companion-app.md) can add it, or use the game
+loader, which reads it from the file.
 
 - An **NSP** or **XCI** needs your console's keys at `/switch/prod.keys`. Without them, the menu says so.
-- An **NSP** with its update's NSP beside it (same name, title id ending in 800) is unpacked with the update laid over it.
-- An **XCI** of several games asks which one to unpack.
-- To keep a file as it is, set its options > **Start with** to *Game loader*.
+- An **NSP** with its update's NSP beside it (same name, title id ending in 800) takes the update too.
+- An **XCI** of several games asks which one. Each takes its own update.
+- A file the menu can't prepare (an NSP or XCI in parts) is unpacked: the question is then **Unpack for LayeredFS?**
+- To use no game folder at all, set the game's options > **Start with** to *Game loader* (64-bit games).
 
 ### With the game loader
 
@@ -190,7 +201,7 @@ When the game closes, nx2-flow opens again.
 
 ## A game's options
 
-**Options** on a game brought forward (or **Y** on the shelf) opens them. They are in categories, on the left; the first,
+**X** on the shelf (or **Options** on a game brought forward) opens them. They are in categories, on the left; the first,
 **Start**, begins with how the game starts, since the rest follows from it.
 
 ![A game's options](images/options.png)
@@ -206,7 +217,8 @@ When the game closes, nx2-flow opens again.
 | **B** | From the rows to the categories; from the categories, back. |
 | **Y** | Back, at once. |
 
-Rows that don't apply to the way the game starts are left out: change **Start with** and they change too.
+Rows that don't apply to the way the game starts are left out: change **Start with** and they change too. A plugin's game has the
+options its plugin gives it, and an installed title only its mods, saves, views and covers.
 
 ### Start
 
@@ -214,17 +226,18 @@ Rows that don't apply to the way the game starts are left out: change **Start wi
 |---|---|
 | Start with | *Default*, *LayeredFS* or *Game loader*. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
 | Game language | (Game loader) The language this game is told the console has. The game must have it. |
-| Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. |
+| Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. Not for 32-bit games. |
 | In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
 | May replace its own copy | (LayeredFS) *Yes*: the game may run in place of its own installed copy, with that copy's update, added content and saves. |
-| Service stand-in | (LayeredFS) Covers what the title doesn't allow the game: services, its saves, its DLC. On by default. *Off* when the game closes with an error as it starts. See [The service stand-in](Compatibility-and-LayeredFS.md#the-service-stand-in). |
+| Service stand-in | (LayeredFS) Covers what the title doesn't allow the game: services, its saves, its DLC. For a 32-bit game: its saves only. On by default. *Off* when the game closes with an error as it starts. See [The service stand-in](Compatibility-and-LayeredFS.md#the-service-stand-in). |
 | Whole RomFS | (LayeredFS) *As the menu says*, *On* or *Off*. See [Settings](Settings.md). |
 | Start game | Starts it. |
 
 ### Performance and Overlay
 
-Only for a game that starts with the game loader: both categories say *Game loader* beside their name, and a game that starts
-through LayeredFS doesn't have them. Each row is a line of the game's `game.cfg`; the first choice of each is
+For a game that starts with the game loader. A 32-bit game has both categories too (0.9.0), with fewer rows: frame rate limit, CPU
+boost, console mode and the overlay's panel ([which ones](Overlay.md#32-bit-games)). A 64-bit game that starts through LayeredFS has
+neither. Each row is a line of the game's `game.cfg`; the first choice of each is
 the default, which leaves the line out. [The overlay](Overlay.md)'s own menu (hold + and - for two seconds in the game) changes most
 of them while the game runs, and what is changed there is kept here too.
 
@@ -305,7 +318,7 @@ line names it (`none`: no kind). Patches don't follow the **Mods** row: each is 
 | Row | What it does |
 |---|---|
 | Saved data | The slot in use: Left and right change it, **A** opens the slots (below). In place of its own copy: *Saves (own copy)*, the console's saves (recommended) or a slot. |
-| Saves on the card | (LayeredFS) On by default: the game's saves are read and written in its slot on the card, without touching the title's. Needs the stand-in. *Off*: swapped with the title's while the game runs. |
+| Saves on the card | (LayeredFS) On by default: the game's saves are read and written in its slot on the card, without touching the title's. Needs the stand-in. Works for 32-bit games too (0.9.0). *Off*: swapped with the title's while the game runs. |
 
 ### Troubleshooting
 
@@ -316,6 +329,7 @@ line names it (`none`: no kind). Patches don't follow the **Mods** row: each is 
 | Check file | Checks the NUP file: that it is all there and what it holds. |
 | Advanced | (Game loader) Opens the advanced options, after a warning. |
 | Graphics memory | (LayeredFS) The game's own, or a number of MB forced. |
+| Launch screen | *Skipped*: **A** on this game starts it at once, without its style's screen and intro. |
 
 The bottom of this page shows where the game's things are: its folder, log, crash report, saved data and file.
 
@@ -324,6 +338,18 @@ The bottom of this page shows where the game's things are: its folder, log, cras
 | Row | What it does |
 |---|---|
 | Views and folders | **A** opens the list of your views and of the folders of the view in use: **A** puts the game in or takes it out. See [Views and folders](Views-and-folders.md#putting-things-in-a-view-or-a-folder). |
+| Name | The game's name on the shelf (0.9.0). **A** types another; an empty one gives it back its own. |
+
+### Covers
+
+| Row | What it does |
+|---|---|
+| Cover | What it has now: a whole case, a front, or none (its icon). |
+| GameTDB code | The code GameTDB keeps its cover under. *Not known*: it is looked up by the game's name. **A** types it, when the cover found is the wrong one. |
+| Download its cover | Gets it when it has none. |
+| Download it again | Over the one it has, also one you put there by hand. |
+
+Where covers come from and their size: [Settings](Settings.md#covers).
 
 Every change is written at once to `/nx2-flow/<title id>/game.cfg`.
 
@@ -361,8 +387,12 @@ Each game can keep several sets of saves, called slots. Open them from a game's 
 |---|---|
 | `default`, and your slots | **A** uses the slot. **X** deletes it (it asks first; it can't be undone). |
 | New empty slot | Makes a slot with nothing in it. The game begins from nothing there. |
-| Copy "(slot)" into a new slot | Makes a copy of the slot in use. |
-| Use the game loader's saves | Through LayeredFS only: copies what the game loader saved (earlier versions of nx2-flow) into the slot in use, for each user. A save already there is kept as `<user>.before-copy`. |
+| Duplicate "(slot)" | Makes a copy of the slot in use. |
+| Import game loader saves | Through LayeredFS only: copies what the game loader saved into the slot in use, for each user. A save already there is kept as `<user>.before-copy`. |
+| Copy the console's saved data | Through LayeredFS only: copies each user's saves of this title from the console into a new slot. The console's own are only read. |
+
+**Y** opens the slot's **backups**: **Y** there makes one, with its date; **A** puts one back (the saves it replaces are kept aside);
+**X** deletes one.
 
 - A new slot asks for a name with the console's keyboard: letters, digits, spaces, `-`, `_` and `.`, up to 32 characters.
   Not `default`.
@@ -379,13 +409,13 @@ Where the slots are:
 The two ways keep their saves apart. Through LayeredFS, each user of the console has a save of their own.
 
 > [!IMPORTANT]
-> Back up your saves. By default a game started through LayeredFS saves straight on the card. A 32-bit game, or one with *Saves on
-> the card* off, saves into the title it runs in place of, and the menu swaps them back the next time it opens. Either way, don't
+> Back up your saves. By default a game started through LayeredFS saves straight on the card. One with *Saves on the card* off saves
+> into the title it runs in place of, and the menu swaps them back the next time it opens. Either way, don't
 > play that title as itself before you open nx2-flow again.
 
 ## Receiving files from a computer
 
-Press the signal button on the shelf, or **Settings > Receive files from a computer**.
+Press the signal button on the shelf, or **Settings > Transfer > Receive files from a computer**.
 
 ![Receiving files](images/transfer.png)
 
@@ -399,7 +429,7 @@ Press the signal button on the shelf, or **Settings > Receive files from a compu
 - The console must be on a network. If it isn't, the screen says **This console is on no network**.
 - The console doesn't go to sleep while this screen is open.
 - A file too large for the card's format is written in parts.
-- **Settings > Most the receiver takes** limits the speed. Some cards are quicker at a steady pace.
+- **Settings > Transfer > Transfer speed limit** limits the speed. Some cards are quicker at a steady pace.
 - The figures of every large file go to `/nx2-flow/transfer.log`.
 
 ## Leaving

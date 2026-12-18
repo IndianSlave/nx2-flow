@@ -1,6 +1,6 @@
 # What is where, and how the programs talk
 
-Two homebrew programs for a Switch 2, both in one folder of the card so that the homebrew menu shows one entry:
+Two homebrew programs, both in one folder of the card so that the homebrew menu shows one entry:
 
 ```
 /switch/nx2-flow/nx2-flow.nro      the menu: lists the games, starts one, receives files from a computer
@@ -69,11 +69,16 @@ The game is to be a **game folder**:
 <games folder>/<name>/icon.jpg        its icon (optional); control.nacp, its control data (optional)
 ```
 
-nx2-layered's game folders (with its direct.txt) are taken as they are. The menu makes one:
+Since 0.9.0 the menu asks to *prepare* a file first, and to unpack it as the other answer (X). A prepared game's folder has the game's
+`exefs/` and, in place of `romfs.bin`, a map of its files in the NUP, NSP or XCI file, which is kept and read as the game runs:
+`romfs.map` (64-bit, read by the stand-in module), or `rom32.map` (32-bit, read by a module the menu puts in its code,
+`loader/rom32`). A NUP's Zstandard files are written again in LZ4 blocks to `romfs.extra` (and `romfs.extra.1`...).
 
-- of a **NUP file**, when it is first started this way: it asks first, unpacks it (the game and its updates' files laid over it;
-  added content isn't kept), and deletes the NUP file once the folder is whole;
-- of an **NSP file** (a game in the compatibility mode: it runs this way only), with `/switch/prod.keys`, and with its update's
+nx2-layered's game folders (with its direct.txt) are taken as they are. Unpacked, the menu makes one:
+
+- of a **NUP file**, when it is first started this way: it asks first, unpacks it (the game and its updates' files laid over it, and
+  its added content in `aoc/`), and deletes the NUP file once the folder is whole;
+- of an **NSP file**, with `/switch/prod.keys`, and with its update's
   NSP when it is beside it (its title id ends in 800). Both are deleted once the folder is whole;
 - of a **game card's dump (XCI)**, the same way (its "secure" partition's NCAs; an update on the same card is laid over the
   game). A card of several games asks which one; such a dump is kept, so that its other games can be unpacked too.
@@ -100,7 +105,7 @@ No screen is shown before it starts. The Start page of the game's options says w
 screen's facts): the title it runs in place of, the stand-in, whole RomFS and Start; the slot of saves (in place of itself: the
 console's own saves, recommended, or a slot) is on the Saved data page. A warning of the title's save comes first: smaller than
 the game's, or the game's size not known (its files have no control data: then it is taken from its saves on the card, or not
-known at all); X enlarges the title's save there (asked in red). ZR on the shelf opens that page. A start made without it asks
+known at all); X enlarges the title's save there (asked in red). X on the shelf opens the game's options. A start made without it asks
 the same things when it finds them. What it changes is the game's game.cfg, never nx2-layered's donor.cfg.
 
 Starting it (lfs/lfs_run.c, after nx2-layered's launcher, whose code it shares):

@@ -253,16 +253,16 @@ bool CanPrepare(const std::string&, const std::string&) {
     return false;
 }
 bool CanPrepareNup(const std::vector<Nup::Part>&) {
-    return false;
+    return std::getenv("PREVIEW_WIKI") != nullptr; // (the question alone, for its picture)
 }
 bool StartPrepareNup(const std::vector<Nup::Part>&, const std::string&, std::string& error) {
     error = "not on a PC";
     return false;
 }
 bool NupPrepareSize(const std::vector<Nup::Part>&, std::uint64_t& size, std::string& error) {
-    size = 0;
+    size = 4096;
     error = "not on a PC";
-    return false;
+    return std::getenv("PREVIEW_WIKI") != nullptr;
 }
 bool StartPrepare(const std::string&, const std::string&, const std::string&, const std::string&, std::uint64_t, std::string& error,
                   bool) {
@@ -418,6 +418,71 @@ Flow::Input Key(char which) {
     default: break;
     }
     return in;
+}
+
+/// The pictures of docs/wiki that show the menu's words and buttons, under their names there (half a minute, not the whole tour).
+void WikiPictures(Run& run, const std::string& card) {
+    run.Act("select:0400f00000001000", 90);
+    run.Shot("shelf");
+    run.Press(Key('a'), 70);
+    run.Shot("zoom");
+    run.Press(Key('b'), 60);
+    run.Act("options", 30);
+    run.Shot("start-settings");
+    run.ToRow("Mods", 10);
+    run.Shot("options");
+    run.ToRow("Saved data", 10);
+    run.Press(Key('a'), 30);
+    run.Shot("slots");
+    run.Press(Key('b'), 30);
+    run.Press(Key('y'), 60);
+    run.Act("select:0100f00000002000", 90); // (no whole cover: its back says what it is)
+    run.Press(Key('y'), 60);
+    run.Shot("flipped");
+    run.Press(Key('y'), 60);
+    run.Act("options", 30);
+    run.ToRow("CPU cores", 10);
+    run.Shot("options-performance");
+    run.Press(Key('y'), 60);
+    run.Act("extraction", 30);
+    run.Shot("23b-extraction");
+    run.Press(Key('D'), 2, 10);
+    run.Press(Key('a'), 30);
+    run.Shot("unpack-question");
+    run.Press(Key('b'), 20);
+    run.Press(Key('b'), 30);
+    run.Act("settings", 30);
+    static const char* const kPages[] = {"views", "settings", "settings-sources", "start", "settings-covers", "transfer", "settings-more",
+                                         "sound"};
+    for (const char* page : kPages) {
+        run.Shot((std::string_view{page}.substr(0, 8) == "settings" ? std::string{page} : std::string{"settings-"} + page).c_str());
+        run.Press(Key('r'), 20);
+    }
+    run.ToRow("Style", 20);
+    run.Press(Key('a'), 30);
+    run.Shot("style-screen");
+    run.Press(Key('b'), 30);
+    run.ToRow("Receive files from a computer", 20);
+    run.Press(Key('a'), 30);
+    run.Shot("transfer");
+    run.Press(Key('b'), 30);
+    run.Press(Key('b'), 30);
+    run.Press(Key('b'), 30);
+    run.Press(Key('b'), 60);
+    run.Press(Key('D'), 30);
+    run.Press(Key('R'), 30);
+    run.Shot("focus-buttons");
+    run.Press(Key('b'), 30);
+    run.Press(Key('r'), 20);
+    run.Shot("views");
+    Flow::SetCardRoot(card + "/empty");
+    Run none;
+    none.out = run.out;
+    none.app.Start();
+    none.Press({}, 30);
+    none.Shot("sources-welcome");
+    none.Press(Key('b'), 60);
+    none.Shot("no-games");
 }
 
 } // namespace
@@ -822,6 +887,10 @@ int main(int argc, char** argv) {
         run.Act("media");
         run.Press({}, 60);
         run.Shot("94z-media-empty");
+        return 0;
+    }
+    if (std::getenv("PREVIEW_WIKI")) {
+        WikiPictures(run, argv[1]); // (that part alone)
         return 0;
     }
     if (std::getenv("PREVIEW_HOMEBREW")) {

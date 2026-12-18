@@ -29,7 +29,7 @@ frames in a row (or on the very first frame, when there is no earlier frame to r
 2. shows the error at the bottom of the screen;
 3. marks the style as unusable ("can't be used" on the Styles screen) and switches to the last style that worked.
 
-Fix the file and press **Y** on Settings > Styles to read it again.
+Fix the file and press **Y** on Settings > Look > Style to read it again.
 
 Bad values inside items don't cause errors: a field of the wrong type is ignored and its default used. Note that booleans
 must be `true` / `false` (`outline: 1` is ignored), and numbers must be numbers (`h: "100"` is ignored).

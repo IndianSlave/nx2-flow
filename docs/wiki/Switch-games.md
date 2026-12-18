@@ -5,18 +5,18 @@ their file as it is, with an overlay over the game and options LayeredFS can't g
 
 > [!NOTE]
 > Only **64-bit** games. A 32-bit Switch game always starts through [LayeredFS](Compatibility-and-LayeredFS.md): nx2-flow knows
-> which is which, and shows only what works.
+> which is which, and shows only what works. Since 0.9.0 those have their saves on the card and [an overlay](Overlay.md#32-bit-games) too.
 
 ## What you need
 
-1. The [Switch modules](Switch-modules.md), taken from your own console once. nx2-flow does it for you.
+1. On a Switch 2, the [Switch modules](Switch-modules.md), taken from your own console once. nx2-flow does it for you.
 2. For NSP and XCI files, your console's keys at `/switch/prod.keys`.
 3. The game, as any of these:
 
 | Kind | How it is read |
 |---|---|
 | NSP file | In place. Its update and its DLC can be in the same file, or as other NSP files in the same folder. |
-| XCI file (a game card's dump) | In place, with the update and DLC that are on the card, or beside it. A card with several games shows each one by itself. |
+| XCI file (a game card's dump) | In place, with the update and DLC that are on the card, or beside it. A card with several games shows each one by itself, each with its own update and DLC (0.9.0). |
 | Unpacked folder (`exefs/` and `romfs.bin`) | In place, with the DLC in its `aoc/` folder. |
 | The same files in parts, for FAT32 | On the card: `Game.nsp.001`, `Game.nsp.002`... The [companion](Companion-app.md) cuts them as it sends them. On a USB drive: [a folder of parts](Games-from-a-USB-drive.md#files-on-the-drive-080). |
 
@@ -35,16 +35,17 @@ in handheld: *Console mode: Docked* gives it the docked size there too.
 | | Game loader | LayeredFS |
 |---|---|---|
 | The game runs | From its own file | In place of a title installed on the console |
-| Needs unpacking first | No | Yes |
-| Overlay, frame rate, CPU cores, FSR 1 | Yes | No |
-| Mods, ExeFS patches, slots of saves | Yes | Yes |
+| Writes to the card first | No | Yes, once: the game is [prepared or unpacked](Compatibility-and-LayeredFS.md#preparing-or-unpacking-nup-nsp-and-xci-files) |
+| Overlay, frame rate, CPU cores, FSR 1 | Yes | No (32-bit games: some of it) |
+| Mods, ExeFS patches, slots of saves | Yes | Yes (a prepared game takes no RomFS mods) |
 | 32-bit games | No | Yes |
 | Default for | Switch games | Switch 2 games |
 
 Each game has its own choice in **Options > Start > Start with**. The default for each console's games is in
 **Settings > Starting games**: *Switch games* and *Switch 2 games*.
 
-The same game can be used both ways: its options and slots of saves belong to the game, not to the way it starts.
+The same game can be used both ways, with the same options and mods. Its saves are kept apart: in **Saved data**, *Import game loader
+saves* copies them to LayeredFS's slots.
 
 ## The overlay
 
@@ -92,6 +93,15 @@ It was called *Handheld boost* before 0.8.0. It is the same option, and what you
 
 It is found by itself: in the game's file, in other files of the same folder, or in an unpacked game's `aoc/`. **Add-on content
 (DLC)** in the game's options turns it off, for a game that doesn't start with it.
+
+## On a Switch 1 (nxflow)
+
+From 0.9.0 the menu and its game loader run on a Switch 1 with Atmosphère too, as **nxflow** ([how to install
+it](Installation.md#on-a-switch-1-nxflow)).
+
+- **64-bit games** start with the game loader, from their file or folder. No Switch modules are needed: it is their own console.
+- **32-bit games** start in place of an installed title, through Atmosphère. The game is prepared once, and its file must stay where it is.
+- **Not there:** Switch 2 games, *Screen refresh rate*, *Docked speeds in handheld*, *FSR 1*, *Compat memory* and *VRR*.
 
 ## When a game doesn't start
 

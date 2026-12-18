@@ -18,9 +18,9 @@ out. It is under the **GNU General Public License, version 2 or later**, as toro
   they were, the size shown is of them all, and the loader is given the first part (or the folder, when the parts have no name
   of their own). Files that only look like parts (`x.001`, `x.002`; a folder of `0`, `1`) and aren't called `.nup` are listed
   only when they are a NUP file.
-- **Shows them as cases on a shelf**, in nine ways (`L` / `R`): a game's cover from `/nx2-flow/covers` when there is one, and
+- **Shows them as cases on a shelf**, in 26 built-in ways (a stick pressed in goes to the next; `L` / `R` go through the views): a game's cover from `/nx2-flow/covers` when there is one, and
   otherwise a case made of the icon the NUP file has and the game's name.
-- **A game's options** (`Y`):
+- **A game's options** (`X`):
   - the detailed log on or off (the empty file `debug` in the game's folder);
   - which set of mods is laid over the game (`mods/`, or a folder of `modsets/`; `game.cfg`'s `modset`);
   - its **slots of saved data**: `default` is `save/`, the others are folders of `saves/`. The list says which is in use; a slot
@@ -37,19 +37,19 @@ out. It is under the **GNU General Public License, version 2 or later**, as toro
 - **Starts a game** (`A`): asks the homebrew loader to start `/switch/nx2-flow/nx2-game.nro` next, with the NUP file, this
   menu's own path and, when the game has one set, `room=<MB>` as its arguments, and exits. If `nx2-game.nro` isn't there, it
   says so.
-- **Receives files from a computer** (`ZL`, or Settings): what Toronja Transfer does, in the menu. See below.
+- **Receives files from a computer** (the signal button, or Settings): what Toronja Transfer does, in the menu. See below.
 
 | Button | On the shelf | In a panel |
 |---|---|---|
 | Left / Right | the game before, the next | change the focused line |
 | `A` | start the game | change it, open it, say yes |
-| `X` | turn the case round | advanced: automatic; slots: delete; folder picker: use this folder |
-| `Y` | the game's options | |
-| `L` / `R` | how the games stand | |
-| `ZL` | files from a computer | |
+| `X` | the game's options | advanced: automatic; slots: delete; folder picker: use this folder |
+| `Y` | turn the case round | |
+| `L` / `R` | the views | the category |
+| `ZL` / `ZR` | several games back or on | the category |
+| a stick pressed in | the next style | |
 | `-` | Settings | |
 | `B` | | back, or no |
-| `+` | leave the menu | |
 
 ## Building
 
@@ -149,14 +149,15 @@ out/preview/transfer_test <card folder> <seconds> [block KB] [queue] [KB a secon
 **GameTDB and title ids.** GameTDB names a game's art by a short code of its own, five letters and digits for this family of
 consoles (`https://art.gametdb.com/switch/cover/<region>/<code>.jpg`, and `coverfull`, `coverHQ`, `coverfullHQ`: checked
 against the site, by asking for headers only). **A NUP file has the game's title id and not that code**, and no public table
-that ties the two was found. So nothing is guessed: a game gets covers from GameTDB once `ids.txt` says which code it has.
+that ties the two was found. So the menu looks a game up by its name in GameTDB's own list of games (Settings > Covers > Find by
+name), and keeps the code it found in `ids.txt`; a code there by hand comes first.
 
 - `tools/fetch_covers.py`, on a computer: reads a folder of NUP files, takes codes from `--id <title id>=<code>` or an
   existing `ids.txt`, downloads the covers and writes them, with `ids.txt`, as the menu looks for them (`--card E:\` or
   `--out <folder>`). With `--match-titles` it looks a game's code up by its exact title in GameTDB's own list of games; that
   part could not be tried here (the site refused this computer's automated request for the list), and two games can share a
   name, so it is off unless asked for.
-- On the console: Settings, Download covers. For the games `ids.txt` has a code for, when the console has internet access.
+- On the console: Settings > Covers > Download missing covers, when the console has internet access.
 - **Games of the newer console**: whether GameTDB files them under `switch/` too, or anywhere yet, isn't known. A game with no
   cover shows a case made of its own icon and name.
 

@@ -159,13 +159,13 @@ Tips:
 - A file the menu can't read is skipped, and the reason is written to `/nx2-flow/style-log.txt`, after the style's id:
   "not a WAV file", "a WAV file with no sound in it", "a WAV file of a kind this doesn't play" (an encoding other than
   those above, such as 24-bit or float), or "a WAV file of more than two channels, or of an odd rate".
-- The user's Settings > Sounds and Settings > Music levels apply on top of the style's `volume`.
+- The user's Settings > Sound > Sounds and Settings > Sound > Music levels apply on top of the style's `volume`.
 
 ## Making a style, step by step
 
 ### 1. Copy a built-in as a template
 
-1. On the console, open **Settings > Styles**.
+1. On the console, open **Settings > Look > Style**.
 2. Select the built-in closest to what you want (a grid, a list, a row, an arranged grid with folders).
 3. Press **X**. The menu writes its `style.json` and `layout.js` to `/nx2-flow/styles/<id>-copy/` and says where.
 
@@ -206,7 +206,7 @@ is in [Style layout.js](Style-layout-js.md). There is no `console.log`; to see a
 ### 4. Test it on the console
 
 1. Put the card back (or send the files over FTP).
-2. Open **Settings > Styles** and press **Y**: the card's styles are read again. This also clears earlier failures.
+2. Open **Settings > Look > Style** and press **Y**: the card's styles are read again. This also clears earlier failures.
 3. Select your style and press **A** to use it. **B** back to the shelf.
 4. Change a file, then **Y** and **A** again to see the change.
 
@@ -281,4 +281,4 @@ Don't put pictures, sounds or fonts in a style that you have no right to share.
 | `"endless"` left out of a vertical list | the list wraps round from the last game to the first | `"endless": false` (grids and arranged styles are not endless by default) |
 | `"folders": true` in a line or vertical style | no folders show | folders need `"navigation": {"type": "grid"}` or `"arrange"` |
 | a button `"action"` the pills or the row don't know (`page_next`) | that pill or button is left out | `page_prev`, `page_next`, `prev` and `next` work only in `buttons.items` |
-| forgetting to press **Y** after editing | the old version is still shown | Settings > Styles, **Y** |
+| forgetting to press **Y** after editing | the old version is still shown | Settings > Look > Style, **Y** |

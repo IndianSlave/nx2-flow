@@ -1,7 +1,7 @@
 # The overlay
 
 A menu and a performance panel over the game, while you play. It is part of nx2-flow's **game loader** (0.8.0), so it is there for
-games started that way. A game started through LayeredFS has no overlay.
+games started that way. Of the games started through LayeredFS, only the 32-bit ones have it, [a smaller one](#32-bit-games) (0.9.0).
 
 ![The panel over a game](images/overlay-full.jpg)
 
@@ -27,14 +27,14 @@ scroll, tap **OK** or **Back** (touch hasn't been tried on a console yet).
 
 What you change is kept for the next time, in the game's own options.
 
-**To use other buttons:** in nx2-flow, **Settings > Overlay buttons**. There can be up to eight combinations, each of two buttons or
+**To use other buttons:** in nx2-flow, **Settings > Starting games > Overlay buttons**. There can be up to eight combinations, each of two buttons or
 more, held for as long as you say (from at once to 10 seconds).
 
 ## Turn it on or off
 
 | | By default | Change it |
 |---|---|---|
-| Switch games | On | The game's options > **Overlay** |
+| Switch games, 32-bit ones too | On | The game's options > **Overlay** |
 | Switch 2 games | Off | The same place. Read the warning first |
 
 > [!WARNING]
@@ -102,13 +102,26 @@ game from HOME and start it again. Put the choice back and the notice goes.
 |:-:|:-:|
 | ![The patches page](images/overlay-menu-patches.png)<br>**Patches**: *1440p* turned on, so *1080p* goes off, both at the next start | ![The notice in the panel](images/overlay-restart.jpg)<br>The notice in the panel, until then |
 
+## 32-bit games
+
+From 0.9.0, a 32-bit Switch game has an overlay of its own, opened with the same buttons. It is **experimental**.
+
+| | |
+|---|---|
+| It has | The performance panel with its settings, *Frame rate limit*, *Console mode* and *CPU boost*. |
+| Frame rate limit | 30 or 60 fps, or *Unlocked*: 40 counts as 30, and 120 as 60. |
+| Console mode | Read as the game starts: changed in the overlay, it waits for a restart. |
+| It doesn't have | Screen refresh rate, VRR, FSR 1, 3D resolution, forced frame rate, CPU cores, docked speeds in handheld, compat memory and patches. Those need the game loader. Patches are turned on and off in the game's options. |
+
+If the game stutters or closes, turn the overlay off in its options.
+
 ## It doesn't open
 
 | Check | |
 |---|---|
-| How the game starts | The game's options > **Start with** must say *Game loader*. A 32-bit Switch game can't have the overlay. |
+| How the game starts | A 64-bit game's options > **Start with** must say *Game loader*. |
 | The overlay's own switch | The game's options > **Overlay**: *On*. |
-| The buttons | Hold both for the whole two seconds. See **Settings > Overlay buttons** for the ones in use. |
+| The buttons | Hold both for the whole two seconds. See **Settings > Starting games > Overlay buttons** for the ones in use. |
 | The game | If it is still loading, wait for its first pictures. |
 
 If a game that opened before closes or stutters with the overlay, turn it off in that game's options, and

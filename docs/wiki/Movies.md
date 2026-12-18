@@ -6,7 +6,7 @@ From 0.8.0, nx2-flow plays the movies on your SD card. They are in the **Media**
 ## Watch one
 
 1. Copy your movies to `/nx2-flow/movies/` on the SD card. Folders inside it are read too, one level down.
-2. In nx2-flow, choose the style **Front**: press a stick in, or use **Settings > Style**.
+2. In nx2-flow, choose the style **Front**: press a stick in, or use **Settings > Look > Style**.
 3. Touch or click the **Media** button, at the top. The movies show where the games were.
 4. Press **A** on one.
 

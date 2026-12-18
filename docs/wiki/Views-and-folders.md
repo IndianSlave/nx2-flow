@@ -46,11 +46,11 @@ the card's own: the folders of `/switch/` as they are, not views.txt's. What is 
 homebrew menu sees it too:
 
 - **A** on a folder opens it; **B** goes up a level. `{folder}` in a style's text shows where you are (`sdmc:/switch/Tools/`).
-- **Y** (Options) on a program: **Start**, **Star** (starred ones are listed first; the star is the homebrew menu's own
+- **X** on a program: **Start**, **Star** (starred ones are listed first; the star is the homebrew menu's own
   `.<name>.star` file beside the program), **Move to a folder** (the program's own folder moves with it), **New folder here**,
   **Views and folders** (views of picks), **Delete** (its file, after a question; its own folder too when nothing else is left
   in it).
-- **Y** on a folder: **Open**, **Star**, **Rename**, **Move to a folder**, **New folder here**, **Delete the folder** (what is in
+- **X** on a folder: **Open**, **Star**, **Rename**, **Move to a folder**, **New folder here**, **Delete the folder** (what is in
   it goes up a level first; no program is deleted).
 - In a style with pages (Channels, Glass, Pastel), **A** on an empty place makes a folder of the card's there, and a program
   carried onto a folder is moved into it.
@@ -89,7 +89,7 @@ The views are kept in `/nx2-flow/views.txt`.
 |---|---|
 | Name | **A** renames it. |
 | Shows | Left / Right: what of its games it shows. |
-| In L-Stick's views | *Shown* or *Hidden*. A hidden view is passed over on the shelf; it stays here, to show again or open from here. One view at least stays shown. |
+| In L-Stick's views | *Shown* or *Hidden*. A hidden view is passed over by **L** and **R** on the shelf; it stays here, to show again or open from here. One view at least stays shown. |
 | Layout | Its own style, used when the view opens. **A** shows a miniature of each style's layout with its name, to choose from; left / right go through them. *The menu's*: the style in use stays. |
 | Folder of games 1, 2... | Where its games are read from (below). Left / Right: the **SD card**, a **USB drive** or a **PC**. **A**: the folder. **X**: takes it off. |
 | Add a folder of games | Up to 10. |
@@ -98,7 +98,7 @@ The views are kept in `/nx2-flow/views.txt`.
 
 ### Folders of games
 
-A view with no folders of its own shows the menu's games (from **Settings > Games from**). With folders of its own, it
+A view with no folders of its own shows the menu's games (from **Settings > USB drive and PC > Games from**). With folders of its own, it
 shows only theirs:
 
 - They are read when the view is opened, on a thread of their own. Games are listed as they are found, while a line runs
@@ -158,8 +158,8 @@ A folder shows its first letter, unless it has a picture of its own:
 For a **game** or a **homebrew program**:
 
 1. Select it on the shelf.
-2. A game: focus **Options**, press **A**, then **A** on the **Views and folders** row. A homebrew program: focus
-   **Options** and press **A**.
+2. Press **X**. A game: its options open; go to **Library** and press **A** on **Views and folders**. A homebrew program: choose
+   **Views and folders**.
 3. The screen lists the views that show *The ones you pick*, and the folders of the view in use.
 4. **A** (or left / right) puts it in that view or folder, or takes it out. Putting it in a folder takes it out of the
    view's other folders.

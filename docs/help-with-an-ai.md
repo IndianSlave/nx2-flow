@@ -327,7 +327,7 @@ to the program, crash.txt is written at the next start of that game, if the cons
 could not be asked (then a close from the HOME menu can leave one too, and the file says it can't tell). A game closed
 from the HOME menu with nothing recorded leaves none. With no crash.txt of that run, ask for log.txt, or log.prev.txt when
 a game was started again since. Ask the
-person to turn on "Detailed log" in the game's options (Y) and run again when the log says too little. The menu shows
+person to turn on "Detailed log" in the game's options (X) and run again when the log says too little. The menu shows
 the last log or crash report on the console itself (Y, "View last log" / "View crash log").
 
 Lines are tagged by who wrote them: [nx2] the loader's start and memory, [game] reading the NUP file and the game's modules,

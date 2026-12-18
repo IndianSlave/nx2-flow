@@ -184,7 +184,7 @@ of another region, or one its file told wrongly, can be put right so.
 ## Views
 
 The menu adds a view for each plugin the first time it sees it (`plugin:<id>`, named by its `name`); a view deleted by
-the user is not added again. In Settings > Views and folders a view's source can also be `Plugins` (every plugin's games)
+the user is not added again. In Settings > Views a view's source can also be `Plugins` (every plugin's games)
 or any one plugin. The `Everything` view has them too. Two plugins of the same platform each get their own view: give
 them different names (`Nintendo 3DS` for Toronja, `Nintendo 3DS (3ds-nx)` for 3ds-nx).
 
@@ -337,5 +337,5 @@ goes to its launcher; its "Exit" (B) then comes back to nx2-flow, in the view th
   (the game loader starting the program and answering its SD card's reads from the drive or the PC) is for later.
   dolphin-nx's Switch 2 build (`dolphin-nx2.nro`) has no USB drives at all: its own code says kaiHEN's USB host service never
   answers there.
-- Settings > Games from (the menu's own games of a USB drive or a PC) doesn't list plugins' games: a view's folders do.
+- Settings > USB drive and PC > Games from (the menu's own games of a USB drive or a PC) doesn't list plugins' games: a view's folders do.
 - Saves and mods are the program's own; the menu gives a game only the options its plugin says.

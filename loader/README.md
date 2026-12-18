@@ -43,7 +43,8 @@ card and how the two programs talk.
 Needs devkitPro (devkitA64) and ounce-devkit (libounce), and Python 3.10 or newer.
 
 ```bash
-python tools/build_loader.py          # out/nx2-game.nro
+python tools/build_loader.py                    # out/nx2-game.nro
+python tools/build_loader.py --target switch    # out/switch1/nx2-game.nro, for a Switch 1 (nxflow)
 ```
 
 ## Trying it without the menu

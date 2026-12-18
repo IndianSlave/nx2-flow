@@ -17,7 +17,7 @@ Your console's keys are dumped by yourself (for example with Lockpick_RCM). With
 ## Steps
 
 1. Put the game card in the slot.
-2. Open **Settings > Back up a game card** and press **A**. (Some styles have a button for it on the shelf.)
+2. Open **Settings > Library > Back up a game card** and press **A**. (Some styles have a button for it on the shelf.)
 3. The menu asks **Back up the game card?** It says how much data the card has, and how much room is free on the SD card.
 4. Choose:
    - **A**: XCI file.

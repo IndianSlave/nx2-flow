@@ -46,6 +46,7 @@ kind's name in its first line (`none`: it can be on with any other).
 |---|---|
 | The version | A patch is made for one version of one game: its file's name is that version's *build id*. After an update it needs a new one. nx2-flow lists only patches for the code it finds. |
 | The folder | `modsets/<name>/` must have the game's folders right inside (or in `romfs/`), not one level deeper. |
+| Prepared games | (0.9.0) Through LayeredFS, a game that was *prepared* takes no mods of files, only patches: [unpack it](Compatibility-and-LayeredFS.md#preparing-or-unpacking-nup-nsp-and-xci-files). |
 | Loose files | Through LayeredFS, a game unpacked as a `romfs/` folder takes no mods. Unpack it again, to get a `romfs.bin`. |
 | A large mod | Textures and models may need more memory: see *Compat memory* in [Performance and Overlay](Using-the-menu.md#performance-and-overlay). |
 

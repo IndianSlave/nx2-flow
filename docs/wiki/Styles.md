@@ -54,7 +54,7 @@ of boxes or OBJ files).
 
 ## Installing a style
 
-- **By hand:** copy the folder to `/nx2-flow/styles/<id>/` on the SD card, then open Settings > Styles and press **Y**
+- **By hand:** copy the folder to `/nx2-flow/styles/<id>/` on the SD card, then open Settings > Look > Style and press **Y**
   (read again), or restart the menu.
 - **With the companion:** on its Styles page, install from a `.zip` or a folder. `style.json` may be at the top of the zip
   or one folder inside it. The companion checks that `style.json` is valid JSON and that the layout file it names
@@ -69,7 +69,7 @@ of boxes or OBJ files).
 
 ## Managing styles on the console
 
-Settings > **Styles** lists every style, with its description, author and folder.
+Settings > Look > **Style** lists every style, with its description, author and folder.
 
 ![The Styles screen](images/style-screen.png)
 
@@ -84,7 +84,7 @@ Settings > **Styles** lists every style, with its description, author and folder
 
 On the shelf, pressing either **stick** in steps through the styles in the cycle, skipping any that can't be used. The menu remembers
 the style in use (`menu.cfg`'s `style`, by id or name) and the styles left out of the cycle (`styles_off`, a
-comma-separated list of ids). A view can keep its own style (Settings > Views and folders, **Y** on a view).
+comma-separated list of ids). A view can keep its own style (Settings > Views, **A** on a view, its Layout row).
 
 ### Starting from a built-in
 
@@ -127,7 +127,7 @@ The [Style files guide](Style-files-guide.md#common-mistakes) has a longer check
 
 ## Software and GPU drawing
 
-The menu draws with the console's GPU, or in software (Settings > Renderer). Your style works in both, with these
+The menu draws with the console's GPU, or in software (Settings > Look > Renderer). Your style works in both, with these
 differences:
 
 - **Built-in styles with a `"native"` key** (Showroom, Coverflow, Shelf, Carousel, Arc, Stack, Spotlight, Bookshelf,
@@ -160,7 +160,7 @@ range are clamped.
 
 | key | type | default | description |
 |---|---|---|---|
-| `endless` | bool | `true`; `false` in grids | left and right wrap round from the last game to the first. Only when Settings > Endless shelf is on and there are 2+ games. When the key is left out, a style with `"navigation": {"type": "grid"}` or `"arrange"` gets `false` |
+| `endless` | bool | `true`; `false` in grids | left and right wrap round from the last game to the first. Only when Settings > Look > Endless shelf is on and there are 2+ games. When the key is left out, a style with `"navigation": {"type": "grid"}` or `"arrange"` gets `false` |
 | `navigation.type` | string | `"line"` | `"line"`: left and right move one game. `"grid"`: up and down move a row, left and right one game. `"vertical"`: up, down, left and right all move one game |
 | `navigation.columns` | number | `1` | games per row for `"grid"` (min 1); passed to the layout as `ctx.columns` |
 | `navigation.select` | string | `"zoom"` in a line; `"start"` otherwise | what **A** on a game does: `"zoom"` brings it forward, its case large with a Start and an Options button (as WiiFlow); `"start"` starts it at once. Never `"zoom"` in an arranged style. The built-in Front, Home, Showcase, Super and Tiles say `"start"` |
@@ -391,7 +391,7 @@ Placeholders filled in every frame:
 | `{count}` | how many items the view shows |
 | `{index}` | the selected item's number, from 1 |
 | `{style}` | the style's name |
-| `{source}` | where the games listed are: `SD` or `USB` (Settings > Games from) |
+| `{source}` | where the games listed are: `SD` or `USB` (Settings > USB drive and PC > Games from) |
 | `{view}` | the view's name |
 | `{folder}` | the folder open: in the homebrew view a path of the card (`sdmc:/switch/Tools/`), elsewhere the folder's name |
 | `{path}` | where the selected item is on the card: a homebrew program's file, a folder of the card's |
@@ -454,7 +454,7 @@ The actions:
 | `views` | V | the next view | yes | yes | yes |
 | `dump` | D | back up a game card | yes | yes | yes |
 | `extraction` | | the extraction screen: unpack, cut in parts, join, delete game files | yes | yes | yes |
-| `source` | | the games of the SD card, or of a USB drive (experimental): Settings > Games from, switched | yes | yes | yes |
+| `source` | | the games of the SD card, or of a USB drive (experimental): Settings > USB drive and PC > Games from, switched | yes | yes | yes |
 | `page_prev`, `page_next` | ZL / ZR on the games | a page back or on: in an arranged style a page, elsewhere a jump of several games, as ZL / ZR | | | yes |
 | `prev`, `next` | | one game back or on (in an arranged style: a page, as `page_prev` / `page_next`) | | | yes |
 | `games`, `media` | | the style's games, or its movies (only in a style with a [Media section](#media)) | | | yes |
@@ -665,16 +665,16 @@ style doesn't name keeps the menu's own sound.
 - **Music** is streamed from the card while it plays, so its length doesn't matter. It starts when the style is put in
   use and stops when another style (without that music) is.
 - A file that can't be read is left out, and the reason is written to `/nx2-flow/style-log.txt`.
-- The user's **Settings > Sounds** and **Settings > Music** levels (Off, Low, Medium, High) are applied on top of the
-  style's `volume`. Music is off when Settings > Music is Off.
+- The user's **Settings > Sound > Sounds** and **Settings > Sound > Music** levels (Off, Low, Medium, High) are applied on top of the
+  style's `volume`. Music is off when Settings > Sound > Music is Off.
 
 See the [Style files guide](Style-files-guide.md#sounds-and-music) for sizes and how to convert files.
 
 ### Folders, arranged pages and endless shelves
 
-- **`endless`** wraps the shelf round. It needs the user's Settings > Endless shelf on, and only applies to left and
+- **`endless`** wraps the shelf round. It needs the user's Settings > Look > Endless shelf on, and only applies to left and
   right. It is off by default in grid and arranged styles; set `"endless": false` for vertical lists too.
-- **`folders`**: the views' folders (Settings > Views and folders) appear as items only in styles with `"folders": true`
+- **`folders`**: the views' folders (Settings > Views) appear as items only in styles with `"folders": true`
   **and** either `"navigation": {"type": "grid"}` or `"arrange"`. Elsewhere, games in folders are listed normally. In the
   homebrew view, the folders are the card's: those of `/switch/`, as the homebrew menu shows them (see
   [Views and folders](Views-and-folders.md#the-homebrew-view-and-the-cards-folders)); their folder picture is drawn in the
