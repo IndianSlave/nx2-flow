@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -80,7 +81,11 @@ static int recv_all(void *b, size_t n) {
     char *p = b;
     while (n) {
         const ssize_t k = recv(sock, p, n, 0);
-        if (k <= 0) return -1;
+        if (k <= 0) {
+            static u32 told;
+            if (told++ < 20) nx2_log("[remote] recv of %u bytes: %d, errno %d\n", (u64)n, (s64)k, (s64)(k ? errno : 0));
+            return -1;
+        }
         p += k, n -= (size_t)k;
     }
     return 0;
@@ -122,16 +127,18 @@ static int net_open(int file) {
     rf[file].size = r.size, net_file = file;
     return 0;
 }
+static u8 net_piece[PIECE] __attribute__((aligned(0x1000)));
 static int net_read_once(int file, u64 at, u8 *to, u64 size) {
     if (sock < 0 && net_connect()) return -1;
     if (net_file != file && net_open(file)) return -1;
     while (size) {
         const u32 n = size > PIECE ? PIECE : (u32)size;
         NetReply r;
-        if (net_exchange(OP_READ, at, n, NULL, &r) || r.size != n || recv_all(to, n)) {
+        if (net_exchange(OP_READ, at, n, NULL, &r) || r.size != n || recv_all(net_piece, n)) {
             net_drop();
             return -1;
         }
+        memcpy(to, net_piece, n);
         at += n, to += n, size -= n;
     }
     return 0;
