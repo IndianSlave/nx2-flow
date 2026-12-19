@@ -9,6 +9,7 @@
 #include "spinlock.h"
 #include "preselected.h"
 #include "bcat_offline.h"
+#include "ldn_patch.h"
 #include "remote.h"
 
 static Nx2BcatState bcat_state;
@@ -176,11 +177,12 @@ static const char *session_name(u32 h) {
         if (sessions[k].handle == h) return sessions[k].name;
     return "?";
 }
-// (the sessions the port answers for: the file system's, the applet's, add-on content's, account's, the loader's, bcat's, and sm: itself)
+// (the sessions the port answers for: the file system's, the applet's, add-on content's, account's, the loader's, ldn's, bcat's, and sm: itself)
 static int session_kept(const char *n) {
     return (n[0] == 'f' && n[1] == 's' && n[2] == 'p') || (n[0] == 'a' && n[1] == 'p' && n[2] == 'p') || (n[0] == 'a' && n[1] == 'o' && n[2] == 'c') ||
            (n[0] == 'a' && n[1] == 'c' && n[2] == 'c' && n[3] == ':') || (n[0] == 'l' && n[1] == 'd' && n[2] == 'r') ||
-           (n[0] == 'b' && n[1] == 'c' && n[2] == 'a' && n[3] == 't') || (n[0] == 's' && n[1] == 'm' && n[2] == ':') || n[0] == '~';
+           (n[0] == 'l' && n[1] == 'd' && n[2] == 'n') || (n[0] == 'b' && n[1] == 'c' && n[2] == 'a' && n[3] == 't') ||
+           (n[0] == 's' && n[1] == 'm' && n[2] == ':') || n[0] == '~';
 }
 static int made_object(const char *n) {  // ("aoc:u.100": what a service's command 100 gave, not the service)
     while (*n && *n != '.') n++;
@@ -1047,6 +1049,8 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
     }
     for (u32 k = 0; (gpu_103 || gpu_104) && k < 0x20; k++) gpu_asked[k] = m[k];
 #endif
+    Nx2LdnReq ldn_req = {0};
+    if (!forced) nx2_ldn_before(m, who, &ldn_req);
     u32 rc = forced ? 0 : svcSendSyncRequest(h);
 #if defined(__SWITCH2__) && defined(NX2_LOADER)
     if (vi2_rates) nx2_log("[vi2] ... answered: %x\n", (u64)(rc ? rc : short_result(m)));
@@ -1131,6 +1135,7 @@ static void send_sync(u64 *r, const char *module, u64 off, int log) {
         else put32(m + 4, 1), put32(m + 8, 0x1015);
     }
     if (bytes) bytes_said("the system answered", m);
+    if (!forced) nx2_ldn_after(m, who, &ldn_req, rc);
 #ifdef __SWITCH2__
     if (applet_watch) bytes_said("the system answered", m);
     // (the system's message that the program is to close, 4: the user closed the game. A run that ends after it is not one that
