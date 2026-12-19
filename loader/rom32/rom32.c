@@ -726,6 +726,7 @@ static u32 rom_read(u64 at, u8 *to, u32 size) {
 }
 
 // ---------------------------------------------------------------- the messages
+static void acc_note(u32 h, const u8 *name);  // (below: the save's thumbnail)
 static void sm_request(u32 h, u8 *m, u32 size, u32 *rc) {
     // sm:'s GetService, in either form: the name of the service whose session it gives
     const u32 type = rd32(m) & 0xFFFF;
@@ -744,7 +745,10 @@ static void sm_request(u32 h, u8 *m, u32 size, u32 *rc) {
     }
     const int fs = name && name[0] == 'f' && name[1] == 's' && name[2] == 'p' && name[3] == '-' && name[4] == 's' &&
                    name[5] == 'r' && name[6] == 'v' && !name[7];
+    u8 acc_name[4] = {0};
+    if (name) memcpy(acc_name, name, 4);  // (the answer comes in the same buffer)
     *rc = forward(h, m, size);
+    if (name && !*rc) acc_note(moved_handle(m), acc_name);
     if (fs && !*rc) {
         const u32 got = moved_handle(m);
         if (got) {
@@ -783,6 +787,48 @@ __attribute__((used)) volatile struct {
     char magic[16];
     char dir[0x200];  // (as kaiHEN and fsp-srv take it: "/nx2-flow/...", without "sdmc:")
 } rom32_saves = {"NX2ROM32-SAVES1", {0}};
+// ---- the save's thumbnail. A game may give its save a picture (the account service's StoreSaveDataThumbnail, 110) or take it away
+// (111): the system keeps it for the title the game runs in the place of, and shows it where the title's users are chosen. With the
+// saves on the card both are answered here as done; with the title's own they go to the service.
+static u32 acc_handles[8];  // sessions of acc:u0, acc:u1 or acc:su (0: a free place)
+static int is_acc(u32 h) {
+    for (u32 k = 0; k < 8; k++)
+        if (h && acc_handles[k] == h) return 1;
+    return 0;
+}
+// (a session sm gave, by its service's name: the same number may have been a closed session of the account service's)
+static void acc_note(u32 h, const u8 *name) {
+    const int acc = name[0] == 'a' && name[1] == 'c' && name[2] == 'c' && name[3] == ':';
+    if (!h || is_acc(h) == acc) return;
+    take();
+    for (u32 k = 0; k < 8; k++) {
+        if (acc_handles[k] != (acc ? 0 : h)) continue;
+        acc_handles[k] = acc ? h : 0;
+        break;
+    }
+    give();
+}
+// 1: answered here
+static int acc_request(u8 *m) {
+    if (!rom32_saves.dir[0]) return 0;
+    const u32 type = rd32(m) & 0xFFFF;
+    const u8 *d = data_start(m, 0, 0);
+    if ((type != 4 && type != 6) || d + 32 > m + 0x100) return 0;
+    const int domain = rd32(d) != 0x49434653u;  // "SFCI"
+    if (domain) d += 16;
+    if (rd32(d) != 0x49434653u || (domain && d[-16] != 1)) return 0;
+    const u32 cmd = rd32(d + 8);
+    if (cmd != 110 && cmd != 111) return 0;
+    if (domain) {
+        answer(m, 0, "", 0, 0);
+        return 1;
+    }
+    memset(m, 0, 0x100);
+    wr32(m + 4, (16 + 16) / 4);
+    wr32(m + 16, 0x4F434653u);  // "SFCO", and a result of 0
+    return 1;
+}
+
 // The game's settings, written into the module by nx2-flow (after its mark NX2ROM32-GAME01): its game.cfg on the card, as fsp-srv takes
 // the path (nx2_rom32_keep writes the overlay's choices there), and the console mode the game is told (0 the console's own, 1
 // handheld, 2 docked: game.cfg mode=)
@@ -1035,6 +1081,7 @@ __attribute__((visibility("default"))) u32 _ZN2nn2sf4hipc15SendSyncRequestENS_3s
         if (fs_request(h, m, size, &rc)) return rc;
         return forward(h, m, size);
     }
+    if (is_acc(h) && acc_request(m)) return 0;
     if (type == 17 || type == 4) {
         u32 rc;
         sm_request(h, m, size, &rc);
@@ -1070,6 +1117,7 @@ __attribute__((visibility("default"))) u32 _ZN2nn2sm16GetServiceHandleEPNS_3svc6
         add_fs(*out);
         give();
     }
+    if (!rc && len >= 4) acc_note(*out, (const u8 *)name);
     return rc;
 }
 
