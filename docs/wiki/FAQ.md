@@ -23,7 +23,7 @@ one and press **A**. You can also tap them, or click them with a Joy-Con 2 used 
 
 ### Which kaiHEN do I need?
 
-**20261128.1 or later** to start games through LayeredFS. In Settings, the help of **Switch 2 games** says whether this kaiHEN
+The game loader, the default way since 0.9.1, works with any. **20261128.1 or later** to start games through LayeredFS. In Settings, the help of **Switch 2 games** says whether this kaiHEN
 has LayeredFS. With an older kaiHEN, games start with the game loader only.
 
 ## Games
@@ -125,8 +125,9 @@ Through LayeredFS, with a `standin.nso` older than 0.8.0. Copy the one of the la
 
 ### Can I choose how a game starts?
 
-Yes. Switch games start with the [game loader](Switch-games.md) and Switch 2 games through LayeredFS unless you say otherwise: in
-**Settings > Starting games** for all of them, or in a game's options > **Start with** for one. A 32-bit Switch game only has
+Yes. Since 0.9.1 every game starts with the game loader, Switch 2 games too, and that is the recommended way. LayeredFS is only needed
+if a game fails with it: choose it in that game's options (**X**) > **Start with**. **Settings > Starting games** changes it for all
+of them. A 32-bit Switch game only has
 LayeredFS, with its saves on the card and [an overlay](Overlay.md#32-bit-games) since 0.9.0.
 
 ### It says *Switch modules needed*
@@ -135,6 +136,12 @@ The game loader runs Switch games with three files of your own console, taken ou
 Switch game: see [Switch modules](Switch-modules.md).
 
 ## Saves
+
+### I updated to 0.9.1 and a Switch 2 game asks about my save, or starts from the beginning
+
+It starts with the game loader now, which keeps its saves apart from LayeredFS's. Nothing was deleted. Answer **A** to *Bring your
+LayeredFS save?*, or copy it later from **X > Saved data > Import LayeredFS save**. To go on as before, set **X > Start with** to
+*LayeredFS*.
 
 ### Where are my saves?
 

@@ -6,7 +6,7 @@
 > [!IMPORTANT]
 > **Only use dumps of games you legally own and dumped.** No games, keys, or console files are included or provided.
 
-**nx2-flow** is a visual game launcher and library manager for Nintendo Switch 2 running **kaiHEN**. Drop your game dumps onto your SD card and play them: Switch games straight from their file with its own game loader, Switch 2 games through LayeredFS, and other consoles' games with the emulators you have installed.
+**nx2-flow** is a visual game launcher and library manager for Nintendo Switch 2 running **kaiHEN**. Drop your game dumps onto your SD card and play them: Switch 2 and Switch games straight from their file with its own game loader, and other consoles' games with the emulators you have installed.
 
 On a **Switch 1 with Atmosphère** the same menu is called **nxflow** (`0.9+`): see [On a Switch 1](#on-a-switch-1-nxflow).
 
@@ -19,7 +19,10 @@ On a **Switch 1 with Atmosphère** the same menu is called **nxflow** (`0.9+`): 
 | [![Details](docs/images/thumbs/details.jpg)](docs/images/details.png)<br>Details | [![Pastel](docs/images/thumbs/pastel.jpg)](docs/images/pastel.png)<br>Pastel | [![Cards](docs/images/thumbs/cards.jpg)](docs/images/cards.png)<br>Cards |
 | [![Open folder](docs/images/thumbs/folder-open.jpg)](docs/images/folder-open.png)<br>Folders | [![Styles menu](docs/images/thumbs/styles-screen.jpg)](docs/images/styles-screen.png)<br>Styles | [![Joy-Con 2 pointer](docs/images/thumbs/pointer.jpg)](docs/images/pointer.png)<br>Joy-Con 2 Pointer |
 
-**New in 0.9 (pre-release):** [plugins](docs/plugins.md) that put GameCube, Wii and 3DS games on the shelf, nxflow for the Switch 1, LayeredFS games prepared instead of unpacked, 32-bit games with the overlay and saves on the card, cases with each console's size and colour, and every style redrawn. The latest stable version is [0.8.2](https://github.com/Olmectron/nx2-flow/releases/tag/v0.8.2); this page describes 0.9.
+> [!IMPORTANT]
+> **Since 0.9.1 (pre-release) the game loader is the default for every game, Switch 2 games too.** You only need LayeredFS if a game fails with the game loader: press **X** on it and set **Start with** to *LayeredFS*. Saves made through LayeredFS are kept, and the menu offers to copy them the first time.
+
+**New in 0.9 (pre-release; the latest stable version is [0.8.2](https://github.com/Olmectron/nx2-flow/releases/tag/v0.8.2)):** [plugins](docs/plugins.md) that put GameCube, Wii and 3DS games on the shelf, nxflow for the Switch 1, LayeredFS games prepared instead of unpacked, 32-bit games with the overlay and saves on the card, cases with each console's size and colour, and every style redrawn.
 
 | | |
 |:-:|:-:|
@@ -31,12 +34,12 @@ On a **Switch 1 with Atmosphère** the same menu is called **nxflow** (`0.9+`): 
 
 ## Quick Start
 
-1. **Install kaiHEN (`20261201` or newer).** For Whole RomFS, or LayeredFS games from a USB drive / PC, also extract `kaihen-nx2-fork-20261208.1.zip`, attached to the [nx2-flow releases](https://github.com/Olmectron/nx2-flow/releases), over [SeanHeuc/kaihen `20261208.1`](https://github.com/SeanHeuc/kaihen/releases/tag/20261208.1) ([direct download](https://github.com/SeanHeuc/kaihen/releases/download/20261208.1/kaiHEN-20261208.1.zip)) (`/kaihen/bin/hen/main` and `/kaihen/bin/ro/main`). Without it the menu and the game loader work, but with LayeredFS smooth videos, quick starts and large games need it.
+1. **Install kaiHEN (`20261201` or newer).** For Whole RomFS, or LayeredFS games from a USB drive / PC, also extract `kaihen-nx2-fork-20261208.1.zip`, attached to the [nx2-flow releases](https://github.com/Olmectron/nx2-flow/releases), over [SeanHeuc/kaihen `20261208.1`](https://github.com/SeanHeuc/kaihen/releases/tag/20261208.1) ([direct download](https://github.com/SeanHeuc/kaihen/releases/download/20261208.1/kaiHEN-20261208.1.zip)) (`/kaihen/bin/hen/main` and `/kaihen/bin/ro/main`). Without it the menu and the game loader work; it is for LayeredFS, where smooth videos, quick starts and large games need it.
 2. **Install nx2-flow:** Unzip `nx2-flow-<version>.zip`, from the [releases](https://github.com/Olmectron/nx2-flow/releases), to the root of your SD card (**exFAT** recommended for games over 4 GB). When you update, copy all of it: `standin.nso` changes too.
 3. **Add games:** Place `.nup`, `.nsp`, `.xci`, or unpacked game folders in `/nx2-flow/games/` (or send them over Wi-Fi via **Settings → Transfer → Receive files from a computer**).
    - Reading `.nsp` or `.xci` files on the console requires your console's keys at `/switch/prod.keys`.
    - **Switch games (`0.8+`)** need three modules of your own console, once. nx2-flow takes them out by itself: open it over any Switch game and start one from it ([step by step](docs/wiki/Switch-modules.md)).
-4. **Launch:** Hold **R** while opening an installed game to enter `hbmenu`, open **nx2-flow**, and press **A** on any game.
+4. **Launch:** Hold **R** while opening an installed game (a Switch 2 one, to play Switch 2 games) to enter `hbmenu`, open **nx2-flow**, and press **A** on any game.
 
 ```text
 /switch/nx2-flow/nx2-flow.nro    Menu app
@@ -66,13 +69,14 @@ It has the same views, styles and plugins, without Switch 2 games. 64-bit games 
 
 There are two ways to start a game. Each game has its own choice (**X → Start with**), and its options and mods are the same for both.
 
-| | Game loader (`0.8+` for Switch games) | LayeredFS |
+| | Game loader (recommended) | LayeredFS |
 |---|---|---|
-| Default for | 64-bit Switch games | Switch 2 games and 32-bit Switch games |
+| Default for | Every game: Switch 2 (`0.9.1+`) and 64-bit Switch games | 32-bit Switch games only |
+| When to use it | Always first | Only if a game fails with the game loader |
 | How | The game runs from its own `.nsp`, `.xci`, `.nup` or folder, nothing unpacked | kaiHEN swaps an installed game's code and files with the game's |
 | In-game overlay and performance options | Yes | 32-bit games only, a smaller one (`0.9+`) |
 | Mods, patches, DLC and save slots | Yes | Yes, but no RomFS mods on a *prepared* game (below) |
-| Also needs | The [Switch modules](docs/wiki/Switch-modules.md), once (Switch games) | An installed title or game card of the same kind |
+| Also needs | Switch 2 games: the homebrew menu opened over a Switch 2 game. Switch games: the [Switch modules](docs/wiki/Switch-modules.md), once | An installed title or game card of the same kind |
 | Guide | [Switch games](docs/wiki/Switch-games.md) | [Compatibility & LayeredFS](docs/wiki/Compatibility-and-LayeredFS.md) |
 
 **With LayeredFS:**

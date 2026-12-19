@@ -135,7 +135,8 @@ private:
     enum class Ask { None, OpenAdvanced, DeleteSlot, MakeSlot, LeaveTransfer, LaunchWarning, Unpack, SmallSave, StopUnpack, Told, CardOut,
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
-                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder };
+                     RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder,
+                     HostSure, OldSaves, UseLayeredSaves };
 
     struct Row {
         std::string label;
@@ -308,6 +309,20 @@ private:
 
     // Slots of saved data.
     void LookAtSlots();
+    // The saves a game has from its starts through LayeredFS: a folder for each user in the slot of that name.
+    struct LayeredSave {
+        std::string id, name; // (the user's folder there, and the name they have on the console)
+        std::int64_t when{};  // (its newest file's time)
+    };
+    /// The newest first. Empty when there are none.
+    std::vector<LayeredSave> LayeredSaves(const Game& game, const std::string& slot) const;
+    /// One user's put in the game loader's slot of that name (the loader keeps one save for all).
+    bool TakeLayeredSave(const Game& game, const std::string& slot, const LayeredSave& from, std::string& error);
+    /// Asks what has to be asked before a start with the game loader. True: a question is on screen, and its answer starts the game.
+    bool AskBeforeLoader(const Game& game);
+    std::string host_answered, saves_answered; // (the game each question was answered for)
+    std::vector<LayeredSave> layered_saves;    // (the selected game's, when it starts with the game loader: read with its slots)
+    LayeredSave taking;                        // (the one a question is about)
     std::string SlotInUse() const;
     std::string NextSlotName() const;
     void BeginNewSlot(bool copy);
@@ -716,9 +731,10 @@ private:
     // Active host diagnostics (queried once at startup).
     HostInfo host;
 
-    // kaiHEN's LayeredFS (asked once at startup), and menu.cfg's "start": games start through it, or with the game loader.
+    // kaiHEN's LayeredFS (asked once at startup), and menu.cfg's "start_switch2": games start with the game loader, or through it.
+    // (Until 0.9.1 it was "start", LayeredFS by default and written so whether or not it was chosen: no longer read.)
     Platform::LayeredSupport lfs;
-    bool start_layered{true};  // (Switch 2 games)
+    bool start_layered{};      // (Switch 2 games)
     bool start1_layered{};     // (Switch games: menu.cfg's "start_switch")
     std::string game_language; // (menu.cfg's "language", a console language code; empty: the host game's own answer)
     bool compat_running{};     // (the Switch modules being taken out: compat_extract.h)

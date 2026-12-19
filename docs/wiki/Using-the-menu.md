@@ -143,7 +143,11 @@ A tap or a click works on the buttons too; beside them, it goes back. In a grid,
 game at once. A style can choose either way (`navigation.select` in its style.json, see [Styles](Styles.md)).
 
 The start itself shows no screen of settings first: what a game needs is set once in its options (below). What depends on the
-way it starts follows from what the game is and from [Settings](Settings.md) > **Starting games**: by default, a Switch game starts with the game loader and a Switch 2 game through LayeredFS.
+way it starts follows from what the game is and from [Settings](Settings.md) > **Starting games**: by default every game starts with the game loader (Switch 2 games too, since 0.9.1). LayeredFS is only needed for
+a game that fails with it, and for 32-bit Switch games.
+
+A game you played through LayeredFS before asks **Bring your LayeredFS save?** the first time: see
+[here](Compatibility-and-LayeredFS.md#a-game-you-already-played-through-layeredfs).
 
 ### A game folder (through LayeredFS)
 
@@ -224,7 +228,7 @@ options its plugin gives it, and an installed title only its mods, saves, views 
 
 | Row | What it does |
 |---|---|
-| Start with | *Default*, *LayeredFS* or *Game loader*. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
+| Start with | *Default* (the game loader, since 0.9.1), *LayeredFS* or *Game loader*. Choose LayeredFS if the game fails with the game loader. A 32-bit Switch game only has LayeredFS; a file on a USB drive or a PC only the game loader. |
 | Game language | (Game loader) The language this game is told the console has. The game must have it. |
 | Add-on content (DLC) | *Off* for a game that doesn't start with its DLC. Not for 32-bit games. |
 | In place of | (LayeredFS) The installed title the game runs in place of: *Automatic*, *The title the menu is opened over*, *At random*, or one title. |
@@ -389,6 +393,7 @@ Each game can keep several sets of saves, called slots. Open them from a game's 
 | New empty slot | Makes a slot with nothing in it. The game begins from nothing there. |
 | Duplicate "(slot)" | Makes a copy of the slot in use. |
 | Import game loader saves | Through LayeredFS only: copies what the game loader saved into the slot in use, for each user. A save already there is kept as `<user>.before-copy`. |
+| Import LayeredFS save: (user) | With the game loader only, when there are any (0.9.1): copies what that user saved through LayeredFS into the slot in use. What the slot had is kept as `save.before-copy`. |
 | Copy the console's saved data | Through LayeredFS only: copies each user's saves of this title from the console into a new slot. The console's own are only read. |
 
 **Y** opens the slot's **backups**: **Y** there makes one, with its date; **A** puts one back (the saves it replaces are kept aside);

@@ -6,7 +6,8 @@ This page is about the Switch 2. For a Switch 1, see [On a Switch 1 (nxflow)](#o
 
 - **A Switch 2 that runs kaiHEN.** kaiHEN is not part of nx2-flow. Set it up with kaiHEN's own pages:
   <https://ouncebrew.github.io/kaihensite/>.
-- **kaiHEN 20261128.1 or later** to start games through LayeredFS (the default way for Switch 2 games), 20261201 or later for their
+- **kaiHEN 20261128.1 or later** to start games through LayeredFS (only needed for 32-bit Switch games, and for a game that fails with
+  the game loader), 20261201 or later for their
   saves to stay on the card. With an older kaiHEN, or with its
   LayeredFS turned off, games start with the game loader only (not the 32-bit Switch games). The menu says so when it opens.
 - **For the nx2 fork's kaiHEN files** (Whole RomFS with smoother videos and faster starts, games from a USB drive or a PC):
@@ -21,7 +22,7 @@ This page is about the Switch 2. For a Switch 1, see [On a Switch 1 (nxflow)](#o
 
 ## Put it on the card
 
-1. Download `nx2-flow-<version>.zip` from the [releases](https://github.com/Olmectron/nx2-flow/releases). 0.9.0 is a pre-release; the
+1. Download `nx2-flow-<version>.zip` from the [releases](https://github.com/Olmectron/nx2-flow/releases). 0.9.1 is a pre-release; the
    [latest](https://github.com/Olmectron/nx2-flow/releases/latest) is the latest stable one.
 2. Unzip it onto the root of the SD card. You then have:
 
@@ -45,7 +46,8 @@ The folder `/nx2-flow/games/` is made the first time the menu opens, if it isn't
 3. The top of the screen says which title the menu was opened over (the "host") and what it has: memory, memory for graphics,
    system resource. A host with little memory is shown in yellow.
 
-The host matters for games started with the game loader. For games started through LayeredFS, see
+The host matters for games started with the game loader, the default way: **open the menu over a Switch 2 game to play Switch 2 games**.
+For games started through LayeredFS, see
 [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md).
 
 ## On a Switch 1 (nxflow)
@@ -78,10 +80,10 @@ and **Settings > Views** says which file goes where. All about it, and how to wr
 
 | On the card | What it is | How it starts |
 |---|---|---|
-| `Game.nup` | A NUP file (whole, or in parts) | Prepared or unpacked once, then through LayeredFS. Or with the game loader, as it is. |
+| `Game.nup` | A NUP file (whole, or in parts) | With the game loader, as it is. Or prepared or unpacked once, then through LayeredFS. |
 | `Game.nsp` | An NSP file (a Switch game), with its update's NSP beside it if you have one | With the [game loader](Switch-games.md), as it is. Or prepared or unpacked once, then through LayeredFS. Both need `/switch/prod.keys`. |
 | `Game.xci` | A game card's dump | The same as an NSP. A card of several games shows each one by itself. |
-| `Game/` with `exefs/` and `romfs.bin` | A game folder | As it is: through LayeredFS, or with the game loader (0.8.0). |
+| `Game/` with `exefs/` and `romfs.bin` | A game folder | As it is: with the game loader (0.8.0), or through LayeredFS. |
 | `/nx2/<name>/` | nx2-layered's game folders | Through LayeredFS, read where they are. |
 | `/switch/<name>.nro`, `/switch/<folder>/<name>.nro` | Homebrew programs | Started as the homebrew menu starts them (in the views that show homebrew). |
 

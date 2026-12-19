@@ -766,7 +766,7 @@ void App::LoadSettings() {
         styles_off.insert(list.substr(0, comma));
         list = comma == std::string::npos ? std::string{} : list.substr(comma + 1);
     }
-    start_layered = Value(cfg, "start") != "loader";
+    start_layered = Value(cfg, "start_switch2") == "layered";
     start1_layered = Value(cfg, "start_switch") == "layered";
 #ifdef NX2FLOW_SWITCH1
     // (the Switch 1's menu: games start with the game loader, for now; its LayeredFS goes through kaiHEN, a Switch 2's)
@@ -831,7 +831,7 @@ void App::LoadSettings() {
 void App::SaveSettings() {
     Settings cfg = ReadSettings(kMenuCfg); // (a key this version doesn't know is kept)
     cfg["games"] = games_folder;
-    cfg["start"] = start_layered ? "layered" : "loader";
+    cfg["start_switch2"] = start_layered ? "layered" : "loader";
     cfg["start_switch"] = start1_layered ? "layered" : "loader";
     if (game_language.empty() || game_language == "system") {
         cfg.erase("language");
@@ -3275,8 +3275,7 @@ bool App::StartsLayered(const Game& game) const {
     return said.empty() ? DefaultLayered(game) : said == "layered";
 }
 
-// How a game starts when its options don't say: a Switch game with the game loader, a Switch 2 game through LayeredFS, unless
-// Settings say otherwise. (A 32-bit Switch game only has LayeredFS: ByLoader.)
+// How a game starts when its options don't say: with the game loader, unless Settings say otherwise. (A 32-bit Switch game only has LayeredFS: ByLoader.)
 bool App::DefaultLayered(const Game& game) const {
     return IsSwitch1(game) ? start1_layered : start_layered;
 }
@@ -3361,6 +3360,9 @@ Request App::StartGame(Game& game) {
     }
     if (!game.error.empty()) {
         Notice("Cannot start game: " + game.error, true);
+        return {};
+    }
+    if ((!StartsLayered(game) || !lfs.usable) && AskBeforeLoader(game)) {
         return {};
     }
     if (game.form == Game::Form::Folder) {
@@ -3461,6 +3463,46 @@ Request App::StartGame(Game& game) {
     }
     PutQuestion(Ask::LaunchWarning, title, body, "Launch anyway", "Back", true);
     return {};
+}
+
+bool App::AskBeforeLoader(const Game& game) {
+    if (!ByLoader(game) || game.id.empty()) {
+        return false; // (a 32-bit game: LayeredFS only, said further on)
+    }
+    const Settings cfg = ReadSettings(game.Folder() + "/game.cfg");
+#ifndef NX2FLOW_SWITCH1
+    // A Switch 2 game runs as the title the homebrew menu was opened over: over a Switch title it has that one's memory. Not asked of a
+    // game whose own options say the game loader.
+    if (!IsSwitch1(game) && HostNeedsWarning(host) && Value(cfg, "start") != "loader" && host_answered != game.id) {
+        const bool other_way = lfs.usable && !game.Remote();
+        PutQuestion(Ask::HostSure, "Open nx2-flow over a Switch 2 game",
+                    "The game loader runs a Switch 2 game with the memory of the title the homebrew menu was opened over, and this one "
+                    "doesn't have enough for many of them. Best: close it, and hold R while you start a Switch 2 game." +
+                        std::string{other_way ? " Or start this game through LayeredFS, from now on." : ""},
+                    "Start anyway", "Back", true);
+        if (other_way) {
+            ask_x = "Use LayeredFS";
+        }
+        return true;
+    }
+#endif
+    // The two ways keep their saves apart: a game played through LayeredFS would seem to have lost its own here.
+    const std::string slot = Value(cfg, "save").empty() ? std::string{"default"} : Value(cfg, "save");
+    if (saves_answered == game.id || TreeSize(SlotFolder(game, slot)) > 0) {
+        return false;
+    }
+    const std::vector<LayeredSave> saves = LayeredSaves(game, slot);
+    if (saves.empty()) {
+        return false;
+    }
+    taking = saves.front();
+    PutQuestion(Ask::OldSaves, "Bring your LayeredFS save?",
+                "You played this game through LayeredFS, which keeps its saves apart from the game loader's. Copy " +
+                    std::string{saves.size() > 1 ? "the newest one, " : "the one of "} + taking.name +
+                    (saves.size() > 1 ? "'s (the others are in its options > Saved data)" : "") + ", and go on from there? The original is kept.",
+                "Copy and start", "Back");
+    ask_x = "Start without it";
+    return true;
 }
 
 Platform::LayeredStart App::LayeredFor(const Game& game) const {
@@ -4703,6 +4745,23 @@ Request App::UpdateAsk(const Input& in) {
             }
             return {};
         }
+        if (what == Ask::HostSure) { // (this game through LayeredFS from now on, as above)
+            if (Game* game = Selected()) {
+                Settings cfg = ReadSettings(game->Folder() + "/game.cfg");
+                cfg["start"] = "layered";
+                MakeFolders(game->Folder());
+                WriteSettings(game->Folder() + "/game.cfg", cfg);
+                return StartGame(*game);
+            }
+            return {};
+        }
+        if (what == Ask::OldSaves) {
+            if (Game* game = Selected()) {
+                saves_answered = game->id;
+                return StartGame(*game);
+            }
+            return {};
+        }
         if (what == Ask::Dump) {
             BeginDump(true);
             return {};
@@ -4964,6 +5023,32 @@ Request App::UpdateAsk(const Input& in) {
         break;
     case Ask::UseLoaderSaves:
         UseLoaderSaves();
+        break;
+    case Ask::HostSure:
+        if (game) {
+            host_answered = game->id;
+            return StartGame(*game);
+        }
+        break;
+    case Ask::OldSaves:
+        if (game) {
+            const std::string slot = Value(ReadSettings(game->Folder() + "/game.cfg"), "save");
+            std::string error;
+            if (!TakeLayeredSave(*game, slot.empty() ? "default" : slot, taking, error)) {
+                Notice("The save wasn't copied, and the game wasn't started: " + error, true);
+                break;
+            }
+            return StartGame(*game);
+        }
+        break;
+    case Ask::UseLayeredSaves:
+        if (game) {
+            std::string error;
+            const std::string in_use = SlotInUse();
+            const bool ok = TakeLayeredSave(*game, in_use, taking, error);
+            LookAtSlots();
+            Notice(ok ? "Imported " + taking.name + "'s LayeredFS save into \"" + in_use + "\"" : "Copy failed: " + error, !ok);
+        }
         break;
     case Ask::Bits:
         PutQuestion(Ask::BitsSure, "32-bit compatibility risk", kBitsSure, "", "Cancel", true);
@@ -5301,17 +5386,18 @@ std::vector<App::Row> App::SheetRows() {
                                  : game->Remote()
                                      ? "Read straight from where it is, with the game loader. For LayeredFS, copy it to the SD card."
                                  : game->form == Game::Form::Nsp
-                                     ? "Run via kaiHEN LayeredFS (unpacks once) or directly from the .nsp or .xci file (and its update beside it) with the "
-                                       "game loader, through the Switch 2's compatibility modules in /nx2-flow/compat/. The game loader way is "
-                                       "experimental."
+                                     ? "Game loader: straight from the .nsp or .xci file (and its update beside it), through the Switch 2's compatibility "
+                                       "modules in /nx2-flow/compat/. LayeredFS: in place of an installed title (unpacks once), for a game that fails "
+                                       "with the game loader."
                                  : game->form == Game::Form::Folder && !LoaderDup(*game)
-                                     ? "Run via kaiHEN LayeredFS or with the game loader, which reads exefs/ and romfs.bin where they are (a "
-                                       "Switch game's through the Switch 2's compatibility modules in /nx2-flow/compat/). The game loader way "
-                                       "is experimental for unpacked games."
+                                     ? "Game loader: reads exefs/ and romfs.bin where they are (a Switch game's through the Switch 2's compatibility "
+                                       "modules in /nx2-flow/compat/). LayeredFS: in place of an installed title, for a game that fails with the "
+                                       "game loader."
                                  : game->form == Game::Form::Folder && LoaderDup(*game)->form == Game::Form::Nsp
-                                     ? "Run via kaiHEN LayeredFS, or with the game loader from the game's own file beside this folder "
-                                       "(experimental)."
-                                     : "Run via kaiHEN LayeredFS (unpacks once) or straight from its file with the game loader.";
+                                     ? "Game loader: from the game's own file beside this folder. LayeredFS: in place of an installed title, for a game "
+                                       "that fails with the game loader."
+                                     : "Game loader: straight from its file. LayeredFS: in place of an installed title (unpacks once), for a game that "
+                                       "fails with the game loader.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }
@@ -6357,8 +6443,88 @@ std::string App::SlotInUse() const {
     return slot.empty() ? "default" : slot;
 }
 
+std::vector<App::LayeredSave> App::LayeredSaves(const Game& game, const std::string& slot) const {
+    std::vector<LayeredSave> out;
+    const std::string folder = LayeredSlotFolder(game, slot);
+    for (const std::string& id : ListFolders(folder)) {
+        // (a user's folder is named by their id; "device", the console's own save, goes with any of them)
+        if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos) {
+            continue;
+        }
+        LayeredSave s;
+        s.id = id;
+        bool any = false;
+        const std::function<void(const std::string&, int)> look = [&](const std::string& dir, int depth) {
+            std::vector<std::string> files;
+            const std::vector<std::string> folders = ListFolders(dir, &files);
+            for (const std::string& f : files) {
+                struct stat st {};
+                any = true;
+                if (stat(OnCard(dir + "/" + f).c_str(), &st) == 0) {
+                    s.when = std::max(s.when, static_cast<std::int64_t>(st.st_mtime));
+                }
+            }
+            if (depth < 8) {
+                for (const std::string& d : folders) {
+                    look(dir + "/" + d, depth + 1);
+                }
+            }
+        };
+        look(folder + "/" + id, 0);
+        if (any) {
+            out.push_back(std::move(s));
+        }
+    }
+    if (out.empty()) {
+        return out;
+    }
+    const auto users = Platform::Users();
+    for (LayeredSave& s : out) {
+        s.name = "user " + s.id.substr(0, 8);
+        for (const auto& [id, name] : users) {
+            if (id == s.id && !name.empty()) {
+                s.name = name;
+            }
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const LayeredSave& a, const LayeredSave& b) { return a.when > b.when; });
+    return out;
+}
+
+bool App::TakeLayeredSave(const Game& game, const std::string& slot, const LayeredSave& from, std::string& error) {
+    const std::string folder = LayeredSlotFolder(game, slot), to = SlotFolder(game, slot);
+    // (made whole beside the slot, then put in its place: a copy cut off leaves the slot as it was)
+    const std::string made = game.Folder() + "/save.copying", aside = game.Folder() + "/save.before-copy";
+    RemoveFolder(made);
+    if (IsFolder(made)) {
+        error = "can't clear " + made;
+        return false;
+    }
+    if ((IsFolder(folder + "/device") && !CopyFolder(folder + "/device", made, error)) || !CopyFolder(folder + "/" + from.id, made, error)) {
+        RemoveFolder(made);
+        return false;
+    }
+    if (IsFolder(to)) {
+        RemoveFolder(aside);
+        if (std::rename(OnCard(to).c_str(), OnCard(aside).c_str()) != 0) {
+            error = "can't set aside " + to;
+            RemoveFolder(made);
+            return false;
+        }
+    } else {
+        MakeFolders(to.substr(0, to.rfind('/')));
+    }
+    if (std::rename(OnCard(made).c_str(), OnCard(to).c_str()) != 0) {
+        error = "can't write " + to;
+        std::rename(OnCard(aside).c_str(), OnCard(to).c_str());
+        return false;
+    }
+    return true;
+}
+
 void App::LookAtSlots() {
     save_slots.assign(1, "default");
+    layered_saves.clear();
     console_savers = -1;
     if (const Game* game = Selected()) {
         if (game->form == Game::Form::Installed) {
@@ -6373,6 +6539,9 @@ void App::LookAtSlots() {
         }
         const std::vector<std::string> more = SlotNames(*game);
         save_slots.insert(save_slots.end(), more.begin(), more.end());
+        if (!StartsLayered(*game) && game->form != Game::Form::Installed) {
+            layered_saves = LayeredSaves(*game, SlotInUse());
+        }
     }
     // (a slot game.cfg names and nobody has made yet: the loader makes it when the game runs)
     if (std::find(save_slots.begin(), save_slots.end(), SlotInUse()) == save_slots.end()) {
@@ -6427,6 +6596,10 @@ std::vector<App::Row> App::SaveRows() {
         rows.push_back({"Copy the console's saved data", console_savers > 0 ? "A" : console_savers == 0 ? "None" : "A",
                         "Copies each user's saved data of this title from the console into a new slot, which you name. The console's "
                         "own is only read. Account saves only (not device or cache data)."});
+    }
+    for (const LayeredSave& s : layered_saves) {
+        rows.push_back({"Import LayeredFS save: " + s.name, "A",
+                        "Copy what " + s.name + " saved through LayeredFS into \"" + in_use + "\". The game loader keeps one save for all users."});
     }
     return rows;
 }
@@ -6626,7 +6799,7 @@ void App::UpdateSaves(const Input& in) {
     Game* game = Selected();
     const int slots = static_cast<int>(save_slots.size());
     const bool layered = game && StartsLayered(*game);
-    const int count = slots + (layered ? 4 : 2);
+    const int count = slots + (layered ? 4 : 2) + static_cast<int>(layered_saves.size());
     const bool is_installed = game && game->form == Game::Form::Installed;
     if (in.b || !game) {
         mode = Mode::Sheet;
@@ -6652,6 +6825,14 @@ void App::UpdateSaves(const Input& in) {
                             "\" for each console user (existing saves are backed up as <user>.before-copy).",
                         "Import", "Back");
         }
+        return;
+    }
+    if (in.a && !layered && saves_cursor >= slots + 2 && saves_cursor < count) {
+        taking = layered_saves[static_cast<std::size_t>(saves_cursor - slots - 2)];
+        PutQuestion(Ask::UseLayeredSaves, "Import LayeredFS save?",
+                    "Copies what " + taking.name + " saved through LayeredFS into \"" + SlotInUse() +
+                        "\". What the slot has now is kept as save.before-copy in the game's folder; the original stays where it is.",
+                    "Import", "Back");
         return;
     }
     if (in.up && saves_cursor > 0) {
@@ -6829,8 +7010,8 @@ std::vector<App::Row> App::SettingsRows() {
                     "Games from a USB drive, or from a PC on the same network that serves them with the nx2-flow companion: "
                     "each turned on or off, their speed and the PC's address. A to open.",
                     false});
-    std::string start_help = "How Switch 2 games start unless their own options say otherwise. LayeredFS: in place of an installed title (a NUP is "
-                             "unpacked once). Game loader: straight from the file or folder.";
+    std::string start_help = "How Switch 2 games start unless their own options say otherwise. Game loader (default): straight from the file or folder, "
+                             "nothing unpacked. LayeredFS: in place of an installed title; only needed for a game that fails with the game loader.";
     if (!lfs.usable) {
         start_help += " " + lfs.why;
     }

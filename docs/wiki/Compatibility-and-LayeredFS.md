@@ -7,6 +7,11 @@
 This page is about the Switch 2. On a Switch 1 (nxflow), 64-bit games start with the game loader only, and 32-bit ones in place of an
 installed title through Atmosphère: [Switch games](Switch-games.md#on-a-switch-1-nxflow).
 
+> [!IMPORTANT]
+> **Since 0.9.1 every game starts with the game loader by default, Switch 2 games too.** LayeredFS is only needed for a game that
+> fails with the game loader (and for 32-bit Switch games, which always use it). To choose it for one game: **X > Start with >
+> LayeredFS**.
+
 nx2-flow can start a game in two ways. This page explains both, how the menu chooses between them, what each one needs, what
 can go wrong, and how to recover.
 
@@ -14,12 +19,12 @@ can go wrong, and how to recover.
 |---|---|---|
 | Program | `nx2-game.nro`, started by the menu | the console itself starts an installed title; kaiHEN serves the game's files in its place |
 | Reads | a NUP, NSP or XCI file (whole, or cut in parts), or a game folder | a **game folder**: one whose files stay in the NUP, NSP or XCI file (*prepared*, 0.9.0), or one with them all (*unpacked*: `exefs/` and `romfs.bin` or `romfs/`) |
-| Games | Switch 2 games in NUP form, and [64-bit Switch games](Switch-games.md) | Switch 2 games, Switch 2 Editions, Switch games (64-bit and 32-bit) |
+| Games | Switch 2 games (a NUP file or a game folder), and [64-bit Switch games](Switch-games.md) | Switch 2 games, Switch 2 Editions, Switch games (64-bit and 32-bit) |
 | The game runs as | the title the homebrew menu was opened over (the "host") | an installed title (the "donor") |
 | Saves | in `/nx2-flow/<title id>/save/` or `saves/<slot>/` | in `lfs-save/` or `lfs-saves/<slot>/`, straight on the card |
 | Overlay and performance options | yes ([the overlay](Overlay.md)) | 32-bit games only, [fewer of them](Overlay.md#32-bit-games) (0.9.0) |
 | Needs | the game loader on the card | kaiHEN 20261128.1 or later, with LayeredFS working |
-| Default for | Switch games (0.8.0) | Switch 2 games |
+| Default for | Switch games (0.8.0) and Switch 2 games (0.9.1) | 32-bit Switch games. For the others, only when a game fails with the game loader |
 
 ## 1. The game loader
 
@@ -147,21 +152,38 @@ from HOME for the console to know it).
 
 ## How the menu picks the way
 
-- **Settings (−) > Starting games**: *Switch 2 games* (LayeredFS by default) and *Switch games* (the game loader by default,
-  `start_switch`). Stored as `start` in
-  `/nx2-flow/menu.cfg`.
+- **Settings (−) > Starting games**: *Switch 2 games* and *Switch games*, both with the game loader by default. Stored as
+  `start_switch2` and `start_switch` in `/nx2-flow/menu.cfg`. (Until 0.9.0 the first was `start`, with LayeredFS as its default.
+  0.9.1 doesn't read it: after the update, Switch 2 games start with the game loader until you say otherwise.)
 - **A game's options (X) > Start with**: *Default*, *LayeredFS* or *Game loader*. Stored as `start` in the
   game's `game.cfg`. A 32-bit Switch game doesn't have this choice.
 
 | on the card | how it starts |
 |---|---|
-| a NUP file | as its own option says, else as Settings say (through LayeredFS, prepared or unpacked once); with the game loader if LayeredFS can't be used |
-| a game folder | through LayeredFS, or with the game loader (0.8.0), as its own option or Settings say |
+| a NUP file | as its own option says, else as Settings say: with the game loader as it is (default), or through LayeredFS, prepared or unpacked once |
+| a game folder | with the game loader (default), or through LayeredFS, as its own option or Settings say |
 | an NSP file, a game card dump (`.xci`) | with the game loader as it is (0.8.0); through LayeredFS once it is prepared (0.9.0) or unpacked |
 | a 32-bit Switch game, of any kind | through LayeredFS only |
-| a game folder whose NUP file is still beside it | the folder through LayeredFS, or the NUP file with the game loader when the game is set to the loader or LayeredFS can't be used |
+| a game folder whose NUP file is still beside it | the NUP file with the game loader (default), or the folder through LayeredFS |
 
 The shelf shows each game's way ("Starts through LayeredFS" or "Starts with the game loader").
+
+### A game you already played through LayeredFS
+
+The two ways keep their saves apart. The first time such a game starts with the game loader, and the loader has no save of it yet,
+the menu asks **Bring your LayeredFS save?** (0.9.1):
+
+- **A** copies the newest user's save into the game loader's slot and starts. The original is kept.
+- **X** starts without it: the game begins anew.
+- **B** goes back. To keep playing through LayeredFS: **X > Start with > LayeredFS**.
+
+The game loader keeps one save for all the console's users. Another user's can be brought from **X > Saved data > Import LayeredFS
+save**.
+
+### Open the menu over a Switch 2 game
+
+With the game loader, a Switch 2 game has the memory of the title you held **R** on. Over a Switch game it may not be enough: the
+menu warns before the start (0.9.1), and offers LayeredFS for that game.
 
 ## The Start page of a game's options
 

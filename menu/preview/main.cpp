@@ -14,6 +14,7 @@
 // a sender: transfer_test.cpp.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -487,6 +488,106 @@ void WikiPictures(Run& run, const std::string& card) {
 
 } // namespace
 
+/// What is asked before a start with the game loader (PREVIEW_LOADER): a save left by LayeredFS, and a host that isn't a Switch 2 game.
+void LoaderQuestions(Run& run, const std::string& card) {
+    const auto check = [](bool ok, const char* what) {
+        std::printf("%s: %s\n", ok ? "ok" : "FAILED", what);
+        if (!ok) {
+            std::exit(1);
+        }
+    };
+    const auto write = [&](const std::string& path, const std::string& text) {
+        std::filesystem::create_directories(std::filesystem::path(card + path).parent_path());
+        if (std::FILE* f = std::fopen((card + path).c_str(), "wb")) {
+            std::fwrite(text.data(), 1, text.size(), f);
+            std::fclose(f);
+        }
+    };
+    const auto read = [&](const std::string& path) {
+        std::string s;
+        if (std::FILE* f = std::fopen((card + path).c_str(), "rb")) {
+            for (int c; (c = std::fgetc(f)) != EOF;) {
+                s += static_cast<char>(c);
+            }
+            std::fclose(f);
+        }
+        return s;
+    };
+    // (the second pretend game, its options asking for another slot; two users, the second's the newer)
+    const std::string home = "/nx2-flow/0400f00000011000";
+    const std::string one = home + "/lfs-saves/trial/0123456789abcdef0123456789abcdef", two = home + "/lfs-saves/trial/fedcba9876543210fedcba9876543210";
+    std::filesystem::remove_all(card + home);
+    write(home + "/game.cfg", "save=trial\n");
+    write(one + "/progress.bin", "old");
+    write(one + "/profile/settings.bin", "mine");
+    write(two + "/progress.bin", "new");
+    write(home + "/lfs-saves/trial/device/shared.bin", "console");
+    std::filesystem::last_write_time(card + one + "/progress.bin", std::filesystem::file_time_type::clock::now() - std::chrono::hours(48));
+    std::filesystem::last_write_time(card + one + "/profile/settings.bin", std::filesystem::file_time_type::clock::now() - std::chrono::hours(47));
+    write(home + "/lfs-saves/trial/0123456789abcdef0123456789abcdef.before-copy/progress.bin", "older");
+
+    run.Act("select:0400f00000011000", 60);
+    run.Act("game:0400f00000011000", 30);
+    run.Shot("loader-1-old-save");
+    check(run.last.kind == Flow::Request::Kind::None && read(home + "/saves/trial/progress.bin").empty(), "a save left by LayeredFS is asked about first");
+    run.Press(Key('b'), 20);
+    check(run.last.kind == Flow::Request::Kind::None && read(home + "/saves/trial/progress.bin").empty(), "B copies and starts nothing");
+    run.Act("game:0400f00000011000", 30);
+    run.last = run.app.Update(Key('a'), 1.0f / 60);
+    check(run.last.kind == Flow::Request::Kind::Launch, "A starts it");
+    check(read(home + "/saves/trial/progress.bin") == "new" && read(home + "/saves/trial/shared.bin") == "console", "with the newest user's save, and the console's");
+    check(read(two + "/progress.bin") == "new" && !std::filesystem::exists(card + home + "/save.copying"), "the original kept, nothing half made left");
+    run.last = run.app.Act("game:0400f00000011000");
+    check(run.last.kind == Flow::Request::Kind::Launch, "not asked again once the loader has a save");
+
+    run.Act("options", 30);
+    run.ToRow("Saved data", 10);
+    run.Press(Key('a'), 30);
+    run.ToRow("Import LayeredFS save: Player", 10);
+    run.Shot("loader-2-slots");
+    run.Press(Key('a'), 20);
+    run.Shot("loader-3-import");
+    run.Press(Key('a'), 20);
+    check(read(home + "/saves/trial/progress.bin") == "old" && read(home + "/saves/trial/profile/settings.bin") == "mine", "the other user's taken from Saved data");
+    check(read(home + "/save.before-copy/progress.bin") == "new", "what the slot had is kept aside");
+    run.Press(Key('b'), 20);
+    run.Press(Key('b'), 20);
+
+    const Flow::HostInfo was = g_host;
+    g_host.program_id = 0x0100AABB00001000ull;
+    g_host.total_memory = 6900ull << 20;
+    Run other;
+    other.out = run.out;
+    other.app.Start();
+    other.Press({}, 120);
+    other.Act("select:0400f00000011000", 60);
+    other.Act("game:0400f00000011000", 30);
+    other.Shot("loader-4-host");
+    check(other.last.kind == Flow::Request::Kind::None, "over a Switch game, a Switch 2 game is asked about");
+    other.last = other.app.Update(Key('a'), 1.0f / 60);
+    check(other.last.kind == Flow::Request::Kind::Launch, "A starts it anyway");
+    write(home + "/game.cfg", "save=trial\nstart=loader\n");
+    Run said;
+    said.out = run.out;
+    said.app.Start();
+    said.Press({}, 120);
+    said.Act("select:0400f00000011000", 60);
+    said.last = said.app.Act("game:0400f00000011000");
+    check(said.last.kind == Flow::Request::Kind::Launch, "not asked when its options say the game loader");
+    g_host = was;
+    // a card of 0.9.0's: "start=layered" was written there by itself
+    write("/nx2-flow/menu.cfg", "style=Coverflow\nusb=on\nnetwork=on\nstart=layered\nstart_switch=loader\n");
+    write(home + "/game.cfg", "save=trial\n");
+    Run old;
+    old.out = run.out;
+    old.app.Start();
+    old.Press({}, 120);
+    old.Act("select:0400f00000011000", 60);
+    old.last = old.app.Act("game:0400f00000011000");
+    check(old.last.kind == Flow::Request::Kind::Launch, "0.9.0's menu.cfg: the game loader too");
+    std::filesystem::remove_all(card + home);
+}
+
 /// Each built-in style alone (PREVIEW_STYLES; PREVIEW_STYLE_IDS: some of them, by id, comma-separated): as its layout.js draws
 /// it ("s-<id>"), and the native ones as the software draws them ("n-<id>").
 void StylesAlone(Run& run, const char*) {
@@ -891,6 +992,10 @@ int main(int argc, char** argv) {
     }
     if (std::getenv("PREVIEW_WIKI")) {
         WikiPictures(run, argv[1]); // (that part alone)
+        return 0;
+    }
+    if (std::getenv("PREVIEW_LOADER")) {
+        LoaderQuestions(run, argv[1]); // (that part alone)
         return 0;
     }
     if (std::getenv("PREVIEW_HOMEBREW")) {

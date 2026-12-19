@@ -39,13 +39,13 @@ in handheld: *Console mode: Docked* gives it the docked size there too.
 | Overlay, frame rate, CPU cores, FSR 1 | Yes | No (32-bit games: some of it) |
 | Mods, ExeFS patches, slots of saves | Yes | Yes (a prepared game takes no RomFS mods) |
 | 32-bit games | No | Yes |
-| Default for | Switch games | Switch 2 games |
+| Default for | Every game (Switch 2 games since 0.9.1) | 32-bit Switch games; for the others, only if the game loader fails |
 
 Each game has its own choice in **Options > Start > Start with**. The default for each console's games is in
 **Settings > Starting games**: *Switch games* and *Switch 2 games*.
 
 The same game can be used both ways, with the same options and mods. Its saves are kept apart: in **Saved data**, *Import game loader
-saves* copies them to LayeredFS's slots.
+saves* copies them to LayeredFS's slots, and *Import LayeredFS save* (0.9.1) the other way.
 
 ## The overlay
 

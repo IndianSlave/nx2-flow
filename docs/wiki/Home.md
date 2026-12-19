@@ -8,6 +8,11 @@
 > **Use backups of games you own, made by yourself.** No game, key or console file is part of this project, and none will
 > be given.
 
+> [!IMPORTANT]
+> **New in 0.9.1 (pre-release): Switch 2 games start with the game loader by default too.** LayeredFS is only needed if a game fails with it
+> (**X > Start with**). Your LayeredFS saves aren't lost: the menu offers to copy them. See
+> [Compatibility and LayeredFS](Compatibility-and-LayeredFS.md#how-the-menu-picks-the-way).
+
 > [!TIP]
 > **New in 0.9.0 (pre-release):** [plugins](../plugins.md) for GameCube, Wii and 3DS games,
 > [nxflow for the Switch 1](Installation.md#on-a-switch-1-nxflow), LayeredFS games
@@ -32,10 +37,10 @@ WiiFlow, and starts them. On a Switch 1 with Atmosphère it is called **nxflow**
 - Shows your games as covers or icons, in many styles (a shelf of cases, a grid, a list, and more). A stick pressed in changes the style.
 - Plays sounds as you use it; a style of your own can bring its own sounds and music.
 - Keeps games in folders: in the arranged grid styles, make a folder in an empty place and drop games on it.
-- Starts a game through **kaiHEN's LayeredFS**: the game runs in place of a title installed on the console, with its own code
-  and graphics. This is the default way for Switch 2 games.
-- Starts [Switch games](Switch-games.md) with its own **game loader** (`nx2-game.nro`), straight from their NSP, XCI or folder, with
-  an overlay over the game. It can start Switch 2 games too.
+- Starts Switch 2 games and [Switch games](Switch-games.md) with its own **game loader** (`nx2-game.nro`), straight from their file or
+  folder, with an overlay over the game. This is the default way for both (Switch 2 games since 0.9.1).
+- Starts a game through **kaiHEN's LayeredFS** instead, if it fails with the game loader: the game runs in place of a title installed on
+  the console. 32-bit Switch games always start this way.
 - Prepares or unpacks NUP, NSP and XCI files for LayeredFS, once, when you first start them that way.
 - Shows other programs' games with [plugins](../plugins.md) (experimental): GameCube and Wii with dolphin-nx, 3DS with Toronja or
   Toronja Loader.

@@ -12,7 +12,8 @@ What this page says is true of nx2-flow **0.2.6** (menu 0.2.6, loader 0.1.7). A 
 is not in a release yet: it may change, or not come at all.
 
 > [!NOTE]
-> **nx2-flow 0.3.0** starts games through kaiHEN's LayeredFS by default (kaiHEN 20261128.1 or later), and reads NSP files,
+> **nx2-flow 0.9.1** starts every game with the game loader by default. LayeredFS (the default for Switch 2 games from 0.3.0 to 0.9.0) is
+> for a game that fails with the game loader. Since **0.3.0** nx2-flow can start games through kaiHEN's LayeredFS (kaiHEN 20261128.1 or later), and reads NSP files,
 > game card dumps and game folders (a game's `exefs/` and `romfs.bin` or `romfs/`, as KaiDump's Extracted form has them) besides
 > NUP files. The README's "Through LayeredFS" section says how; the rest of this page is still about the game loader.
 

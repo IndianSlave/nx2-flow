@@ -60,7 +60,8 @@ On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow
 
 kaiHEN 20261128.1 and later serve a game's code and files from the card in place of a title installed on the console (its
 LayeredFS: `sdmc:/kaihen/contents/<title's folder>/`). A game started that way runs with its own code, graphics driver and shaders,
-as on its own console. It is how Switch 2 games start by default (menu.cfg's `start`); a kaiHEN without LayeredFS (its protocol below 13,
+as on its own console. Since 0.9.1 the game loader is the default for Switch 2 games too (menu.cfg's `start_switch2`, `loader` or `layered`; it was `start`
+before, which is no longer read). A kaiHEN without LayeredFS (its protocol below 13,
 or LayeredFS off) starts NUP files with the game loader as before, and says so.
 
 The game is to be a **game folder**:
