@@ -48,6 +48,10 @@ On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow
     debug                            an empty file: the detailed log is on
     nvnnative                        an empty file: the game's calls to the graphics driver are not counted by the loader
                                      (the log then has no line of how fast the game runs). For a game that needs it only
+    swkbd                            (optional) the inline keyboard of a game run with the compatibility mode, which the loader
+                                     starts itself: lines keyboard=inline (the default: the system's, over the game) | full (the
+                                     system's, over the whole screen) | auto (none: the file's own line of text is typed) | off
+                                     (the game's SDK's own, which the console refuses), wait=N (auto's pictures), and a line of text
 ```
 
 `<ID>` is the title id, or the code GameTDB names the game's cover by.
