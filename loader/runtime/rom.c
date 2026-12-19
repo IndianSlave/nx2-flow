@@ -849,20 +849,25 @@ u32 nx2_get_save_data_size(s64 *out_data, s64 *out_journal, const void *uid, u32
     return real ? real(out_data, out_journal, uid) : 0x2EE202;
 }
 
+// (the console's save, "device", has a size of its own: a game that makes it larger and then asks how large the user's is would be
+// told the device's)
+static s64 extended_device_data_size, extended_device_journal_size;
+static int device_extended;
+
 u32 nx2_extend_device_save_data(s64 data_size, s64 journal_size) {
     if (data_size < 0 || journal_size < 0) return 0x2EE202;
-    __atomic_store_n(&extended_save_data_size, data_size, __ATOMIC_RELAXED);
-    __atomic_store_n(&extended_save_journal_size, journal_size, __ATOMIC_RELAXED);
-    __atomic_store_n(&save_extended, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&extended_device_data_size, data_size, __ATOMIC_RELAXED);
+    __atomic_store_n(&extended_device_journal_size, journal_size, __ATOMIC_RELAXED);
+    __atomic_store_n(&device_extended, 1, __ATOMIC_RELEASE);
     nx2_log("[save] ExtendDeviceSaveData(data=%u MB, journal=%u MB): answered here (SD-backed save)\n",
             (u64)data_size >> 20, (u64)journal_size >> 20);
     return 0;
 }
 
 u32 nx2_get_device_save_data_size(s64 *out_data, s64 *out_journal, u32 (*real)(s64 *, s64 *)) {
-    if (__atomic_load_n(&save_extended, __ATOMIC_ACQUIRE)) {
-        if (out_data) *out_data = __atomic_load_n(&extended_save_data_size, __ATOMIC_RELAXED);
-        if (out_journal) *out_journal = __atomic_load_n(&extended_save_journal_size, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&device_extended, __ATOMIC_ACQUIRE)) {
+        if (out_data) *out_data = __atomic_load_n(&extended_device_data_size, __ATOMIC_RELAXED);
+        if (out_journal) *out_journal = __atomic_load_n(&extended_device_journal_size, __ATOMIC_RELAXED);
         return 0;
     }
 #ifdef NX2_LOADER
@@ -1120,7 +1125,7 @@ int nx2_save_before(u8 *m, char (*paths)[0x301], u32 *handle) {
         // OpenMultiCommitManager (command 1200): nn::fs::Commit(names, count) opens an IMultiCommitManager on fsp-srv
         // and calls Add() with each mounted IFileSystem's domain object ID. Because SD-backed saves use virtual lent
         // object IDs (LENT_OBJECT), passing them to the real fsp-srv session causes Horizon OS to close the session
-        // with 0xF601 (Animal Crossing: New Horizons 3.0.0 on Save & Exit).
+        // with 0xF601, and the game ends as it saves.
         if (kind == 1 && has_cmd && cmd == 1200) {
             u32 id = 0;
             nx2_spin_lock(&multi_commit_lock);
@@ -1133,7 +1138,7 @@ int nx2_save_before(u8 *m, char (*paths)[0x301], u32 *handle) {
         // Read/WriteSaveDataFileSystemExtraData*BySaveDataAttribute (commands 69, 70, 71):
         // nn::fs::GetSaveDataRestoreFlag calls command 71 (with application_id = -2 for the current title).
         // Because SD-backed saves have no matching NAND save entry, Horizon OS returns 0x7d402 (TargetNotFound)
-        // and the game's SDK aborts (Animal Crossing: New Horizons 3.0.0 on Save & Exit).
+        // and the game's SDK aborts as it saves.
         if (kind == 1 && has_cmd && (cmd == 69 || cmd == 70 || cmd == 71) && d + 104 <= m + 0x100) {
             const u64 app_id = rd64(d + 40);
             if (!is_other_title(app_id)) {
@@ -1162,7 +1167,11 @@ int nx2_save_before(u8 *m, char (*paths)[0x301], u32 *handle) {
                     if (tid && (!ed.attr.application_id || ed.attr.application_id == ~1ull)) ed.attr.application_id = tid;
                     ed.owner_id = tid ? tid : host_title_id;
                     ed.flags = __atomic_load_n(&save_extra_flags, __ATOMIC_RELAXED);
-                    if (__atomic_load_n(&save_extended, __ATOMIC_ACQUIRE)) {
+                    const int device = ed.attr.save_data_type == FsSaveDataType_Device;
+                    if (device && __atomic_load_n(&device_extended, __ATOMIC_ACQUIRE)) {
+                        ed.data_size = __atomic_load_n(&extended_device_data_size, __ATOMIC_RELAXED);
+                        ed.journal_size = __atomic_load_n(&extended_device_journal_size, __ATOMIC_RELAXED);
+                    } else if (!device && __atomic_load_n(&save_extended, __ATOMIC_ACQUIRE)) {
                         ed.data_size = __atomic_load_n(&extended_save_data_size, __ATOMIC_RELAXED);
                         ed.journal_size = __atomic_load_n(&extended_save_journal_size, __ATOMIC_RELAXED);
                     }

@@ -536,7 +536,9 @@ static void read_settings(void) {
 }
 
 void *nx2_swkbd_override(const char *name) {
-    static const char prefix[] = "_ZN2nn5swkbd";
+    // (The inline keyboard's only. The rest of nn::swkbd is the SDK's own: the whole-screen keyboard, ShowKeyboard and what prepares
+    // it, MakePreset and the like, would do nothing and say it went well; and g_ExitReason is data, not a function.)
+    static const char prefix[] = "_ZN2nn5swkbd14InlineKeyboard";
     if (strncmp(name, prefix, sizeof prefix - 1)) return NULL;
     if (on < 0) read_settings();
     if (!on) return NULL;
@@ -545,6 +547,7 @@ void *nx2_swkbd_override(const char *name) {
         void *with;
     } calls[] = {
         {"_ZN2nn5swkbd14InlineKeyboardC1Ev", construct},
+        {"_ZN2nn5swkbd14InlineKeyboardC2Ev", construct},
         {"_ZN2nn5swkbd14InlineKeyboard25GetRequiredWorkBufferSizeEv", work_buffer_size},
         {"_ZN2nn5swkbd14InlineKeyboard25GetImageMemoryRequirementEPmS2_", image_requirement},
         {"_ZN2nn5swkbd14InlineKeyboard10InitializeEPv", initialize},
@@ -553,7 +556,9 @@ void *nx2_swkbd_override(const char *name) {
         {"_ZN2nn5swkbd14InlineKeyboard27SetFinishedKeyboardCallbackEPFvvE", set_finished_keyboard},
         {"_ZN2nn5swkbd14InlineKeyboard24SetDecidedCancelCallbackEPFvvE", set_decided_cancel},
         {"_ZN2nn5swkbd14InlineKeyboard24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEE", set_changed_string},
+        {"_ZN2nn5swkbd14InlineKeyboard24SetChangedStringCallbackEPFvPKNS0_16ChangedStringArgEbE", set_changed_string},
         {"_ZN2nn5swkbd14InlineKeyboard22SetMovedCursorCallbackEPFvPKNS0_14MovedCursorArgEE", set_moved_cursor},
+        {"_ZN2nn5swkbd14InlineKeyboard22SetMovedCursorCallbackEPFvPKNS0_14MovedCursorArgEbE", set_moved_cursor},
         {"_ZN2nn5swkbd14InlineKeyboard23SetDecidedEnterCallbackEPFvPKNS0_15DecidedEnterArgEE", set_decided_enter},
         {"_ZN2nn5swkbd14InlineKeyboard12SetInputTextERKNS0_9InputTextE", set_input_text},
         {"_ZN2nn5swkbd14InlineKeyboard12SetCursorPosEi", set_cursor_pos},
@@ -564,8 +569,7 @@ void *nx2_swkbd_override(const char *name) {
     };
     for (u32 k = 0; k < sizeof calls / sizeof *calls; k++)
         if (!strcmp(name, calls[k].name)) return calls[k].with;
-    // (InputText::Set only fills the game's object, its text in UTF-16 at its start: the SDK's own)
-    if (!strcmp(name, "_ZN2nn5swkbd9InputText3SetEPKDs")) return NULL;
+    // (InputText::Set, which only fills the game's object, its text in UTF-16 at its start, isn't one of these: the SDK's own.)
     // (One of the keyboard's this doesn't know: never the SDK's, which would start the system's keyboard through compat after all.)
     nx2_log("[swkbd] %s: not known here, answered 0\n", name);
     return not_handled;
