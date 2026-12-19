@@ -769,6 +769,8 @@ void *nx2_override(const char *name) {
         if (v) return v;
         v = nx2_peek_override(name);
         if (v) return v;
+        v = nx2_swkbd_override(name);  // (the inline keyboard of a game run with compat: swkbd2.c)
+        if (v) return v;
     }
     static const struct {
         const char *name;
