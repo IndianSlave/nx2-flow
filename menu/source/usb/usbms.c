@@ -26,7 +26,17 @@ struct UsbmsFile {
     DWORD* link_map;
     Extent* extent;     /* its runs, when known: read straight from the drive */
     u32 extents, at;    /* (at: the run the last read was in) */
+    bool mapped;        /* extents / link map already attempted */
 };
+
+#define SEC_CACHE_SLOTS 4u
+#define SEC_CACHE_BYTES 0x10000u
+
+typedef struct {
+    u32 lba;
+    u32 count;
+    u32 stamp;
+} SecCacheSlot;
 
 static Mutex g_lock;
 static UsbmsInfo g_info;
@@ -35,6 +45,14 @@ static u32 g_bound_data;    /* the IN data bytes bound at attach */
 static u32 g_tag = 1;
 static bool g_ready, g_mounted;
 static FATFS g_fs;
+static u8* g_sec_cache;
+static SecCacheSlot g_sec_slots[SEC_CACHE_SLOTS];
+static u32 g_sec_stamp;
+
+static void sec_cache_invalidate(void) {
+    memset(g_sec_slots, 0, sizeof(g_sec_slots));
+    g_sec_stamp = 0;
+}
 
 static void fail(const char* text) {
     snprintf(g_error, sizeof(g_error), "%s", text);
@@ -167,6 +185,46 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
     if (pdrv || !g_ready) return RES_NOTRDY;
     const u64 lba = (u64)sector + g_info.partition_lba;
     if (lba + count > g_info.block_count) return RES_PARERR;
+    /* Read-only 4-slot LRU single-sector cache: speeds up sequential and
+     * scattered FAT walks during CREATE_LINKMAP and directory scans by issuing
+     * bulk USB reads instead of one command per 512-byte sector. */
+    if (count == 1 && g_sec_cache) {
+        const u32 bs = g_info.block_size;
+        for (u32 i = 0; i < SEC_CACHE_SLOTS; i++) {
+            if (g_sec_slots[i].count && lba >= g_sec_slots[i].lba &&
+                lba < (u64)g_sec_slots[i].lba + g_sec_slots[i].count) {
+                g_sec_slots[i].stamp = ++g_sec_stamp;
+                memcpy(buff, g_sec_cache + (size_t)i * SEC_CACHE_BYTES +
+                       (size_t)(lba - g_sec_slots[i].lba) * bs, bs);
+                return RES_OK;
+            }
+        }
+        const u32 most = g_info.urb_size * g_info.urbs;
+        const u32 bytes = most < SEC_CACHE_BYTES ? most : SEC_CACHE_BYTES;
+        const u32 chunk = bs ? bytes / bs : 0;
+        if (chunk > 1) {
+            u32 vic = 0;
+            for (u32 i = 0; i < SEC_CACHE_SLOTS; i++) {
+                if (!g_sec_slots[i].count) { vic = i; break; }
+                if ((u32)(g_sec_stamp - g_sec_slots[i].stamp) >
+                    (u32)(g_sec_stamp - g_sec_slots[vic].stamp))
+                    vic = i;
+            }
+            const u64 rel = (u64)sector;
+            const u64 base = (u64)g_info.partition_lba + (rel - rel % chunk);
+            const u64 avail = (u64)g_info.block_count - base;
+            const u32 n = avail < chunk ? (u32)avail : chunk;
+            u8* dst = g_sec_cache + (size_t)vic * SEC_CACHE_BYTES;
+            if (read_blocks((u32)base, n, dst) == 0) {
+                g_sec_slots[vic].lba = (u32)base;
+                g_sec_slots[vic].count = n;
+                g_sec_slots[vic].stamp = ++g_sec_stamp;
+                memcpy(buff, dst + (size_t)(lba - base) * bs, bs);
+                return RES_OK;
+            }
+            g_sec_slots[vic].count = 0;
+        }
+    }
     return read_blocks((u32)lba, count, buff) ? RES_ERROR : RES_OK;
 }
 
@@ -211,6 +269,7 @@ int usbms_attach(u32 urb_size, u32 urbs) {
     int result = -1;
     HsDrive d;
     memset(&g_info, 0, sizeof(g_info));
+    sec_cache_invalidate();
     g_bound_data = urb_size * urbs;
     const int hs = hs_attach(g_bound_data, &d);
     if (hs) {
@@ -270,6 +329,7 @@ int usbms_set_transfer(u32 urb_size, u32 urbs) {
     if (!form_ok(urb_size, urbs) || urb_size * urbs > g_bound_data) return -1;
     mutexLock(&g_lock);
     g_info.urb_size = urb_size, g_info.urbs = urbs;
+    sec_cache_invalidate();
     mutexUnlock(&g_lock);
     return 0;
 }
@@ -337,6 +397,8 @@ int usbms_mount(void) {
         fail("no FAT32 or exFAT partition found");
     } else {
         g_info.partition_lba = lba;
+        sec_cache_invalidate();
+        if (!g_sec_cache) g_sec_cache = malloc(SEC_CACHE_SLOTS * SEC_CACHE_BYTES);
         const FRESULT fr = f_mount(&g_fs, "", 1);
         if (fr != FR_OK) {
             char text[64];
@@ -357,6 +419,8 @@ void usbms_close(void) {
     mutexLock(&g_lock);
     if (g_mounted) f_unmount("");
     g_mounted = false, g_ready = false;
+    free(g_sec_cache), g_sec_cache = NULL;
+    sec_cache_invalidate();
     hs_close();
     mutexUnlock(&g_lock);
 }
@@ -380,8 +444,8 @@ int usbms_read_blocks(u32 lba, u32 count, void* out) {
 
 /* Where the file's bytes are on the drive, run by run, so that a read goes
  * straight to the drive in whole commands (FatFs reads a file one cluster
- * at a time). From the cluster link map (FAT32), or the single run of an
- * exFAT file that is contiguous; any other file is left to FatFs. */
+ * at a time). From the cluster link map (FAT32 and fragmented exFAT), or the
+ * single run of a contiguous exFAT file; any other file is left to FatFs. */
 static void map_extents(UsbmsFile* f) {
     const u64 cluster = (u64)g_fs.csize * g_info.block_size;
     if (!cluster || !f->size) return;
@@ -428,9 +492,26 @@ static int read_direct(UsbmsFile* f, u64 offset, u8* out, size_t size) {
     const u32 bs = g_info.block_size;
     while (size) {
         u32 k = f->at;
-        if (k >= f->extents || offset < f->extent[k].start) k = 0;
-        while (k < f->extents && offset >= f->extent[k].start + f->extent[k].bytes) k++;
-        if (k >= f->extents) return -1;
+        if (k >= f->extents || offset < f->extent[k].start ||
+            offset >= f->extent[k].start + f->extent[k].bytes) {
+            if (k < f->extents && k + 1 < f->extents &&
+                offset >= f->extent[k + 1].start &&
+                offset < f->extent[k + 1].start + f->extent[k + 1].bytes) {
+                k++;
+            } else {
+                u32 lo = 0, hi = f->extents;
+                while (lo < hi) {
+                    const u32 mid = lo + (hi - lo) / 2;
+                    if (offset < f->extent[mid].start) hi = mid;
+                    else if (offset >= f->extent[mid].start + f->extent[mid].bytes) lo = mid + 1;
+                    else { lo = mid; break; }
+                }
+                k = lo;
+            }
+        }
+        if (k >= f->extents || offset < f->extent[k].start ||
+            offset >= f->extent[k].start + f->extent[k].bytes)
+            return -1;
         f->at = k;
         const Extent* e = &f->extent[k];
         const u64 inside = offset - e->start, left = e->bytes - inside;
@@ -440,6 +521,35 @@ static int read_direct(UsbmsFile* f, u64 offset, u8* out, size_t size) {
         out += n, offset += n, size -= n;
     }
     return 0;
+}
+
+static void ensure_extents(UsbmsFile* f) {
+    if (f->mapped) return;
+    f->mapped = true;
+    /* A cluster link map makes seeks and direct reads fast on FAT32 and
+     * fragmented exFAT files (stat != 2). Contiguous exFAT files (stat == 2,
+     * NoFatChain) have a single run and need none. */
+    if (f->size && (g_fs.fs_type != FS_EXFAT || f->fil.obj.stat != 2)) {
+        DWORD want = 4096;
+        for (int tries = 0; tries < 4 && !f->link_map; tries++) {
+            f->link_map = malloc(want * sizeof(DWORD));
+            if (!f->link_map) break;
+            f->link_map[0] = want;
+            f->fil.cltbl = f->link_map;
+            const FRESULT lm = f_lseek(&f->fil, CREATE_LINKMAP);
+            if (lm == FR_OK) break;
+            f->fil.cltbl = NULL;
+            want = f->link_map[0];   /* the size it needs */
+            free(f->link_map), f->link_map = NULL;
+            if (lm != FR_NOT_ENOUGH_CORE || want > (1u << 22)) break;
+        }
+    }
+    map_extents(f);
+    if (f->extent && f->link_map) {
+        f->fil.cltbl = NULL;
+        free(f->link_map);
+        f->link_map = NULL;
+    }
 }
 
 UsbmsFile* usbms_file_open(const char* path, u64* size) {
@@ -458,24 +568,6 @@ UsbmsFile* usbms_file_open(const char* path, u64* size) {
     }
     f->size = f_size(&f->fil);
     if (size) *size = f->size;
-    /* A cluster link map makes a seek in a big FAT32 file cheap. exFAT's
-     * contiguous files need none. */
-    if (g_fs.fs_type != FS_EXFAT) {
-        DWORD want = 4096;
-        for (int tries = 0; tries < 4 && !f->link_map; tries++) {
-            f->link_map = malloc(want * sizeof(DWORD));
-            if (!f->link_map) break;
-            f->link_map[0] = want;
-            f->fil.cltbl = f->link_map;
-            const FRESULT lm = f_lseek(&f->fil, CREATE_LINKMAP);
-            if (lm == FR_OK) break;
-            f->fil.cltbl = NULL;
-            want = f->link_map[0];   /* the size it needs */
-            free(f->link_map), f->link_map = NULL;
-            if (lm != FR_NOT_ENOUGH_CORE || want > (1u << 22)) break;
-        }
-    }
-    map_extents(f);
 out:
     mutexUnlock(&g_lock);
     return f;
@@ -486,11 +578,14 @@ int usbms_file_read(UsbmsFile* f, u64 offset, void* out, size_t size) {
     mutexLock(&g_lock);
     int rc = -1;
     UINT got = 0;
-    if (g_mounted && f->extent)
-        rc = read_direct(f, offset, out, size);
-    else if (g_mounted && f_lseek(&f->fil, (FSIZE_t)offset) == FR_OK &&
-             f_read(&f->fil, out, (UINT)size, &got) == FR_OK && got == size)
-        rc = 0;
+    if (g_mounted) {
+        ensure_extents(f);
+        if (f->extent)
+            rc = read_direct(f, offset, out, size);
+        else if (f_lseek(&f->fil, (FSIZE_t)offset) == FR_OK &&
+                 f_read(&f->fil, out, (UINT)size, &got) == FR_OK && got == size)
+            rc = 0;
+    }
     mutexUnlock(&g_lock);
     return rc;
 }
