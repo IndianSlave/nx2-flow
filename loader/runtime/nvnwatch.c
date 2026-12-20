@@ -26,6 +26,7 @@ static int nogpu;
 void nx2_log(const char *fmt, ...);
 static void fps_present(u64 queue, u64 window, u64 index);
 static void fps_window_made(u64 window, u64 builder);
+static void fps_queue_made(u64 queue, u64 builder);
 typedef u64 (*Fn4)(u64, u64, u64, u64);
 static void fps_after_present(u64 queue, u64 window, u64 index, Fn4 present);
 extern int nx2_fps_view, nx2_overlay;
@@ -117,6 +118,7 @@ static u64 called(u32 k, u64 a, u64 b, u64 c, u64 d) {
     }
     if (nx2_overlay && watched[k].shows) fps_after_present(a, b, c, watched[k].real);  // (and its menu, when asked for)
     if (nx2_overlay && (r & 0xFF) && !strcmp(watched[k].name, "nvnWindowInitialize")) fps_window_made(a, b);
+    if (nx2_overlay && (r & 0xFF) && !strcmp(watched[k].name, "nvnQueueInitialize")) fps_queue_made(a, b);
     if (nx2_nvnlock && !--depth) __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
     mark(k, n, 1, a, b, r);
     if (n <= 6) nx2_log("[nvn] %s, call %u: back (%x)\n", watched[k].name, (u64)n, r);
@@ -320,8 +322,14 @@ static int res_window(u64 texture) {
 }
 static u64 set_textures(u64 b, u64 n, u64 t, u64 d) {
     if (n && n <= 8 && t) {
-        u32 k = 0;
-        while (k < fps_wins_count && fps_wins[k].builder != b) k++;
+        // Keep active windows untouched: match an unbound slot for this builder first, then any unbound slot.
+        u32 k = fps_wins_count;
+        for (u32 j = 0; j < fps_wins_count; j++)
+            if (!fps_wins[j].window && fps_wins[j].builder == b) { k = j; break; }
+        if (k == fps_wins_count) {
+            for (u32 j = 0; j < fps_wins_count; j++)
+                if (!fps_wins[j].window) { k = j; break; }
+        }
         if (k == fps_wins_count && k < 4) fps_wins_count++;
         if (k < 4) {
             fps_wins[k].builder = b, fps_wins[k].window = 0, fps_wins[k].count = (u32)n, fps_wins[k].pf = 0;
@@ -359,23 +367,6 @@ static u64 set_crop(u64 window, u64 x, u64 y, u64 w, u64 h, u64 f) {
     if (fsr_holds(window)) return 0;  // (FSR's picture fills the texture: the game's crop is kept for when it is off)
     return real_set_crop(window, x, y, w, h, f);
 }
-static void fps_window_made(u64 window, u64 builder) {
-    int known = 0;
-    for (u32 k = 0; k < fps_wins_count; k++)
-        if (fps_wins[k].builder == builder) fps_wins[k].window = window, known = 1;
-    if (known || !real_get || !fps_device) return;
-    // (a builder whose textures weren't set through this: a copy the game made of another. The newer drivers tell them)
-    const FnN how_many = (FnN)real_get(fps_device, "nvnWindowBuilderGetNumTextures"), one = (FnN)real_get(fps_device, "nvnWindowBuilderGetTexture");
-    const u32 n = how_many && one ? (u32)how_many(builder, 0, 0, 0, 0, 0) : 0;
-    nx2_log("[overlay] the window's textures weren't seen as they were set: its builder tells of %u\n", (u64)n);
-    if (!n || n > 8) return;
-    u32 k = 0;
-    while (k < fps_wins_count && fps_wins[k].window != window) k++;
-    if (k == fps_wins_count && k < 4) fps_wins_count++;
-    if (k == 4) return;
-    fps_wins[k].builder = builder, fps_wins[k].window = window, fps_wins[k].count = n, fps_wins[k].pf = 0;
-    for (u32 j = 0; j < n; j++) fps_wins[k].tex[j] = one(builder, j, 0, 0, 0, 0);
-}
 
 // The pool: lists of commands (two halves, used in turn), the lists that time the graphics processor and its timestamps, the menu's
 // image (as big as a 1080p screen), and the panel's two images (drawn in turn on the loader's thread, log.c, twice a second).
@@ -385,7 +376,8 @@ enum { OV_HUD_AT = OV_MENU_AT + MENU_MAX_W * MENU_MAX_H * 4, HUD_BYTES = 0xA0000
 // (the see-through panel: three images blended for it, in this pool; and three of the frame's pixels under it, read back into a pool
 // of their own after this one, cached for the processor)
 enum { OV_UPL_AT = OV_HUD_AT + 2 * HUD_BYTES, OV_RB_AT = OV_UPL_AT + 3 * HUD_BYTES, OV_STAMP_AT = OV_REPORT_AT + 0x1000 };
-_Static_assert(OV_RB_AT + 3 * HUD_BYTES <= NX2_OVERLAY_POOL, "the overlay's pool");
+enum { OV_QUEUE_AT = OV_RB_AT + 3 * HUD_BYTES, OV_QUEUE_SIZE = 512 << 10 };
+_Static_assert(OV_QUEUE_AT + OV_QUEUE_SIZE <= NX2_OVERLAY_POOL, "the overlay's pool");
 _Static_assert(HUD_MAX_W * HUD_MAX_H * 4 <= HUD_BYTES, "the panel's image");
 typedef u64 (*Fn8)(u64, u64, u64, u64, u64, u64, u64, u64);
 static struct {
@@ -402,7 +394,14 @@ static struct {
     u64 hud_handle[4][8][2];
     s32 hud_at[4][8][2][4];  // (where each texture's list puts each of the panel's images, and their size)
     FnN copy, begin, end, submit, height, width, crop, cb_cmd, cb_ctrl, acquire, sync_init, sync_wait, interval, report, ts_ns, cmd_free, ctrl_free;
-    FnN to_buffer, fence, flush, tex_format;
+    FnN to_buffer, fence, flush, tex_format, wait_sync;
+    // Dedicated graphics queue used only when the game presents on a restricted queue (compute-only bit 0x04 or copy-only bit 0x10),
+    // which lacks the 3D/2D/CE subchannels required by CopyBufferToTexture / CopyTextureToTexture / ReportCounter.
+    u8 ovq[0x4000] __attribute__((aligned(16)));
+    u8 ovq_sync_in[4][512] __attribute__((aligned(16)));
+    u8 ovq_sync_out[4][512] __attribute__((aligned(16)));
+    u32 ovq_sync_i;
+    int ovq_state;  // 0 not yet, 1 ready, -1 failed
     u8 rbpool[512] __attribute__((aligned(16)));  // (the see-through panel's pool: the frame's pixels read back)
     u64 rbgpu;
     int rb_ok;
@@ -424,7 +423,70 @@ static struct {
     u32 paced, waited; // (the pictures since a choice, and those that waited here)
     int vrr_sent;      // (the variable refresh told to the display service: 0 nothing told, as nx2_vrr)
     u64 recheck_at;    // (when the screen's refresh rate is asked again, after a wish: 0 none)
-} fps = {.interval_now = -1};
+} fps;
+static void fps_window_invalidate(u32 slot) {
+    if (slot >= 4) return;
+    memset(fps.hud_handle[slot], 0, sizeof fps.hud_handle[slot]);
+    memset(fps.hud_at[slot], 0, sizeof fps.hud_at[slot]);
+    fps.interval_now = 0;  // re-apply any active FPS limit to the newly initialized window without overriding limit=0
+}
+static void fps_window_made(u64 window, u64 builder) {
+    // Prefer an unbound slot populated by set_textures() for this builder, falling back to a bound slot with the same builder.
+    u32 src = fps_wins_count;
+    for (u32 k = 0; k < fps_wins_count; k++)
+        if (!fps_wins[k].window && fps_wins[k].builder == builder) { src = k; break; }
+    if (src == fps_wins_count) {
+        for (u32 k = 0; k < fps_wins_count; k++)
+            if (fps_wins[k].builder == builder) { src = k; break; }
+    }
+    // If the game re-initialized an existing NVNwindow in place (e.g. with a new stack builder and fresh textures),
+    // overwrite its existing slot instead of leaving a stale duplicate ahead of it in fps_wins[].
+    u32 dst = fps_wins_count;
+    for (u32 k = 0; k < fps_wins_count; k++)
+        if (fps_wins[k].window == window) { dst = k; break; }
+    if (src < fps_wins_count) {
+        if (dst < fps_wins_count && dst != src) {
+            const int src_was_unbound = !fps_wins[src].window;
+            fps_wins[dst] = fps_wins[src];
+            fps_wins[dst].window = window, fps_wins[dst].pf = 0;
+            if (src_was_unbound) {
+                memset(&fps_wins[src], 0, sizeof fps_wins[src]);
+                while (fps_wins_count && !fps_wins[fps_wins_count - 1].window && !fps_wins[fps_wins_count - 1].builder) fps_wins_count--;
+            }
+            fps_window_invalidate(dst);
+        } else if (fps_wins[src].window && fps_wins[src].window != window) {
+            u32 k = fps_wins_count;
+            for (u32 j = 0; j < fps_wins_count; j++)
+                if (!fps_wins[j].window) { k = j; break; }
+            if (k == fps_wins_count && k < 4) fps_wins_count++;
+            if (k < 4) {
+                fps_wins[k] = fps_wins[src];
+                fps_wins[k].window = window, fps_wins[k].pf = 0;
+                fps_window_invalidate(k);
+            }
+        } else {
+            fps_wins[src].window = window, fps_wins[src].pf = 0;
+            fps_window_invalidate(src);
+        }
+        return;
+    }
+    if (!real_get || !fps_device) return;
+    // (a builder whose textures weren't set through this: a copy the game made of another. The newer drivers tell them)
+    const FnN how_many = (FnN)real_get(fps_device, "nvnWindowBuilderGetNumTextures"), one = (FnN)real_get(fps_device, "nvnWindowBuilderGetTexture");
+    const u32 n = how_many && one ? (u32)how_many(builder, 0, 0, 0, 0, 0) : 0;
+    nx2_log("[overlay] the window's textures weren't seen as they were set: its builder tells of %u\n", (u64)n);
+    if (!n || n > 8) return;
+    u32 k = dst;
+    if (k == fps_wins_count) {
+        for (u32 j = 0; j < fps_wins_count; j++)
+            if (!fps_wins[j].window) { k = j; break; }
+    }
+    if (k == fps_wins_count && k < 4) fps_wins_count++;
+    if (k == 4) return;
+    fps_wins[k].builder = builder, fps_wins[k].window = window, fps_wins[k].count = n, fps_wins[k].pf = 0;
+    for (u32 j = 0; j < n; j++) fps_wins[k].tex[j] = one(builder, j, 0, 0, 0, 0);
+    fps_window_invalidate(k);
+}
 int nx2_vrr;  // variable refresh: 0 as the game's compat code left it, 1 on, 2 off
 #ifdef __SWITCH2__
 extern u32 nx2_vi2_session;
@@ -457,7 +519,7 @@ static void fps_setup(void) {
     fps.report = PROC("nvnCommandBufferReportCounter"), fps.ts_ns = PROC("nvnDeviceGetTimestampInNanoseconds");
     fps.cmd_free = PROC("nvnCommandBufferGetCommandMemoryFree"), fps.ctrl_free = PROC("nvnCommandBufferGetControlMemoryFree");
     fps.to_buffer = PROC("nvnCommandBufferCopyTextureToBuffer"), fps.fence = PROC("nvnQueueFenceSync"), fps.flush = PROC("nvnQueueFlush");
-    fps.tex_format = PROC("nvnTextureGetFormat");
+    fps.tex_format = PROC("nvnTextureGetFormat"), fps.wait_sync = PROC("nvnQueueWaitSync");
     // (the window's origin: a texture's first row is the screen's bottom by default, its top when the game asked for the upper
     // left; a game that did drew the panel and the menu upside down, 2026-12-13)
     const FnN origin = PROC("nvnDeviceGetWindowOriginMode");
@@ -530,6 +592,116 @@ static void fps_setup(void) {
             nx2_fps_view ? "; the pictures a second are shown (game.cfg: fps=on)" : "");
 }
 
+// Track initialized NVNqueue flags so overlay command buffers are never submitted to a restricted queue
+// (Switch 2 NVN2: bit 2 = 0x04 secondary/compute-only queue with only Compute subchannel bound;
+//  bit 4 = 0x10 copy/DMA-only queue with only Copy Engine subchannel bound).
+enum { OV_QUEUES = 32, OV_QUEUE_RESTRICTED = 0x14 };
+static struct {
+    u64 queue;
+    u32 flags;
+} fps_queues[OV_QUEUES];
+static u32 fps_queues_count, fps_queues_lock;
+static void fps_queue_made(u64 queue, u64 builder) {
+    if (!queue || !builder || !real_get) return;
+    void *dev = fps_device;
+    if (!dev) {
+        const FnN get_dev = (FnN)real_get(NULL, "nvnQueueBuilderGetDevice");
+        if (get_dev) dev = (void *)get_dev(builder, 0, 0, 0, 0, 0);
+        if (dev) fps_device = dev;
+    }
+    const FnN get_flags = (FnN)real_get(dev, "nvnQueueBuilderGetFlags");
+    const u32 flags = get_flags ? (u32)get_flags(builder, 0, 0, 0, 0, 0) : 0;
+    nx2_spin_lock(&fps_queues_lock);
+    u32 k = 0;
+    while (k < fps_queues_count && fps_queues[k].queue != queue) k++;
+    if (k < fps_queues_count) {
+        __atomic_store_n(&fps_queues[k].flags, flags, __ATOMIC_RELEASE);
+    } else if (fps_queues_count < OV_QUEUES) {
+        fps_queues[k].flags = flags;
+        fps_queues[k].queue = queue;
+        __atomic_store_n(&fps_queues_count, k + 1, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&fps_queues_lock, 0, __ATOMIC_RELEASE);
+    if (flags & OV_QUEUE_RESTRICTED)
+        nx2_log("[overlay] queue %x has flags %x (%s): overlay commands will use a dedicated graphics queue\n",
+                queue, (u64)flags, (flags & 4) ? "compute-only" : "copy-only");
+}
+static u32 fps_queue_flags(u64 queue) {
+    const u32 n = __atomic_load_n(&fps_queues_count, __ATOMIC_ACQUIRE);
+    for (u32 k = 0; k < n; k++)
+        if (fps_queues[k].queue == queue) return __atomic_load_n(&fps_queues[k].flags, __ATOMIC_ACQUIRE);
+    return 0;
+}
+static int ov_gfx_queue(void) {
+    if (fps.ovq_state) return fps.ovq_state == 1;
+    fps.ovq_state = -1;
+    void *dev = fps_device;
+    if (!dev || !real_get || !fps.storage || !fps.fence || !fps.flush || !fps.wait_sync || !fps.sync_init) {
+        nx2_log("[overlay] dedicated graphics queue: missing required NVN functions\n");
+        return 0;
+    }
+#define PROC(n) ((FnN)real_get(dev, n))
+    const FnN qb_def = PROC("nvnQueueBuilderSetDefaults"), qb_dev = PROC("nvnQueueBuilderSetDevice"),
+              qb_flags = PROC("nvnQueueBuilderSetFlags"), qb_comp = PROC("nvnQueueBuilderSetComputeMemorySize"),
+              qb_rt = PROC("nvnQueueBuilderSetRayTracingMemorySize"), qb_gsz = PROC("nvnQueueBuilderGetQueueMemorySize"),
+              qb_mem = PROC("nvnQueueBuilderSetQueueMemory"), q_init = PROC("nvnQueueInitialize");
+#undef PROC
+    if (!qb_def || !qb_dev || !q_init) {
+        nx2_log("[overlay] dedicated graphics queue: missing QueueBuilder/QueueInitialize\n");
+        return 0;
+    }
+    STEP("dedicated graphics queue");
+    int ok = 0;
+    u64 need = 0;
+    for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+        qb_def((u64)fps.builder, 0, 0, 0, 0, 0);
+        qb_dev((u64)fps.builder, (u64)dev, 0, 0, 0, 0);
+        if (qb_flags) qb_flags((u64)fps.builder, 0x3, 0, 0, 0, 0);  // NO_FRAGMENT_INTERLOCK | NO_ZBC (full 3D/2D/CE graphics queue)
+        if (attempt == 0 && qb_comp) qb_comp((u64)fps.builder, 0, 0, 0, 0, 0);
+        if (qb_rt) qb_rt((u64)fps.builder, 0, 0, 0, 0, 0);
+        need = qb_gsz ? qb_gsz((u64)fps.builder, 0, 0, 0, 0, 0) : 0;
+        need = (need + 0xFFFull) & ~0xFFFull;
+        if (need && qb_mem && need <= OV_QUEUE_SIZE) {
+            memset(fps.storage + OV_QUEUE_AT, 0, need);
+            qb_mem((u64)fps.builder, (u64)(fps.storage + OV_QUEUE_AT), need, 0, 0, 0);
+        }
+        memset(fps.ovq, 0, sizeof fps.ovq);
+        ok = (q_init((u64)fps.ovq, (u64)fps.builder, 0, 0, 0, 0) & 0xFF) != 0;
+    }
+    if (!ok) {
+        nx2_log("[overlay] dedicated graphics queue couldn't be made (needed %u KB)\n", need >> 10);
+        return 0;
+    }
+    for (u32 k = 0; k < 4; k++) {
+        if (!(fps.sync_init((u64)fps.ovq_sync_in[k], (u64)dev, 0, 0, 0, 0) & 0xFF) ||
+            !(fps.sync_init((u64)fps.ovq_sync_out[k], (u64)dev, 0, 0, 0, 0) & 0xFF)) {
+            nx2_log("[overlay] dedicated graphics queue sync %u couldn't be made\n", (u64)k);
+            return 0;
+        }
+    }
+    fps.ovq_state = 1;
+    nx2_log("[overlay] dedicated graphics queue ready (%u KB)\n", need >> 10), nx2_log_settle();
+    return 1;
+}
+static int ov_submit(u64 queue, u64 handle) {
+    if (!handle) return 0;
+    if (!(fps_queue_flags(queue) & OV_QUEUE_RESTRICTED)) {
+        fps.submit(queue, 1, (u64)&handle, 0, 0, 0);
+        return 1;
+    }
+    if (!ov_gfx_queue()) return 0;
+    const u32 si = fps.ovq_sync_i++ & 3;
+    const u64 in_s = (u64)fps.ovq_sync_in[si], out_s = (u64)fps.ovq_sync_out[si], ovq = (u64)fps.ovq;
+    fps.fence(queue, in_s, 0, 1, 0, 0);   // wait for game work on present queue + flush L2
+    fps.flush(queue, 0, 0, 0, 0, 0);
+    fps.wait_sync(ovq, in_s, 0, 0, 0, 0);
+    fps.submit(ovq, 1, (u64)&handle, 0, 0, 0);
+    fps.fence(ovq, out_s, 0, 1, 0, 0);    // wait for overlay copy + flush L2 to DRAM before scanout
+    fps.flush(ovq, 0, 0, 0, 0, 0);
+    fps.wait_sync(queue, out_s, 0, 0, 0, 0);
+    return 1;
+}
+
 // (the first list of a frame for the queue that shows pictures: a timestamp before it. The one of four frames before is read here.)
 static void gpu_read(u32 s) {
     u8 *r = fps.storage + OV_REPORT_AT + s * 32;
@@ -555,6 +727,7 @@ static void gpu_frame_begins(u64 queue) {
 }
 static void gpu_frame_ends(u64 queue) {
     if (!fps.gpu_on) return;
+    if (fps_queue_flags(queue) & OV_QUEUE_RESTRICTED) return;
     if (!fps.gpu_queue) fps.gpu_queue = queue;
     if (queue != fps.gpu_queue || !fps.gstarted) return;
     fps.submit(queue, 1, (u64)&fps.mark[fps.gslot][1], 0, 0, 0);
@@ -1886,6 +2059,10 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
     while (w < fps_wins_count && fps_wins[w].window != window) w++;
     if (w == fps_wins_count || last >= fps_wins[w].count) return;
     if (ov_format(w, fps_wins[w].tex[last]) == OV_NO_FORMAT) return;
+    if ((fps_queue_flags(queue) & OV_QUEUE_RESTRICTED) && !ov_gfx_queue()) {
+        nx2_log("[overlay] the menu can't be shown: no graphics queue available for restricted queue %x\n", queue);
+        return;
+    }
     if (!fps.sync_made) {
         STEP("the menu's sync");
         if (!(fps.sync_init((u64)fps.sync, (u64)fps_device, 0, 0, 0, 0) & 0xFF)) {
@@ -2046,8 +2223,8 @@ static void menu_run(u64 queue, u64 window, u64 last, Fn4 present) {
             big_put((u64)big.tex[BIG_MENU], image, fps_wins[w].tex[idx], region);
             h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
         } else h = ov_record(fps_wins[w].tex[idx], region, OV_MENU_AT);
-        if (h) fps.submit(queue, 1, (u64)&h, 0, 0, 0);
-        if (h && fps.fsync_made) fps.fence(queue, (u64)fps.fsync, 0, 0, 0, 0), fps.flush(queue, 0, 0, 0, 0, 0), fps.fenced = 1;  // (all commands done)
+        if (h && ov_submit(queue, h) && fps.fsync_made)
+            fps.fence(queue, (u64)fps.fsync, 0, 0, 0, 0), fps.flush(queue, 0, 0, 0, 0, 0), fps.fenced = 1;  // (all commands done)
         present(queue, window, (u64)idx, 0);
         if (!shown++) STEP("the menu: shown");
         if (waited >= 2) break;
@@ -2145,8 +2322,7 @@ static void hud_larger(u64 queue, u64 tex, const s32 v[4], int hb, float up) {
             big_put((u64)big.tex[BIG_HUD + hb], a, tex, b);
         }
     const u64 h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
-    if (!h) return;
-    fps.submit(queue, 1, (u64)&h, 0, 0, 0);
+    if (!h || !ov_submit(queue, h)) return;
     if (see) tr.n++, __atomic_store_n(&tr.frame[s], tr.n ? tr.n : 1, __ATOMIC_RELEASE);
 }
 
@@ -2295,8 +2471,7 @@ static void fps_present(u64 queue, u64 window, u64 index) {
                 fps.copy((u64)fps.cmd, fps.gpu + OV_HUD_AT + (u64)hb * HUD_BYTES + hud.boff[hb][k], tex, 0, (u64)r, 0);
             }
         const u64 h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
-        if (!h) return;
-        fps.submit(queue, 1, (u64)&h, 0, 0, 0);
+        if (!h || !ov_submit(queue, h)) return;
         tr.n++;
         __atomic_store_n(&tr.frame[s], tr.n ? tr.n : 1, __ATOMIC_RELEASE);
         return;
@@ -2316,7 +2491,7 @@ static void fps_present(u64 queue, u64 window, u64 index) {
         at[0] = x, at[1] = y, at[2] = hw | hh << 16, at[3] = sig;
         if (!fps.hud_handle[w][index][hb]) return;
     }
-    fps.submit(queue, 1, (u64)&fps.hud_handle[w][index][hb], 0, 0, 0);
+    ov_submit(queue, fps.hud_handle[w][index][hb]);
 }
 static void fps_after_present(u64 queue, u64 window, u64 index, Fn4 present) {
     if (!fps.want_menu) return;

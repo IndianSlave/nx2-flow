@@ -180,7 +180,7 @@ static void fsr_picture(int w, u64 queue, u64 window, u64 tex) {
     if (!h) return;
     static int first;
     if (!first) STEP("FSR's first picture");
-    fps.submit(queue, 1, (u64)&h, 0, 0, 0);
+    if (!ov_submit(queue, h)) return;
     if (!first++) STEP("FSR's first picture handed over");
     fsr_shows(w, window, up, tw, th);
     fsr.on = 1;
