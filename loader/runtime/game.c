@@ -339,7 +339,7 @@ static int lz4_block(const u8 *src, u64 n, u8 *out, u64 out_size) {
 // come and go from the top, and neighbours joined again when they are given back.
 u8 *nx2_big_at;
 u64 nx2_big_size;
-#define PIECES 512
+#define PIECES 2048
 static struct {
     u64 at, size;
     u32 used;
@@ -735,7 +735,7 @@ typedef struct {
     u64 data;       // where its bytes are in the image's data
 } Ent;
 #define NONE 0xFFFFFFFFu
-#define NX2_AOC_MAX 64
+#define NX2_AOC_MAX 128
 #define NX2_ROM_IMAGES (1 + NX2_AOC_MAX)
 typedef struct {
     u32 index;           // 0 for the game; the add-on content's index (title & 0xFFF) for kind 2

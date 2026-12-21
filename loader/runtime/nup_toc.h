@@ -35,9 +35,9 @@ static inline int nx2_nup_layout(const uint8_t *toc, uint64_t toc_size, uint32_t
     l->ndirs = nx2_nup_r64(toc + 8), l->nfiles = nx2_nup_r64(toc + 16);
     l->pool_at = nx2_nup_r64(toc + 24), l->pool_size = nx2_nup_r64(toc + 32);
     l->dirs_at = l->files_at = l->children_at = 0;
-    // (as the menu's readers of a NUP have it: no package, or more than 64)
+    // (room for games with large DLC sets such as Super Smash Bros. Ultimate's 99+ add-ons; matches nsp.c's AOC_MAX=128 with headroom)
     const uint64_t dirs_at = 0x30 + 0x40ull * packages;
-    if (!packages || packages > 64 || dirs_at > toc_size) return -1;
+    if (!packages || packages > 256 || dirs_at > toc_size) return -1;
     if (l->ndirs > (toc_size - dirs_at) / 0x18) return -1;
     const uint64_t files_at = dirs_at + 0x18ull * l->ndirs;
     if (l->nfiles > (toc_size - files_at) / 0x50) return -1;
