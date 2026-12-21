@@ -44,6 +44,7 @@ const char *nx2_home(void);            // "/nx2-flow/<title id>", as the file sy
 const char *nx2_file(const char *name);  // "sdmc:/nx2-flow/<title id>/<name>": good until eight more have been asked for
 #define NX2_F(name) nx2_file(name)
 extern u32 nx2_game_cfg_mb;
+extern u64 nx2_compat_graphics, nx2_compat_movie, nx2_compat_audio, nx2_compat_misc;
 // What the game was told of at this start and why (0 the loader's own figure, 1 game.cfg, 2 learned, 3 <folder>/told): written
 // to <folder>/told-last for the menu. Learned: <folder>/told-learned, written by the watcher when a game stands still at its start.
 extern u32 nx2_told_mb, nx2_told_from;
