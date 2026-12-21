@@ -1312,7 +1312,8 @@ static u8 *whole_file(const char *p, u32 most, u32 *size) {  // (a small file, r
     return b;
 }
 // its add-on content: aoc/<the add-on's title id>/romfs.bin (one file or a folder of its parts), each a package of its own, as an
-// add-on's NSP beside a game's NSP is
+// add-on's NSP beside a game's NSP is. Kanso's unpacked folder keeps each as aoc/<its index, 4 digits>.romfs: that is read too, so
+// one copy of a game on the card serves both.
 typedef struct {
     char names[AOC_MAX * 2][24];
     int n;
@@ -1334,8 +1335,14 @@ static void folder_addons(const char *root, u64 title) {
             const char *d_name;
         } entry = {listed.names[i]}, *e = &entry;
         char *end = NULL;
-        const u64 id = strtoull(e->d_name, &end, 16);
-        if (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16) continue;
+        u64 id = strtoull(e->d_name, &end, 16);
+        int kanso = 0;  // (aoc/<index>.romfs, Kanso's)
+        if (strlen(e->d_name) == 10 && !strcmp(e->d_name + 4, ".romfs") && e->d_name[0] >= '0' && e->d_name[0] <= '9' && e->d_name[1] >= '0' &&
+            e->d_name[1] <= '9' && e->d_name[2] >= '0' && e->d_name[2] <= '9' && e->d_name[3] >= '0' && e->d_name[3] <= '9') {
+            const u64 index = (u64)strtoul(e->d_name, NULL, 10);
+            if (index && index <= 0xFFF) id = base + index, kanso = 1;
+        }
+        if (!kanso && (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16)) continue;
         if ((id & ~0xFFFull) != base || !(id & 0xFFF)) {
             nx2_log("[folder] aoc/%s isn't one of this game's add-ons (theirs are %x and on): left out\n", e->d_name, base + 1);
             continue;
@@ -1345,7 +1352,8 @@ static void folder_addons(const char *root, u64 title) {
             break;
         }
         char p[1100];
-        snprintf(p, sizeof p, "%s/%s/romfs.bin", dir, e->d_name);
+        if (kanso) snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        else snprintf(p, sizeof p, "%s/%s/romfs.bin", dir, e->d_name);
         NspFile *f = &files[nfiles_open];
         memset(f, 0, sizeof *f);
         u8 h[8];

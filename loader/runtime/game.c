@@ -83,6 +83,9 @@ static u32 compat_block_mb, compat_game_mb;
 // Each module's api_info (the NSO header's: where in the module, how long): the strings that name its SDK, which the compat code reads.
 u64 nx2_api_info[MODULES][2];
 static char modset[64];  // (game.cfg: the folder under modsets/ to lay over the game; empty: mods/)
+// the mod sets in use, in their order: each one's aoc/<index, 4 digits>/ is laid over that add-on content's own files
+static char mod_sets[NX2_MODS_MAX][FS_MAX_PATH];
+static u32 mod_set_count;
 static char save[80] = "save";  // (game.cfg: the slot of saved data in use: "save", or "saves/<slot>")
 const char *nx2_game_save(void) { return save; }
 
@@ -747,7 +750,7 @@ typedef struct {
     u32 *order;          // the files in the image's order
     u8 head[0x200], *tables;
     u64 tables_at, tables_size, size, data_size;
-    char *loose;         // the card's files laid over the game's: their paths, one after another (roms[0] only)
+    char *loose;         // the card's files laid over the image's: their paths, one after another
     u64 loose_size, loose_room;
     u32 replaced, added;
 } Rom;
@@ -944,6 +947,8 @@ static int lay_card(Rom *r, FsFileSystem *sd, const char *path, u32 to, int dept
             if (path_len + 1 + len >= FS_MAX_PATH) continue;
             // (the folder Code at the set's top isn't the game's: it holds the mods' code and switches, hook.c)
             if (!depth && entries[e].type == FsDirEntryType_Dir && !strcmp(entries[e].name, "Code")) continue;
+            // (nor is the folder aoc at a set's top, laid over the game's own files: it holds files for its add-on content, below)
+            if (!depth && r == &roms[0] && entries[e].type == FsDirEntryType_Dir && !strcmp(entries[e].name, "aoc")) continue;
             char full[FS_MAX_PATH];
             memcpy(full, path, path_len), full[path_len] = '/', memcpy(full + path_len + 1, entries[e].name, len + 1);
             char *kept = loose_add(r, full, path_len + 1 + len);  // (the whole path; its last part is the name)
@@ -1102,15 +1107,16 @@ u64 nx2_game_aoc_size(u32 which) { return which + 1 < rom_count ? roms[which + 1
 static struct {
     FsFile file;
     u64 at, age;
+    u32 rom;  // (which image's file: its path is in that one's loose[])
     int open;
 } kept[OPEN];
 static u64 kept_clock;
 static u32 kept_lock;
-static u32 loose_read(u64 which, u64 offset, u8 *to, u64 size) {
+static u32 loose_read(u32 rom, u64 which, u64 offset, u8 *to, u64 size) {
     nx2_fs_lock(&kept_lock);
     int slot = -1, oldest = -1;
     for (int k = 0; k < OPEN; k++)
-        if (kept[k].open && kept[k].at == which) slot = k;
+        if (kept[k].open && kept[k].rom == rom && kept[k].at == which) slot = k;
     for (int k = 0; k < OPEN && slot < 0; k++)
         if (!kept[k].open) {
             oldest = k;
@@ -1122,8 +1128,8 @@ static u32 loose_read(u64 which, u64 offset, u8 *to, u64 size) {
     if (slot < 0) {
         slot = oldest;
         if (kept[slot].open) nx2_fs_file_close(&kept[slot].file), kept[slot].open = 0;
-        rc = nup.sd ? nx2_fs_open_file(nup.sd, roms[0].loose + which, FsOpenMode_Read, &kept[slot].file) : 0x2EE202u;
-        if (!rc) kept[slot].open = 1, kept[slot].at = which;
+        rc = nup.sd && rom < NX2_ROM_IMAGES && roms[rom].loose ? nx2_fs_open_file(nup.sd, roms[rom].loose + which, FsOpenMode_Read, &kept[slot].file) : 0x2EE202u;
+        if (!rc) kept[slot].open = 1, kept[slot].at = which, kept[slot].rom = rom;
     }
     u64 done = 0;
     while (!rc && done < size) {
@@ -1337,7 +1343,7 @@ static u32 rom_image_read(u32 which, u64 offset, u8 *to, u64 size, u64 *got) {
                     if (ms >= 100 && slow++ < 48)
                         nx2_log("[rom] a read of %u KB, %u MB into the NUP file, took %u ms\n", take >> 10, (e->at + (in - e->data)) >> 20, ms);
                 } else if (e->kind == 2) {
-                    rc = loose_read(e->at, in - e->data, to, take);
+                    rc = loose_read(which, e->at, in - e->data, to, take);
                 } else if (e->kind == 3) {
                     rc = nx2_lz4b_read(&lz4b_cache, e->at, e->at2, e->size, in - e->data, to, take);
                 } else {
@@ -1376,13 +1382,19 @@ static const Ent *rom_find(const Rom *r, const char *path) {
         path = slash + 1;
     }
 }
+// which image a file is of (for its path, when it is one of the card's)
+static u32 rom_of(const Ent *e) {
+    for (u32 k = 0; k < NX2_ROM_IMAGES; k++)
+        if (roms[k].files && e >= roms[k].files && e < roms[k].files + roms[k].nfiles) return k;
+    return 0;
+}
 // a file of the image, whole, in memory of its own (to be freed); NULL if it can't be had
 static u8 *rom_whole(const Ent *e) {
     if (!e || e->size > (64u << 20)) return NULL;
     u8 *out = nx2_big_alloc(e->size, 0);
     u32 rc = out ? 0 : 1;
     if (!rc && e->kind == 0) rc = nup_read(e->at, out, e->size);
-    else if (!rc && e->kind == 2) rc = loose_read(e->at, 0, out, e->size);
+    else if (!rc && e->kind == 2) rc = loose_read(rom_of(e), e->at, 0, out, e->size);
     else if (!rc && e->kind == 3) rc = nx2_lz4b_read(&lz4b_cache, e->at, e->at2, e->size, 0, out, e->size);
     else if (!rc) {
         u8 *packed = nx2_big_alloc(e->at2, 0);
@@ -2164,6 +2176,7 @@ int nx2_game_open(const char *path) {
         // (the code of the mods, hook.c: the set's Code/ folder, unless game.cfg says mods=off or hooks=off)
         const int code_on = !mods_off && strcmp(said, "off");
         nx2_mods_codes = 0;
+        mod_set_count = 0;
         roms[0].replaced = roms[0].added = 0;
         if (mods_off) nx2_log("[mods] game.cfg says mods=off: the game's own files alone, and no code of a mod\n");
         else if (!strcmp(said, "off")) nx2_log("[mods] game.cfg says hooks=off: no code of a mod is loaded\n");
@@ -2177,6 +2190,7 @@ int nx2_game_open(const char *path) {
             else folder[0] = 0;
             if (folder[0]) {
                 if (code_on && nx2_mods_codes < NX2_MODS_MAX) snprintf(nx2_mods_code[nx2_mods_codes++], sizeof nx2_mods_code[0], "sdmc:%s/Code", folder);
+                if (mod_set_count < NX2_MODS_MAX) snprintf(mod_sets[mod_set_count++], sizeof mod_sets[0], "%s", folder);
                 FsFileSystem *const sd = fsdevGetDeviceFileSystem("sdmc");
                 static char with[FS_MAX_PATH];
                 memset(with, 0, sizeof with);
@@ -2271,6 +2285,14 @@ int nx2_game_open(const char *path) {
                 nx2_log("[game] add-on content %u (package %u): its files couldn't be listed\n", (u64)index, (u64)aoc_pkgs[j]);
                 return -1;
             }
+        }
+        for (u32 m = 0; m < mod_set_count; m++) {
+            char at[FS_MAX_PATH];
+            if (snprintf(at, sizeof at, "%s/aoc/%04u", mod_sets[m], (unsigned)index) >= (int)sizeof at) continue;
+            const u32 replaced = r->replaced, added = r->added;
+            if (!lay_card(r, fsdevGetDeviceFileSystem("sdmc"), at, 0, 0))
+                nx2_log("[mods] sdmc:%s: %u files laid over add-on content %u's own, %u more that it hasn't\n", at, (u64)(r->replaced - replaced), (u64)index,
+                        (u64)(r->added - added));
         }
         if (rom_build(r)) {
             nx2_log("[game] add-on content %u (%x): the image of its %u files couldn't be made (no memory for its tables)\n", (u64)index, first.title,
