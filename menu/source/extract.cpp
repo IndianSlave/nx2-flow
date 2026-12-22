@@ -499,7 +499,7 @@ bool ReadToc(Nup::Reader& r, NupToc& t, std::string& error) {
     t.dirs_at = 0x30 + 0x40 * static_cast<std::size_t>(n);
     t.files_at = t.dirs_at + 0x18 * t.ndirs;
     t.children_at = t.files_at + 0x50 * t.nfiles;
-    if (n == 0 || n > 64 || t.children_at > t.toc.size() || t.pool_at + t.pool_size > t.toc.size()) {
+    if (n == 0 || n > 256 || t.children_at > t.toc.size() || t.pool_at + t.pool_size > t.toc.size()) {
         error = "unsupported or damaged NUP table of contents";
         return false;
     }

@@ -383,7 +383,7 @@ bool Read(const std::vector<Part>& parts, Info& out, std::string& error) {
     out.container = true;
     const u64 toc_at = Rd64(head + 8), toc_size = Rd64(head + 16);
     const u32 count = Rd32(head + 0x48);
-    if (count == 0 || count > 64 || toc_size < 0x30 + count * 0x40ull) {
+    if (count == 0 || count > 256 || toc_size < 0x30 + count * 0x40ull) {
         error = "invalid or unsupported NUP table of contents";
         return false;
     }

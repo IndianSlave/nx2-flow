@@ -105,15 +105,17 @@ int main(void) {
     header("a pool of 2^64 - 1 bytes is refused", 32, UINT64_MAX);
     header("a pool that starts past the table is refused", 24, UINT64_MAX);
 
-    // the packages: 0, and more than 64. (A table with 64 packages in it and then one with 65, both large enough to hold them:
-    //  what refuses the 65 is the count, not the table's size.)
+    // the packages: 0, and more than 256. (Tables large enough to hold 257 packages:
+    //  what refuses the 257 is the count, not the table's size.)
     {
-        const uint64_t for_packages = 0x30 + 0x40ull * 65 + 0x100;
+        const uint64_t for_packages = 0x30 + 0x40ull * 257 + 0x100;
         uint8_t *b = calloc(1, for_packages);
         memcpy(b, "TOC\x01", 4);
         w64(b + 8, 0), w64(b + 16, 0), w64(b + 24, 0), w64(b + 32, 0);
         check("64 packages are had", nx2_nup_layout(b, for_packages, 64, &l), 0);
-        check("65 packages are refused", nx2_nup_layout(b, for_packages, 65, &l), -1);
+        check("101 packages are had", nx2_nup_layout(b, for_packages, 101, &l), 0);
+        check("256 packages are had", nx2_nup_layout(b, for_packages, 256, &l), 0);
+        check("257 packages are refused", nx2_nup_layout(b, for_packages, 257, &l), -1);
         check("2^32 - 1 packages are refused", nx2_nup_layout(b, for_packages, UINT32_MAX, &l), -1);
         free(b);
         // a table that says one package but has no room for one

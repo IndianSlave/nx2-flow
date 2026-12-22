@@ -29,7 +29,7 @@
 // <folder>/aoc<index>.romfs, which tools/nsp.py --aoc writes. The SDK asks for those by "data id", the last digits of which
 // are the add-on's index (fsp-srv 202), after asking the add-on content service which there are (nx2_aoc_ipc).
 #define ROM_PARTS 16
-#define ROM_IMAGES 65
+#define ROM_IMAGES 129
 typedef struct {
     FsFile part[ROM_PARTS];
     s64 size, part_size;  // the whole image's size, and one part's (the whole, for an image in one file)
