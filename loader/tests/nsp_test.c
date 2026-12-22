@@ -15,11 +15,12 @@ int main(int argc, char **argv) {
     if (argc < 2 || !keys || nx2_nsp_build(argv[1], keys, &toc, &toc_size, &packages, &size)) return puts("FAILED"), 1;
     printf("%u packages; its program: ", packages);
     PfsEntry in[16];
-    const int n = pfs0_list(rd_sec_data, &game.exefs, in, 16);
+    Sec *exefs = with_update ? &update.exefs : &game.exefs;
+    const int n = pfs0_list(rd_sec_data, exefs, in, 16);
     for (int k = 0; k < n; k++) {
         u8 head[0x100];
         if (strcmp(in[k].name, "main.npdm")) continue;
-        sec_data(&game.exefs, in[k].at, head, sizeof head);
+        sec_data(exefs, in[k].at, head, sizeof head);
         printf("%s\n", head[12] & 1 ? "64-bit" : "32-bit");
     }
     static u8 buf[1 << 20];

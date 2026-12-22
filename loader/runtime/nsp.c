@@ -4,6 +4,7 @@
 // memory from the NSPs, and each file's place is a place in one of a few "streams": 0 is memory of this file's own (each package's
 // facts), and each other stream is a section of an NCA as the game would see it:
 //   - decrypted (AES-CTR, with the NCA's key: from the NSP's ticket and prod.keys' titlekek, or from the NCA's key area);
+//   - sparse sections: virtual ranges map to stored extents or holes, before section decryption;
 //   - for an update, its patch over the game's RomFS ("BKTR": where each stretch of the patched RomFS is, in the patch or in the
 //     game's own NCA, and the counter each stretch of the patch was encrypted with);
 //   - and, for a RomFS kept compressed (LZ4 in blocks, with a table that says where each block of the image is), uncompressed.
@@ -11,7 +12,7 @@
 // The layouts are the ones nx2-recomp's tools/nsp.py reads on a computer (and nx2-flow's menu, menu/source/extract.cpp).
 // The keys are the console's, read from sdmc:/switch/prod.keys (where the menu has them); none is in this project, none is logged.
 //
-// With an update, the game's package keeps its program and facts and has no files of its own: the update's package has the program
+// With an update, the game's package keeps its program (if present) and facts and has no RomFS of its own: the update's package has the program
 // and the whole of the files as the update leaves them (its RomFS is all of the game's, its patch reading the game's own NCA).
 //
 // Add-on content (DLC): NSPs beside the game's whose data NCAs are of the game's add-on titles (the game's id + 0x1000, its low
@@ -244,12 +245,20 @@ typedef struct {
     int has_key;
 } Nca;
 
+typedef struct {
+    u64 virt, phys;
+    u32 hole;
+} SparseExtent;
+
 typedef struct Sec {
     Nca *nca;
     NspFile *plain;  // (a file of the card read as it is: an unpacked game's romfs.bin or a file of its exefs; no NCA)
     u64 start, end, data_off, data_size;
     u8 ctr[8], crypto, fs, index;
     int sparse;
+    u64 sparse_phys, sparse_size, sparse_end;
+    SparseExtent *sparse_extents;
+    u32 sparse_count;
     // an update's patch: where each stretch of the patched section is, and the counters of the patch's stretches
     int patch;
     struct Sec *under;
@@ -306,12 +315,132 @@ static int nca_open(Nca *n, NspFile *f, u64 base, u64 size, const u8 (*tickets)[
     return 0;
 }
 
+// Sparse metadata is read at its physical NCA offset, but section content
+// is decrypted by its virtual offset, after sparse ranges have been assembled.
+static void ctr_crypt(const Sec *s, u8 *buf, u64 len, u64 abs, int use_gen, u32 gen) {
+    u8 ctr[16];
+    memcpy(ctr, s->ctr, 8);
+    if (use_gen) ctr[4] = (u8)(gen >> 24), ctr[5] = (u8)(gen >> 16), ctr[6] = (u8)(gen >> 8), ctr[7] = (u8)gen;
+    const u64 block = abs >> 4;
+    for (int k = 0; k < 8; k++) ctr[8 + k] = (u8)(block >> (56 - 8 * k));
+    Aes128CtrContext c;
+    aes128CtrContextCreate(&c, s->nca->key, ctr);
+    aes128CtrCrypt(&c, buf, buf, len);
+}
+
+static int nca_physical_read(const Nca *n, u64 at, u8 *out, u64 len) {
+    if (at > n->size || len > n->size - at || n->base > n->file->size || at > n->file->size - n->base) return -1;
+    return file_read(n->file, n->base + at, out, len) ? -1 : 0;
+}
+
+#define SPARSE_NODE 0x4000u
+#define SPARSE_PER_LEAF ((SPARSE_NODE - 16) / 20)
+#define SPARSE_PER_NODE ((SPARSE_NODE - 16) / 8)
+#define SPARSE_LIMIT 2000000u
+
+static int sparse_table_read(const Sec *s, u64 abs, u8 *buf, u32 generation) {
+    if ((abs & 15) || nca_physical_read(s->nca, abs, buf, SPARSE_NODE)) return -1;
+    ctr_crypt(s, buf, SPARSE_NODE, abs, 1, generation);
+    return 0;
+}
+
+// SparseInfo is a bucket descriptor, physical base and 16-bit generation.
+// Flatten its leaf entries (in on-disk order) to a validated binary-search
+// map; no game bytes are written or expanded on the storage device.
+static int sparse_load(Sec *s, const u8 *fh) {
+    u64 offset, size, phys;
+    u32 version, count;
+    u16 generation;
+    memcpy(&offset, fh + 0x148, 8), memcpy(&size, fh + 0x150, 8);
+    memcpy(&version, fh + 0x15C, 4), memcpy(&count, fh + 0x160, 4);
+    memcpy(&phys, fh + 0x168, 8), memcpy(&generation, fh + 0x170, 2);
+    const u64 fs_size = s->end - s->start;
+    nx2_log("[nsp] sparse section %u: %u entries, table %u bytes, virtual %u bytes\n", (u64)s->index, (u64)count, size, fs_size);
+    if (!fs_size || !generation || memcmp(fh + 0x158, "BKTR", 4) || version > 1 || count > SPARSE_LIMIT || !s->nca->has_key) return -1;
+    s->sparse_end = fs_size;
+    if (!count) return 0;  // a deliberately empty virtual section
+    if (phys > s->nca->size || offset > s->nca->size - phys || size > s->nca->size - phys - offset) return -1;
+    const u64 abs = phys + offset;
+    const u32 leaves = (count + SPARSE_PER_LEAF - 1) / SPARSE_PER_LEAF;
+    u32 secondary = 0;
+    if (leaves > SPARSE_PER_NODE) {
+        const u32 n = (leaves + SPARSE_PER_NODE - 1) / SPARSE_PER_NODE;
+        if (n > SPARSE_PER_NODE) return -1;
+        secondary = (leaves - (SPARSE_PER_NODE - (n - 1)) + SPARSE_PER_NODE - 1) / SPARSE_PER_NODE;
+    }
+    const u64 leaf_at = (1ull + secondary) * SPARSE_NODE;
+    if (leaf_at + (u64)leaves * SPARSE_NODE > size) return -1;
+    u8 *node = malloc(SPARSE_NODE);
+    SparseExtent *map = stay((u64)count * sizeof *map);
+    if (!node || !map) { free(node); nx2_big_free(map); return -1; }
+    int bad = sparse_table_read(s, abs, node, (u32)generation << 16);
+    u32 index, entries;
+    u64 end;
+    if (!bad) {
+        memcpy(&index, node, 4), memcpy(&entries, node + 4, 4), memcpy(&end, node + 8, 8);
+        if (index || !entries || entries > SPARSE_PER_NODE || !end || end > fs_size) bad = 1;
+    }
+    u32 read_count = 0;
+    u64 prior_end = 0;
+    for (u32 k = 0; !bad && k < leaves; k++) {
+        if (sparse_table_read(s, abs + leaf_at + (u64)k * SPARSE_NODE, node, (u32)generation << 16)) { bad = 1; break; }
+        u64 leaf_end;
+        memcpy(&index, node, 4), memcpy(&entries, node + 4, 4), memcpy(&leaf_end, node + 8, 8);
+        if (index != k || !entries || entries > SPARSE_PER_LEAF || entries > count - read_count || leaf_end > end || (k && leaf_end <= prior_end)) { bad = 1; break; }
+        for (u32 e = 0; e < entries; e++) {
+            SparseExtent *x = &map[read_count];
+            const u8 *entry = node + 16 + e * 20;
+            memcpy(&x->virt, entry, 8), memcpy(&x->phys, entry + 8, 8), memcpy(&x->hole, entry + 16, 4);
+            if (x->hole > 1 || x->virt >= leaf_end || (read_count && x->virt <= map[read_count - 1].virt) || (!e && k && x->virt != prior_end)) { bad = 1; break; }
+            read_count++;
+        }
+        prior_end = leaf_end;
+    }
+    if (!bad && (read_count != count || prior_end != end)) bad = 1;
+    const u64 physical_size = offset + size;
+    for (u32 k = 0; !bad && k < count; k++) {
+        const u64 stop = k + 1 < count ? map[k + 1].virt : end;
+        if (!map[k].hole && (map[k].phys > physical_size || stop - map[k].virt > physical_size - map[k].phys)) bad = 1;
+    }
+    free(node);
+    if (bad) { nx2_big_free(map); return -1; }
+    s->sparse_phys = phys, s->sparse_size = physical_size, s->sparse_end = end;
+    s->sparse_extents = map, s->sparse_count = count;
+    nx2_log("[nsp] sparse section %u: mapped %u ranges\n", (u64)s->index, (u64)count);
+    return 0;
+}
+
+static int sparse_cipher_read(const Sec *s, u64 pos, u8 *out, u64 n) {
+    if (pos > s->sparse_end || n > s->sparse_end - pos) return -1;
+    if (!s->sparse_count) { memset(out, 0, n); return 0; }
+    while (n) {
+        u32 lo = 0, hi = s->sparse_count;
+        while (lo < hi) {
+            const u32 mid = lo + (hi - lo) / 2;
+            if (s->sparse_extents[mid].virt <= pos) lo = mid + 1;
+            else hi = mid;
+        }
+        if (!lo) return -1;
+        const SparseExtent *x = &s->sparse_extents[lo - 1];
+        const u64 stop = lo < s->sparse_count ? s->sparse_extents[lo].virt : s->sparse_end;
+        if (pos >= stop) return -1;
+        const u64 take = n < stop - pos ? n : stop - pos;
+        if (x->hole) memset(out, 0, take);
+        else {
+            const u64 phys = x->phys + pos - x->virt;
+            if (phys > s->sparse_size || take > s->sparse_size - phys || nca_physical_read(s->nca, s->sparse_phys + phys, out, take)) return -1;
+        }
+        pos += take, out += take, n -= take;
+    }
+    return 0;
+}
+
 static int sec_open(Sec *s, Nca *n, int i) {
     memset(s, 0, sizeof *s);
     s->nca = n;
     u32 start, end;
     memcpy(&start, n->h + 0x240 + i * 0x10, 4), memcpy(&end, n->h + 0x244 + i * 0x10, 4);
-    if (!end) return -1;
+    if (!end || end <= start) return -1;
     const u8 *fh = n->h + 0x400 + i * 0x200;
     s->start = (u64)start * 0x200, s->end = (u64)end * 0x200, s->fs = fh[2], s->crypto = fh[4], s->index = (u8)i;
     for (int k = 0; k < 8; k++) s->ctr[k] = fh[0x147 - k];  // (stored little-endian; the counter's upper half, big-endian)
@@ -323,26 +452,25 @@ static int sec_open(Sec *s, Nca *n, int i) {
     u64 psize;
     memcpy(&psize, fh + 0x180, 8);
     s->packed = !memcmp(fh + 0x188, "BKTR", 4) && psize;
+    if (s->sparse && sparse_load(s, fh)) {
+        nx2_log("[nsp] sparse section %u: invalid or unsupported mapping\n", (u64)i);
+        return -1;
+    }
     return 0;
 }
 
 // n bytes at pos in the section (from its start), decrypted; gen: the counter's generation in place of the section's (patches)
 static int sec_raw(const Sec *s, u64 pos, u8 *out, u64 n, int use_gen, u32 gen) {
+    const u64 section_size = s->end - s->start;
+    if (pos > section_size || n > section_size - pos) return -1;
     while (n) {
         const u64 abs = s->start + pos, a0 = abs & ~15ull, skip = abs - a0;
         u64 take = n < CHUNK - skip ? n : CHUNK - skip;
         const u64 len = (skip + take + 15) & ~15ull;
-        if (file_read(s->nca->file, s->nca->base + a0, scratch, len)) return -1;
+        if (s->sparse ? sparse_cipher_read(s, a0 - s->start, scratch, len) : nca_physical_read(s->nca, a0, scratch, len)) return -1;
         if (s->crypto != 1) {
             if (!s->nca->has_key) return -1;
-            u8 ctr[16];
-            memcpy(ctr, s->ctr, 8);
-            if (use_gen) ctr[4] = (u8)(gen >> 24), ctr[5] = (u8)(gen >> 16), ctr[6] = (u8)(gen >> 8), ctr[7] = (u8)gen;
-            const u64 block = a0 >> 4;
-            for (int k = 0; k < 8; k++) ctr[8 + k] = (u8)(block >> (56 - 8 * k));
-            Aes128CtrContext c;
-            aes128CtrContextCreate(&c, s->nca->key, ctr);
-            aes128CtrCrypt(&c, scratch, scratch, len);
+            ctr_crypt(s, scratch, len, a0, use_gen, gen);
         }
         memcpy(out, scratch + skip, take);
         pos += take, out += take, n -= take;
@@ -508,7 +636,7 @@ typedef struct {
     Nca program, control, meta;
     int has_program, has_control, has_meta;
     Sec exefs, romfs;
-    int has_exefs, has_romfs;
+    int has_exefs, has_romfs, sparse_program;
     u64 title;
     u32 version;
     int games;  // (how many games were met that were each the largest so far: only for the log)
@@ -633,11 +761,9 @@ static int nsp_sections(Opened *o) {
     }
     for (int i = 0; i < 4; i++) {
         Sec s;
-        if (sec_open(&s, p, i)) continue;
-        if (s.sparse) {
-            nx2_log("[nsp] section %u of the program is sparse: not read here\n", (u64)i);
-            continue;
-        }
+        const int rc = sec_open(&s, p, i);
+        if (s.sparse) o->sparse_program = 1;
+        if (rc) continue;
         if (s.fs == 1 && !o->has_exefs) {
             PfsEntry in[16];
             const int c = pfs0_list(rd_sec_data, &s, in, 16);
@@ -647,7 +773,9 @@ static int nsp_sections(Opened *o) {
             o->romfs = s, o->has_romfs = 1;
         }
     }
-    return o->has_exefs ? 0 : -1;
+    if (!o->has_exefs && o->sparse_program)
+        nx2_log("[nsp] sparse base/program has no readable ExeFS; a complete update may supply it\n");
+    return o->has_exefs || o->sparse_program ? 0 : -1;
 }
 
 // ---------------------------------------------------------------- the table of contents, made
@@ -737,7 +865,7 @@ static int exefs_folder(const char *dir);
 // A package's folders: <root>/exefs with the program's files (an NSP's, or those of a folder of the card: exdir; none for add-on
 // content: exefs NONE), <root>/romfs with the RomFS's (none: romfs NONE)
 static int package_tree(const char *root_name, Opened *o, const char *exdir, Sec *romfs, u32 *root, u32 *exefs, u32 *romfs_dir) {
-    const int program = o || exdir;
+    const int program = (o && o->has_exefs) || exdir;
     *root = dir_new(root_name, (u32)strlen(root_name));
     *exefs = program ? dir_new("exefs", 5) : NONE;
     *romfs_dir = romfs ? dir_new("romfs", 5) : NONE;
@@ -751,7 +879,7 @@ static int package_tree(const char *root_name, Opened *o, const char *exdir, Sec
         t.dirs[*exefs].count = t.nchildren - t.dirs[*exefs].first;
         goto files;
     }
-    if (!o) goto files;
+    if (!o || !o->has_exefs) goto files;
     // the program
     const u64 ex = stream_of(&o->exefs);
     if (!ex) return -1;
@@ -879,7 +1007,7 @@ static int package_facts(Opened *o, const char *dump_name, u64 *at, u32 *size) {
     u8 npdm[4096];
     u32 npdm_size = 0;
     PfsEntry in[16];
-    const int c = pfs0_list(rd_sec_data, &o->exefs, in, 16);
+    const int c = o->has_exefs ? pfs0_list(rd_sec_data, &o->exefs, in, 16) : 0;
     u8 build_id[32] = {0};
     for (int k = 0; k < c; k++) {
         if (!strcmp(in[k].name, "main.npdm") && in[k].size <= sizeof npdm && !sec_data(&o->exefs, in[k].at, npdm, in[k].size)) npdm_size = (u32)in[k].size;
@@ -1128,13 +1256,17 @@ int nx2_nsp_build(const char *named, const char *keys_path, u8 **toc_out, u64 *t
     static Opened u;
     beside_listed(path);
     if (!find_update(title, upath, sizeof upath, &u)) {
-        if (file_open(&files[1], upath) || nsp_open(&files[1], &update, (title & ~0xFFFull) | 0x800) || nsp_sections(&update) || !update.has_romfs ||
-            !update.romfs.patch) {
+        if (file_open(&files[1], upath) || nsp_open(&files[1], &update, (title & ~0xFFFull) | 0x800) || nsp_sections(&update) || !update.has_exefs || !update.has_romfs ||
+            (update.romfs.patch && !game.has_romfs) || (!update.romfs.patch && !game.sparse_program)) {
             nx2_log("[nsp] the update %s couldn't be read: the game is opened without it\n", upath);
         } else {
             nfiles_open = 2, with_update = 1;
             nx2_log("[nsp] its update: %s, version %u\n", upath, (u64)update.version);
         }
+    }
+    if (!game.has_exefs && !with_update) {
+        nx2_log("[nsp] no readable program in the base or its matching update\n");
+        return -1;
     }
     find_addons(title);
     for (u32 k = 0; k < naocs; k++) {
@@ -1148,16 +1280,18 @@ int nx2_nsp_build(const char *named, const char *keys_path, u8 **toc_out, u64 *t
         nx2_log("[nsp] add-on content %u (%x, version %u): %s\n", (u64)(aocs[k].title & 0xFFF), aocs[k].title, (u64)aocs[k].version, aocs[k].name);
     }
     // the sections' tables
-    if (game.has_romfs && sec_load(&game.romfs)) {
+    if (game.has_romfs && (!with_update || !game.sparse_program) && sec_load(&game.romfs)) {
         nx2_log("[nsp] the game's RomFS tables couldn't be read\n");
         return -1;
     }
     if (with_update) {
         // (the patch reads the game's own RomFS section, as it is kept: kept for as long as the streams are)
-        Sec *under = stay(sizeof *under);
-        if (!under || !game.has_romfs) return -1;
-        *under = game.romfs;
-        update.romfs.under = under;
+        if (update.romfs.patch) {
+            Sec *under = stay(sizeof *under);
+            if (!under || !game.has_romfs) return -1;
+            *under = game.romfs;
+            update.romfs.under = under;
+        }
         if (sec_load(&update.romfs)) {
             nx2_log("[nsp] the update's tables couldn't be read\n");
             return -1;
