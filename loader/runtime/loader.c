@@ -1114,10 +1114,18 @@ static u64 compat_start_made(void) {
         nx2_log("[compat] %s's SDK names: %u bytes at %p\n", n, nx2_api_info[k][1], (u64)compat_settings.sdk_names[compat_settings.count].at);
         compat_settings.count++;
     }
+    compat_settings.graphics = nx2_compat_graphics;
+    compat_settings.movie = nx2_compat_movie;
+    compat_settings.audio = nx2_compat_audio;
+    compat_settings.misc = nx2_compat_misc;
     compat_start.allocated = sizeof compat_start;
     compat_start.settings = &compat_settings;
-    nx2_log("[compat] the start is handed the program's arguments (none) and the settings (%u stretches, no flags) at %p\n",
-            (u64)compat_settings.count, (u64)&compat_start);
+    if (compat_settings.graphics | compat_settings.movie | compat_settings.audio | compat_settings.misc)
+        nx2_log("[compat] the start is handed the program's arguments (none) and the settings (%u stretches, flags graphics=%x movie=%x audio=%x misc=%x) at %p\n",
+                (u64)compat_settings.count, compat_settings.graphics, compat_settings.movie, compat_settings.audio, compat_settings.misc, (u64)&compat_start);
+    else
+        nx2_log("[compat] the start is handed the program's arguments (none) and the settings (%u stretches, no flags) at %p\n",
+                (u64)compat_settings.count, (u64)&compat_start);
     return (u64)&compat_start;
 }
 #endif

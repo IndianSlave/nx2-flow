@@ -66,6 +66,8 @@ static char module_names[MODULES][12];
 // and the three are in sdmc:/nx2-flow/compat/ (made on the PC from the console's own memory, nx2-fit/adhoc/compat-2026-12-12).
 // They stand in for the SDK's graphics (nv::, nvn, nn::vi), whose service, nvdrv, no one serves on a Switch 2.
 int nx2_compat;
+// CompatibilityParameter control bitmasks handed to compat1's nnosInitialize (defaults set in game.c; game.cfg compat_* overrides them).
+u64 nx2_compat_graphics, nx2_compat_movie, nx2_compat_audio, nx2_compat_misc;
 u8 *nx2_fps_storage;  // (game.cfg's fps=on: the counter's memory, nvnwatch.c)
 // The compat code's own block of memory: nnCompatThin's start sets the heap to 3072 MB and takes all of it as one block, over which
 // nnCompat keeps its allocator (pools of an eighth and a half of it). On the console a Switch title's process has 6869 MB: that
@@ -1881,6 +1883,18 @@ int nx2_game_open(const char *path) {
         setting("memory", mb, sizeof mb);
         compat_game_mb = mb[0] ? (u32)strtoul(mb, NULL, 10) : 0;
         if (compat_game_mb < 1024 || compat_game_mb > 16384) compat_game_mb = 3285;  // (the Switch's, as nnCompatThin tells it)
+        // GetMovieControlData() bit 13 restores Switch 1's video-frame-count=4 in compat2's movie::Decoder (default 8).
+        // Faster Switch 2 decoding otherwise fills 8 uncopied output slots, stalling players that only drain when queued <= 7 (1 + 8 = 9).
+        nx2_compat_movie = 1ull << 13;
+        char flag[24];
+        setting("compat_graphics", flag, sizeof flag);
+        if (flag[0]) nx2_compat_graphics = (u64)strtoull(flag, NULL, 0);
+        setting("compat_movie", flag, sizeof flag);
+        if (flag[0]) nx2_compat_movie = (u64)strtoull(flag, NULL, 0);
+        setting("compat_audio", flag, sizeof flag);
+        if (flag[0]) nx2_compat_audio = (u64)strtoull(flag, NULL, 0);
+        setting("compat_misc", flag, sizeof flag);
+        if (flag[0]) nx2_compat_misc = (u64)strtoull(flag, NULL, 0);
     }
     for (u32 k = 0; k < sizeof order / sizeof *order; k++) {
         const s64 file = nup_find(with_code.exefs, order[k]);
