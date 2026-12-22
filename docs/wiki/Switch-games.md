@@ -17,7 +17,7 @@ their file as it is, with an overlay over the game and options LayeredFS can't g
 |---|---|
 | NSP file | In place. Its update and its DLC can be in the same file, or as other NSP files in the same folder. |
 | XCI file (a game card's dump) | In place, with the update and DLC that are on the card, or beside it. A card with several games shows each one by itself, each with its own update and DLC (0.9.0). |
-| Unpacked folder (`exefs/` and `romfs.bin`) | In place, with the DLC in its `aoc/` folder. |
+| Unpacked folder (`exefs/` and `romfs.bin`) | In place, with the DLC in its `aoc/` folder (`aoc/<its title id>/romfs.bin`, or `aoc/0001.romfs` as Kanso unpacks it). |
 | The same files in parts, for FAT32 | On the card: `Game.nsp.001`, `Game.nsp.002`... The [companion](Companion-app.md) cuts them as it sends them. On a USB drive: [a folder of parts](Games-from-a-USB-drive.md#files-on-the-drive-080). |
 
 What was tried on a console: nine games, from NSP and XCI files and from folders, over a Switch game and over a Switch 2 game, up to

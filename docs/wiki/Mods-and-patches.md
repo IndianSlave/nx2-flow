@@ -15,6 +15,7 @@ folder the first time the game starts; the game's options > **Troubleshooting** 
 /nx2-flow/<title id>/
     modsets/<mod's name>/              files in place of the game's own
         Some/Folder/file.bin
+        aoc/0001/Some/file.bin         files in place of its DLC's (add-on content 1)
     exefs_patches/<patch's name>/      changes to the game's code
         <build id>.ips
 ```
@@ -25,6 +26,7 @@ folder the first time the game starts; the game's options > **Troubleshooting** 
 | A file `.ips` or `.ips32` (*ExeFS patch*) | `exefs_patches/<a name>/`. Keep the file's name as it is. |
 | A file `.pchtxt` | The companion makes an `.ips` of it. nx2-flow doesn't read it as it is. |
 | A file `.nxh` | `modsets/<a name>/Code/`. Game loader only. |
+| Files of a DLC's (*add-on content*) | `modsets/<a name>/aoc/<its number, 4 digits>/`: `aoc/0001/` for the first. Its number is the last 3 digits of the DLC's title id, in hexadecimal, written in decimal. Game loader only. |
 
 ## Turn them on and off
 
