@@ -26,6 +26,11 @@ LayeredSupport LayeredFs();
 
 /// What an earlier start through LayeredFS moved, put back. False, with `message`, when not all of it could be.
 bool PutBackLayered(std::string& message);
+/// After PutBackLayered failed: whether deleting what is left of the game in the title's place would clear it. `where` is that
+/// place, `list` what is there (each thing's size, and whether it is the only copy), `only` how many are the only copy.
+bool LayeredStuck(std::string& where, std::string& list, int& only);
+/// Deletes it and clears the record. `message` says what happened.
+bool ClearLayeredStuck(std::string& message);
 
 /// A game to start through LayeredFS (lfs/lfs_run.h's LfsGame), with the card's paths as the C library takes them.
 struct LayeredStart {

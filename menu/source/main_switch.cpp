@@ -460,6 +460,24 @@ bool PutBackLayered(std::string& message) {
     message = msg;
     return ok;
 }
+bool LayeredStuck(std::string& where, std::string& list, int& only) {
+    LfsStuck st;
+    if (!lfs_stuck(&st)) {
+        return false;
+    }
+    where = st.at;
+    list = st.list;
+    only = st.only;
+    return true;
+}
+bool ClearLayeredStuck(std::string& message) {
+    char msg[600];
+    ProgressBegin("Deleting leftover files...");
+    const bool ok = lfs_stuck_clear(msg, sizeof msg) == 0;
+    ProgressEnd();
+    message = msg;
+    return ok;
+}
 
 static LfsGame GameOf(const LayeredStart& start) {
     LfsGame g{};

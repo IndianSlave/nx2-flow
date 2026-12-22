@@ -700,7 +700,16 @@ void App::Start() {
     lfs = Platform::LayeredFs();
     // (a game an earlier start put in a title's place, and its saves, put back before anything else: whatever kaiHEN is now)
     if (std::string said; !Platform::PutBackLayered(said)) {
-        PutQuestion(Ask::Told, "Could not restore previous session", said, "OK", "Back", true);
+        // (issue 171: when what blocks it is something left in the title's place, the way out is offered: deleting it)
+        std::string where, list;
+        int only = 0;
+        if (Platform::LayeredStuck(where, list, only)) {
+            PutQuestion(Ask::StuckFix, "Could not restore previous session",
+                        said + " Possible fix: delete the game files left in " + where + " and clear the record of that session.", "OK", "Back", true);
+            ask_x = "Possible fix";
+        } else {
+            PutQuestion(Ask::Told, "Could not restore previous session", said, "OK", "Back", true);
+        }
     }
     LoadSettings();
     LoadAllStyles();
@@ -2977,6 +2986,7 @@ bool App::AnswerAt(int x, int y, Input& as) {
         if (x >= h.x0 && x < h.x1 && y >= h.y0 && y < h.y1) {
             as.a = h.key == 'a';
             as.x = h.key == 'x';
+            as.y = h.key == 'y';
             as.b = h.key == 'b';
             Pressed(static_cast<float>(h.x0), static_cast<float>(h.y0), static_cast<float>(h.x1), static_cast<float>(h.y1));
             return true;
@@ -4721,6 +4731,7 @@ void App::PutQuestion(Ask what, std::string title, std::string text, std::string
     ask_no = std::move(no);
     ask_warning = warning;
     ask_x.clear();
+    ask_x_is_y = false;
 }
 
 Request App::UpdateAsk(const Input& in) {
@@ -4732,9 +4743,32 @@ Request App::UpdateAsk(const Input& in) {
         pending_launch = {};
         return {};
     }
-    if (in.x && !ask_x.empty()) {
+    if ((ask_x_is_y ? in.y : in.x) && !ask_x.empty()) {
         const Ask what = ask;
         ask = Ask::None;
+        if (what == Ask::StuckFix) {
+            std::string where, list;
+            int only = 0;
+            if (!Platform::LayeredStuck(where, list, only)) {
+                Notice("Nothing left to delete", true);
+                return {};
+            }
+            PutQuestion(Ask::StuckSure, "Delete leftover game files?",
+                        "This deletes from " + where + ": " + list + ". Nothing in the game's own folder is touched, and saves are put back as usual. " +
+                            (only ? "What is marked THE ONLY COPY is not in the game's folder: copy it to a computer first if you want to keep it. "
+                                  : "The game's folder still has its own copy of each. ") +
+                            "It cannot be undone.",
+                        "", "Cancel", true);
+            ask_x = "Delete and clear";
+            ask_x_is_y = true; // (not A, and not the X that opened this)
+            return {};
+        }
+        if (what == Ask::StuckSure) {
+            std::string said;
+            const bool ok = Platform::ClearLayeredStuck(said);
+            PutQuestion(Ask::Told, ok ? "Previous session cleared" : "Could not clear previous session", said, "OK", "Back", !ok);
+            return {};
+        }
         if (what == Ask::NoCompat) {
             if (Game* game = Selected()) { // (this game through LayeredFS from now on: its option says it)
                 Settings cfg = ReadSettings(game->Folder() + "/game.cfg");
@@ -13706,7 +13740,7 @@ void App::DrawAsk(Canvas& c) {
         total += PillWidth(font, "A", ask_yes) + 12;
     }
     if (!ask_x.empty()) {
-        total += PillWidth(font, "X", ask_x) + 12;
+        total += PillWidth(font, ask_x_is_y ? "Y" : "X", ask_x) + 12;
     }
     int px = x + (w - total) / 2;
     ask_hits.clear();
@@ -13717,8 +13751,8 @@ void App::DrawAsk(Canvas& c) {
         px += pw + 12;
     }
     if (!ask_x.empty()) {
-        const int pw = DrawPill(c, font, px, py, "X", ask_x, ask_yes.empty());
-        ask_hits.push_back({px, py - 6, px + pw, py + 46, 'x'});
+        const int pw = DrawPill(c, font, px, py, ask_x_is_y ? "Y" : "X", ask_x, ask_yes.empty());
+        ask_hits.push_back({px, py - 6, px + pw, py + 46, ask_x_is_y ? 'y' : 'x'});
         px += pw + 12;
     }
     const int bw = DrawPill(c, font, px, py, "B", ask_no, false);

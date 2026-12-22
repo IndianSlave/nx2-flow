@@ -80,7 +80,30 @@ LayeredSupport LayeredFs() {
     s.protocol = 13;
     return s;
 }
-bool PutBackLayered(std::string&) {
+// (PREVIEW_STUCK: a game left in a title's place that can't be put back, for the question that offers to delete it)
+int g_stuck = -1, g_stuck_cleared = 0;
+bool PutBackLayered(std::string& said) {
+    if (g_stuck < 0) {
+        g_stuck = std::getenv("PREVIEW_STUCK") != nullptr;
+    }
+    if (g_stuck) {
+        said = "The game left in a title's place could not be moved back to its folder (romfs.bin: there is one there already).";
+    }
+    return !g_stuck;
+}
+bool LayeredStuck(std::string& where, std::string& list, int& only) {
+    if (g_stuck <= 0) {
+        return false;
+    }
+    where = "sdmc:/kaihen/contents/0400F00000011000";
+    list = "exefs (4 MB), romfs.bin (6.2 GB; THE ONLY COPY: it will be lost)";
+    only = 1;
+    return true;
+}
+bool ClearLayeredStuck(std::string& said) {
+    g_stuck = 0;
+    ++g_stuck_cleared;
+    said = "Deleted 2 things from the title's place, and the record of that session is cleared.";
     return true;
 }
 int StartLayered(const LayeredStart&, std::string& message) {
@@ -943,6 +966,30 @@ int main(int argc, char** argv) {
     }
     run.app.Start();
     run.Press({}, 240);
+    if (std::getenv("PREVIEW_STUCK")) { // (that part alone)
+        const auto check = [](bool ok, const char* what) {
+            std::printf("%s: %s\n", ok ? "ok" : "FAILED", what);
+            if (!ok) {
+                std::exit(1);
+            }
+        };
+        run.Shot("stuck-1-told");
+        run.Press(Key('x'), 30);
+        run.Shot("stuck-2-sure");
+        check(Platform::g_stuck_cleared == 0, "X asks first");
+        run.Press(Key('a'), 30);
+        check(Platform::g_stuck_cleared == 0, "A deletes nothing");
+        run.Press(Key('x'), 30);
+        check(Platform::g_stuck_cleared == 0, "nor does X again");
+        run.Shot("stuck-3-still");
+        run.Press(Key('y'), 30);
+        check(Platform::g_stuck_cleared == 1, "Y deletes and clears");
+        run.Shot("stuck-4-done");
+        run.Press(Key('a'), 30);
+        run.Press(Key('y'), 30);
+        check(Platform::g_stuck_cleared == 1, "once");
+        return 0;
+    }
     run.Press(Key('R'), 2, 90);
     run.Shot("01-shelf");
     if (std::getenv("PREVIEW_VIEWS")) {

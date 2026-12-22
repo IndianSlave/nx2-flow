@@ -27,7 +27,7 @@
 
 namespace Flow {
 
-inline constexpr const char* kVersion = "0.9.0";
+inline constexpr const char* kVersion = "0.9.1";
 
 /// What was pressed since the last frame (a direction held repeats: the caller sees to it).
 struct Input {
@@ -136,7 +136,7 @@ private:
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
                      RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder,
-                     HostSure, OldSaves, UseLayeredSaves };
+                     HostSure, OldSaves, UseLayeredSaves, StuckFix, StuckSure };
 
     struct Row {
         std::string label;
@@ -696,6 +696,7 @@ private:
     Ask ask{Ask::None};
     std::string ask_title, ask_text, ask_yes, ask_no;
     std::string ask_x; // A third answer, X: empty when there is none.
+    bool ask_x_is_y{}; // That answer is on Y instead (a deletion asked from a screen whose own answer was X: not by pressing twice).
     bool ask_warning{};
     std::string ask_name; // The slot it is about.
     bool ask_copy{};

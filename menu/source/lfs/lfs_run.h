@@ -102,6 +102,20 @@ int lfs_enlarge(char* msg, size_t size);
 /// could be: `msg` says what. Its log is sdmc:/nx2-flow/layered-restore.txt.
 int lfs_put_back(char* msg, size_t size);
 
+/// After lfs_put_back couldn't put everything back: what of the game is still in the title's place, by nx2-flow's own record.
+/// `list` names each thing with its size, and says whether the game's folder has its own (a leftover copy) or not (the only
+/// one: deleting it loses it); `only` counts the latter. 1: there is something lfs_stuck_clear can delete; 0: nothing of the kind.
+typedef struct {
+    uint64_t folder;
+    char at[160], home[300];
+    char list[900];
+    int things, only;
+} LfsStuck;
+int lfs_stuck(LfsStuck* out);
+/// Deletes those things from the title's place (never anything in the game's folder), then puts the rest back as
+/// lfs_put_back does: the donor's own mods, the saves, the record. 0: done; -1: `msg` says what couldn't be.
+int lfs_stuck_clear(char* msg, size_t size);
+
 /// What the work says as it goes (each line of its log) and each file it moves or copies: for a screen of its progress. NULL: none.
 void lfs_hooks(void (*said)(const char* line), void (*copied)(const char* path));
 /// Whether a start's moves are still in place (the menu then puts them back before anything else).

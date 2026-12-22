@@ -322,6 +322,89 @@ int lfs_put_back(char *msg, size_t size) {
     return 0;
 }
 
+// ---------------------------------------------------------------- a put back that can't be finished
+// (issue 171: a game's code that neither moves back nor goes, so every opening of the menu says the same and no game starts
+// through LayeredFS. What is left in the title's place can be deleted, when the user says so: the record then clears.)
+static const char *const stuck_parts[] = {"exefs", "exefs.nsp", "romfs.bin", "romfs.whole", "romfs.layer.bin", "romfs"};
+static unsigned long long tree_bytes(const char *path, int depth) {
+    struct stat st;
+    if (stat(path, &st)) return 0;
+    if (!S_ISDIR(st.st_mode)) return (unsigned long long)st.st_size;
+    unsigned long long n = 0;
+    DIR *d = depth < 24 ? opendir(path) : NULL;
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[FS_MAX_PATH];
+        snprintf(p, sizeof p, "%s/%s", path, e->d_name);
+        n += tree_bytes(p, depth + 1);
+    }
+    if (d) closedir(d);
+    return n;
+}
+int lfs_stuck(LfsStuck *out) {
+    memset(out, 0, sizeof *out);
+    FlowState s;
+    if (flow_state_read(&s) != 1) return 0;
+    out->folder = s.folder;
+    snprintf(out->at, sizeof out->at, CONTENTS "/%016llx", (unsigned long long)s.folder);
+    snprintf(out->home, sizeof out->home, "%s", s.home);
+    size_t used = 0;
+    for (size_t k = 0; k < sizeof stuck_parts / sizeof *stuck_parts; k++) {
+        char from[500], to[700];
+        snprintf(from, sizeof from, "%s/%s", out->at, stuck_parts[k]);
+        snprintf(to, sizeof to, "%s/%s", s.home, stuck_parts[k]);
+        if (!exists(from) && !is_dir(from) && !listed_in(out->at, stuck_parts[k])) continue;
+        // (a romfs/ that isn't the game's own is the start's copy of the mods: the set itself was never moved)
+        const int copy = !strcmp(stuck_parts[k], "romfs") && !s.romfs_dir;
+        const int home_has = copy || exists(to) || is_dir(to);
+        const unsigned long long bytes = tree_bytes(from, 0);
+        char size[32];
+        if (bytes >= (1ull << 30)) snprintf(size, sizeof size, "%.1f GB", (double)bytes / (double)(1ull << 30));
+        else snprintf(size, sizeof size, "%llu MB", (bytes + (1u << 20) - 1) >> 20);
+        const int n = snprintf(out->list + used, sizeof out->list - used, "%s%s (%s, %s)", used ? "; " : "", stuck_parts[k], size,
+                               copy ? "a copy of the mods" : home_has ? "the game's folder has its own" : "THE ONLY COPY: it will be lost");
+        if (n > 0 && (size_t)n < sizeof out->list - used) used += (size_t)n;
+        out->things++;
+        if (!home_has) out->only++;
+    }
+    return out->things > 0;
+}
+int lfs_stuck_clear(char *msg, size_t size) {
+    msg[0] = 0;
+    LfsStuck st;
+    u64 clash = 0;
+    if (states_clash(&clash) || !lfs_stuck(&st)) {
+        snprintf(msg, size, "Nothing to delete: the record of the previous session changed.");
+        return -1;
+    }
+    log_file = fopen("sdmc:/nx2-flow/layered-restore.txt", "a");
+    say("asked for by the user: what is left of the game in %s is deleted (%s)\n", st.at, st.list);
+    int left = 0;
+    for (size_t k = 0; k < sizeof stuck_parts / sizeof *stuck_parts; k++) {
+        char from[500];
+        snprintf(from, sizeof from, "%s/%s", st.at, stuck_parts[k]);
+        if (!exists(from) && !is_dir(from) && !listed_in(st.at, stuck_parts[k])) continue;
+        rm_tree(from);
+        if (exists(from) || is_dir(from) || listed_in(st.at, stuck_parts[k])) say("  %s couldn't be deleted\n", from), left++;
+        else say("  %s deleted\n", from);
+    }
+    const int result = left ? -1 : flow_put_back();
+    if (log_file) fclose(log_file), log_file = NULL;
+    if (left) {
+        snprintf(msg, size, "Could not delete everything in %s. The card's file system may be damaged: check the card on a computer "
+                 "(a repair, or chkdsk), then open nx2-flow again. See sdmc:/nx2-flow/layered-restore.txt.", st.at);
+        return -1;
+    }
+    if (result < 0) {
+        snprintf(msg, size, "The leftover files were deleted, but the previous session still could not be cleared. See "
+                 "sdmc:/nx2-flow/layered-restore.txt.");
+        return -1;
+    }
+    snprintf(msg, size, "The leftover files were deleted and the previous LayeredFS session is cleared. Games start through LayeredFS again.");
+    return 0;
+}
+
 // ---------------------------------------------------------------- a game left in a title's place, with no record of it
 // (found by a start: move_in. Its state file was lost, or another program put it there. It can be put back all the same: into
 // its own folder when that can be told, else into one the user chooses)
