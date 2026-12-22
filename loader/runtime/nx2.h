@@ -224,7 +224,7 @@ void nx2_log_flush(void);  // to the card now (the port's own threads only: it u
 void nx2_exit(void) __attribute__((noreturn));  // the log written out, then the process ends
 
 // nvnwatch.c, netwatch.c: the watched calls of a game's own graphics driver, each one's beginning and end
-enum { NX2_NVN_RING = 65536 };
+enum { NX2_NVN_RING = 4096 };  // (160 KB: every megabyte here is one less for the game, and one game starts or not by two of them)
 struct nx2_nvn_mark {
     u64 thread, a, b, r;
     u32 call;
