@@ -606,7 +606,7 @@ static int aoc_listed(const char *home, u64 title, u16 *out, int most) {
         char *end = NULL;
         const u64 id = strtoull(e->d_name, &end, 16);
         if (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16) continue;
-        if ((id & ~0xFFFull) != base || !(id & 0xFFF)) {
+        if (((id ^ base) & 0x00FFFFFFFFFFF000ull) || !(id & 0xFFF)) {  // (a Switch 2 Edition's are 0100..., under 0400...)
             say("add-on content: aoc/%s isn't one of this game's (theirs are %016llx and on): left out\n", e->d_name, (unsigned long long)base + 1);
             continue;
         }

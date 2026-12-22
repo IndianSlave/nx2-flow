@@ -1477,7 +1477,7 @@ static void folder_addons(const char *root, u64 title) {
             if (index && index <= 0xFFF) id = base + index, kanso = 1;
         }
         if (!kanso && (e->d_name[0] == '.' || !end || *end || end - e->d_name != 16)) continue;
-        if ((id & ~0xFFFull) != base || !(id & 0xFFF)) {
+        if (((id ^ base) & 0x00FFFFFFFFFFF000ull) || !(id & 0xFFF)) {
             nx2_log("[folder] aoc/%s isn't one of this game's add-ons (theirs are %x and on): left out\n", e->d_name, base + 1);
             continue;
         }

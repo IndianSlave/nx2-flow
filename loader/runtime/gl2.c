@@ -767,7 +767,39 @@ static u32 read_file_for_sd_saves(u64 *out_read, u64 handle, s64 offset, void *b
 }
 #endif
 
+// A Switch game's performance configuration (nn::oe::SetPerformanceConfiguration): the console's own for a Switch (0x10000 and
+// on, 0x20000 and on) are refused a program in some Switch 2 titles' place (apm answers 0x160a, and the SDK ends the game for it),
+// and taken in others'. They are asked of apm here, not through the SDK: one refused is kept and told back to the game, and the
+// game goes on. One the console takes anywhere (0x30000 and on) is the SDK's to send.
+static void (*real_perf_set)(int, int);
+static int (*real_perf_get)(int);
+static int perf_kept[2];
+static void perf_set(int mode, int configuration) {
+    static int said, ready = -1;
+    if ((configuration & ~0xFFFF) == 0x30000 || mode < 0 || mode > 1) {
+        if (mode >= 0 && mode < 2) perf_kept[mode] = 0;
+        real_perf_set(mode, configuration);
+        return;
+    }
+    if (ready < 0) ready = R_SUCCEEDED(apmInitialize());
+    const Result rc = ready ? apmSetPerformanceConfiguration((ApmPerformanceMode)mode, (u32)configuration) : 0x160a;
+    perf_kept[mode] = R_FAILED(rc) ? configuration : 0;
+    if (said++ < 8) nx2_log("[compat] the game sets performance configuration %x for mode %d: %x%s\n", (u64)(u32)configuration, (s64)mode, (u64)rc, R_FAILED(rc) ? " (refused here: kept, and the game goes on)" : "");
+}
+static int perf_get(int mode) { return mode >= 0 && mode < 2 && perf_kept[mode] ? perf_kept[mode] : real_perf_get(mode); }
+
 void *nx2_override(const char *name) {
+    extern int nx2_compat;
+    if (nx2_compat && !strncmp(name, "_ZN2nn2oe2", 10)) {
+        if (!strcmp(name, "_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi")) {
+            *(void **)&real_perf_set = nx2_symbol(name);
+            if (real_perf_set) return perf_set;
+        }
+        if (!strcmp(name, "_ZN2nn2oe27GetPerformanceConfigurationENS0_15PerformanceModeE")) {
+            *(void **)&real_perf_get = nx2_symbol(name);
+            if (real_perf_get) return perf_get;
+        }
+    }
     {  // (<folder>/vam: the SDK's address regions, from a pool; vam.c. <folder>/debug: what the game opened and compared; peek.c)
         void *v = nx2_vam_override(name);
         if (v) return v;

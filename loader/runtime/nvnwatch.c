@@ -1619,6 +1619,7 @@ static u64 input_called(int k, u64 a, u64 b, u64 c, u64 d) {
     if (!a) return r;
     if (!input_hides()) {
         if (inputs[k].kind > PAD_MANY || (inputs[k].kind == PAD_MANY && (s32)r < 1) || !combo_in(*(const u64 *)(a + 8))) return r;
+        if (fps.state != 1) return r;  // (no picture of NVN's yet, or ever: nothing would let the buttons go)
         combo_held = 1;  // (until the next picture says)
     }
     __atomic_add_fetch(&input_hidden, 1, __ATOMIC_RELAXED);

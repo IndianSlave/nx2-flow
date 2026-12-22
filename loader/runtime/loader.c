@@ -1071,7 +1071,10 @@ static void initializers_then_watch(void) {
 }
 // (asked by the SDK's nn::ro for each name a module loaded as the game runs takes from the game's own modules; and by lazy binding)
 static u64 lookup(const char *name) {
-    void *v = nx2_symbol(name);
+    // (the loader's own first, as for the modules of the start: a module loaded later asked the SDK itself for its cache storage,
+    // which the system refuses the title the loader runs in)
+    void *v = nx2_override(name);
+    if (!v) v = nx2_symbol(name);
     static u32 asked, missing_said;
     const u32 n = __atomic_add_fetch(&asked, 1, __ATOMIC_RELAXED);
     if (!v && __atomic_add_fetch(&missing_said, 1, __ATOMIC_RELAXED) <= 40) nx2_log("[ro] a name asked for at run time that no module has: %s\n", name);
@@ -1081,7 +1084,7 @@ static u64 lookup(const char *name) {
 
 #ifdef NX2_LOADER
 // What the console's loader hands a program's start, after rtld (rtld passes its address to nn::init::Start, and the SDK's
-// nnosInitialize reads it when it is memory the program may write): the program's arguments (none here), and, at +8, where
+// nnosInitialize reads it when it is memory the program may write): the program's arguments (one here, its name), and, at +8, where
 // the Switch 2's code for Switch games finds its settings (nnCompatThin's nnosInitialize, which takes the SDK's name and passes
 // the call on). The settings: up to 11 stretches of the game's modules where their SDK is named (each one's api_info; the code
 // reads "SDK MW+Nintendo+NintendoSdk_nnSdk-<version>" from them, and ends the program without it), then four words of flags
@@ -1119,12 +1122,14 @@ static u64 compat_start_made(void) {
     compat_settings.audio = nx2_compat_audio;
     compat_settings.misc = nx2_compat_misc;
     compat_start.allocated = sizeof compat_start;
+    memcpy(compat_start.arguments_and_argv, "main", 5);
+    compat_start.arguments = 4;
     compat_start.settings = &compat_settings;
     if (compat_settings.graphics | compat_settings.movie | compat_settings.audio | compat_settings.misc)
-        nx2_log("[compat] the start is handed the program's arguments (none) and the settings (%u stretches, flags graphics=%x movie=%x audio=%x misc=%x) at %p\n",
+        nx2_log("[compat] the start is handed the program's arguments (its name alone) and the settings (%u stretches, flags graphics=%x movie=%x audio=%x misc=%x) at %p\n",
                 (u64)compat_settings.count, compat_settings.graphics, compat_settings.movie, compat_settings.audio, compat_settings.misc, (u64)&compat_start);
     else
-        nx2_log("[compat] the start is handed the program's arguments (none) and the settings (%u stretches, no flags) at %p\n",
+        nx2_log("[compat] the start is handed the program's arguments (its name alone) and the settings (%u stretches, no flags) at %p\n",
                 (u64)compat_settings.count, (u64)&compat_start);
     return (u64)&compat_start;
 }

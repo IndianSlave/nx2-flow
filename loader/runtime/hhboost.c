@@ -62,7 +62,7 @@ void nx2_hhboost_step(int handheld) {
     if ((state == HH_ON || before) && R_SUCCEEDED(apmGetPerformanceConfiguration(ApmPerformanceMode_Normal, &at))) {
         const u32 want = state == HH_ON ? DOCKED_SPEEDS : before;
         Result rc = 0;
-        if (state == HH_ON && !before) before = at == DOCKED_SPEEDS ? 0x20003 : at, rounds = slow = 0;
+        if (state == HH_ON && !before) before = at == DOCKED_SPEEDS ? 0x30000 : at, rounds = slow = 0;  // (0x30000: handheld speeds)
         if (at != want) rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, want);
         if (R_FAILED(rc)) {
             if (state == HH_ON) refused = 1, before = 0;  // (nothing was changed; one not put back is tried again next round)

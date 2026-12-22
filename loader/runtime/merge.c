@@ -262,6 +262,13 @@ int nx2_merge_map(void) {
     w[12] = (u32)merged.data_start, w[13] = (u32)(merged.size - merged.data_start);  // the data, the modules' bss in it
     w[14] = (u32)PAGE;
     memcpy(merged.image + 0x40, "nx2-recomp:merged", 17);
+    // A module header (MOD0) of the image's own, as a module kept whole has its own (whole.c): the SDK looks for one in every image
+    // mapped when a game asks for all the modules (nn::diag's, for a backtrace), and ends the game where there is none. This one
+    // says the image has nothing of its own: no dynamic entries (the one at +0x140 is the end), no bss, no unwinding tables.
+    u32 *mod = (u32 *)(merged.image + 0x100);
+    mod[0] = 0x30444F4D;  // "MOD0"
+    mod[1] = 0x40, mod[2] = mod[3] = 0x60, mod[4] = mod[5] = 0x60, mod[6] = 0x60;
+    w[1] = 0x100;
     nx2_log("[load] %u modules to be mapped as one image by the loader service: %u KB at %p\n", (u64)merged.count, merged.size >> 10, (u64)merged.image);
     nx2_log_flush();
     u64 at = 0;
