@@ -601,7 +601,7 @@ static void force_tick(u64 queue) {
         ov_begin();
         force.barrier((u64)fps.cmd, 0x2 | 0x10 | 0x40, 0, 0, 0, 0);
         const u64 h = fps.end((u64)fps.cmd, 0, 0, 0, 0, 0);
-        if (h) fps.submit(queue, 1, (u64)&h, 0, 0, 0);
+        if (h) ov_submit(queue, h);
     }
 }
 
