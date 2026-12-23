@@ -1,0 +1,15 @@
+# The menu's languages
+
+Each `<code>.txt` here is a language of the menu (`es.txt`: Spanish), put into the program by `tools/embed_lang.py`
+(`source/lang_builtin.h`, made again whenever a file here changes). English has no file: it is the menu's own text.
+
+A line is `English = its own`. Lines starting with `#` are notes. `\n` is a new line, `\=` an `=` in the English.
+A line whose English has `{}` is a pattern, for text the menu makes of pieces: `{#}` takes a number only (`{#} games = {} juegos`),
+`{}` any text, and `{0}` `{1}` put the pieces in another order. A text with no line is drawn in English.
+
+- `template.txt`: every text in the menu's source, made by `tools/i18n_extract.py`; `tools/i18n_extract.py lang/xx.txt`
+  adds to a language the lines it doesn't have yet (with an empty translation: left empty, they stay English).
+- On the card, `/nx2-flow/lang/<code>.txt` is laid over the menu's own lines (to try a translation without building the menu),
+  and the menu writes `/nx2-flow/lang/missing-<code>.txt` as it closes: the texts it drew that the language has no line for.
+- The preview does the same: `PREVIEW_LANG=es out/preview/preview <card> <out>` writes `<out>/missing.txt`.
+- The baked font (the one used without FreeType) has the accented Latin letters, made by `tools/bake_font.py` from the face's own.
