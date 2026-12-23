@@ -1204,7 +1204,17 @@ void nx2_start(u32 main_thread) {
     step("__nnDetailInitLibc0");
     void (*os_init)(u32, void *) = (void (*)(u32, void *))nx2_symbol("nnosInitialize");
     nx2_log("[start] nnosInitialize%s\n", os_init ? "" : ": not in this game");
+    // (An SDK older than nn::init::Start (2017: Breath of the Wild 1.0.0's), started as rtld started it: nnosInitialize is handed
+    // what nn::init::Start would have been, the program's arguments with, at +8, the settings of the Switch 2's code for Switch
+    // games. nnCompatThin's nnosInitialize keeps that pointer and nnCompat reads its settings through it: handed NULL, the game
+    // was closed by a data abort in nndiagStartup. svc.c is told too: that SDK's messages to services carry 36-bit addresses.)
+    extern int nx2_sdk_legacy;
+    nx2_sdk_legacy = 1;
+#ifdef NX2_LOADER
+    if (os_init) os_init(main_thread, (void *)compat_start_made());
+#else
     if (os_init) os_init(main_thread, NULL);
+#endif
     step("__nnDetailInitLibc1");
     step("nndiagStartup");
     step("nninitInitializeSdkModule");

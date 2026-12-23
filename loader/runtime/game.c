@@ -643,6 +643,22 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
         nx2_log("[compat] the compat code's own block of memory: %u MB (%s)\n", nx2_compat_block >> 20,
                 nx2_compat_block == 3072ull << 20 ? (found == 3 ? "its own" : "its own: its start isn't as known, left as it is") : how);
     }
+    // (An SDK of 2017 (Breath of the Wild 1.0.0's) sets, in nnosInitialize, where its threads' stacks go from fixed numbers: from
+    // 0x8000000 to 2 GB ("orr w1, wzr, #0x8000000; orr w2, wzr, #0x80000000; orr w3, wzr, #0x4000; bl" its AddressSpaceAllocator,
+    // whose second argument is the end), where a process of a 36-bit address space has its stacks. It asks the kernel nothing. The
+    // process here is the host's, of 39 bits, with nothing there: every MapMemory of a stack was refused (dc01) and the SDK ended
+    // the program. A later SDK asks GetInfo for the stack region. The first two words are made the port's own system call 0xBD and
+    // a nop, and svc.c gives the stack region the kernel says. Found by its shape, so any module of that SDK's build is taken.)
+    if (!strcmp(name, "sdk")) {
+        u8 *code = img + mem[0];
+        for (u64 i = 0; i + 4 <= size[0] / 4; i++)
+            if (r32(code + 4 * i) == 0x320503e1u && r32(code + 4 * i + 4) == 0x320103e2u && r32(code + 4 * i + 8) == 0x321203e3u &&
+                (r32(code + 4 * i + 12) & 0xFC000000u) == 0x94000000u) {
+                w32(code + 4 * i, 0xD4000001u | 0xBDu << 5), w32(code + 4 * i + 4, 0xD503201Fu);  // ("svc #0xbd", "nop")
+                nx2_log("[game] sdk+%x: its threads' stacks were to go from 0x8000000 to 2 GB (an SDK of 2017): given the process's stack region instead\n",
+                        (u64)(4 * i));
+            }
+    }
     const u64 mod0 = r32(img + 4);
     if (mod0 + 0x1C > image_size || memcmp(img + mod0, "MOD0", 4)) {
         nx2_log("[game] %s: no module header where its code says (%x)\n", name, mod0);
