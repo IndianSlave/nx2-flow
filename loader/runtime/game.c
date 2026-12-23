@@ -548,6 +548,23 @@ static int module_load_card(unsigned k, const char *name, const char *path, cons
     }
     return module_load_nso(k, name, nso, size, patches_dir);
 }
+// One module from an NSO file of the card's, as it is: a mod's (mods/exefs/<name>), in place of the game's or one more, as subsdk9
+static int module_load_raw_card(unsigned k, const char *name, const char *path, const char *patches_dir) {
+    FILE *in = fopen(path, "rb");
+    if (!in) return -1;
+    fseek(in, 0, SEEK_END);
+    const long sz = ftell(in);
+    fseek(in, 0, SEEK_SET);
+    u8 *nso = sz >= 0x100 && sz <= (512l << 20) ? nx2_big_alloc((u64)sz, 0) : NULL;
+    const int got = nso && fread(nso, 1, (size_t)sz, in) == (size_t)sz;
+    fclose(in);
+    if (!got || memcmp(nso, "NSO0", 4)) {
+        nx2_log("[mods] %s: %s isn't a valid NSO0 file (%ld bytes)\n", name, path, (s64)sz);
+        nx2_big_free(nso);
+        return -1;
+    }
+    return module_load_nso(k, name, nso, (u64)sz, patches_dir);
+}
 // (the bytes of one: the NSO, read whole; freed here)
 static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir) {
     const struct {
@@ -951,6 +968,8 @@ static int lay_card(Rom *r, FsFileSystem *sd, const char *path, u32 to, int dept
             if (!depth && entries[e].type == FsDirEntryType_Dir && !strcmp(entries[e].name, "Code")) continue;
             // (nor is the folder aoc at a set's top, laid over the game's own files: it holds files for its add-on content, below)
             if (!depth && r == &roms[0] && entries[e].type == FsDirEntryType_Dir && !strcmp(entries[e].name, "aoc")) continue;
+            // (nor is the folder exefs at the set's top: it holds the mod's modules, loaded in place of the game's or as more, below)
+            if (!depth && r == &roms[0] && entries[e].type == FsDirEntryType_Dir && !strcmp(entries[e].name, "exefs")) continue;
             char full[FS_MAX_PATH];
             memcpy(full, path, path_len), full[path_len] = '/', memcpy(full + path_len + 1, entries[e].name, len + 1);
             char *kept = loose_add(r, full, path_len + 1 + len);  // (the whole path; its last part is the name)
@@ -1908,10 +1927,50 @@ int nx2_game_open(const char *path) {
         setting("compat_misc", flag, sizeof flag);
         if (flag[0]) nx2_compat_misc = (u64)strtoull(flag, NULL, 0);
     }
+    // (a mod's modules, its exefs folder: in the sets the game's files are taken from below (modson's mods one by one, a later one
+    // winning; or modset; or mods/), a file there named as one of the game's modules is loaded in its place, and one the game
+    // hasn't, as subsdk9, is loaded too. Not with mods=off or hooks=off)
+    char exefs_sets[NX2_MODS_MAX][256];
+    int exefs_set_count = 0;
+    {
+        char m_val[16], h_val[16], ms_val[64], on[1024];
+        setting("mods", m_val, sizeof m_val);
+        setting("hooks", h_val, sizeof h_val);
+        setting("modset", ms_val, sizeof ms_val);
+        setting("modson", on, sizeof on);
+        if (strcmp(m_val, "off") && strcmp(h_val, "off")) {
+            for (char *next = on, *name = ms_val; name && exefs_set_count < NX2_MODS_MAX;) {
+                if (on[0]) {
+                    name = next, next = strchr(name, '|');
+                    if (next) *next++ = 0;
+                }
+                int len = -1;
+                if (name[0] && !strchr(name, '/') && !strstr(name, ".."))
+                    len = snprintf(exefs_sets[exefs_set_count], sizeof exefs_sets[0], "sdmc:%s/modsets/%s/exefs", home, name);
+                else if (!on[0]) len = snprintf(exefs_sets[exefs_set_count], sizeof exefs_sets[0], "sdmc:%s/mods/exefs", home);
+                if (len >= (int)sizeof exefs_sets[0]) nx2_log("[mods] %s: the mod's name is too long for its exefs folder to be read\n", name);
+                else if (len > 0) exefs_set_count++;
+                if (!on[0] || !next) break;
+            }
+        }
+    }
     for (u32 k = 0; k < sizeof order / sizeof *order; k++) {
-        const s64 file = nup_find(with_code.exefs, order[k]);
-        if (file < 0) continue;
-        if (nx2_module_count >= MODULES || module_load(nx2_module_count, order[k], (u64)file, patches_dir[0] ? patches_dir : NULL)) return -1;
+        int loaded_from_mod = 0;
+        for (int set = exefs_set_count - 1; set >= 0 && !loaded_from_mod; set--) {  // (the last set that has it)
+            char mod_path[300];
+            struct stat st;
+            snprintf(mod_path, sizeof mod_path, "%s/%s", exefs_sets[set], order[k]);
+            if (!stat(mod_path, &st) && S_ISREG(st.st_mode)) {
+                if (nx2_module_count >= MODULES || module_load_raw_card(nx2_module_count, order[k], mod_path, patches_dir[0] ? patches_dir : NULL)) return -1;
+                nx2_log("[mods] loaded ExeFS module %s from %s\n", order[k], mod_path);
+                loaded_from_mod = 1;
+            }
+        }
+        if (!loaded_from_mod) {
+            const s64 file = nup_find(with_code.exefs, order[k]);
+            if (file < 0) continue;
+            if (nx2_module_count >= MODULES || module_load(nx2_module_count, order[k], (u64)file, patches_dir[0] ? patches_dir : NULL)) return -1;
+        }
         nx2_module_count++;
         if (k || !nx2_compat) continue;
         // (after main, where the console's loader puts them: before the subsdks and the SDK, whose names they take over)
