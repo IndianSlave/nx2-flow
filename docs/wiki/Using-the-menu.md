@@ -284,6 +284,35 @@ game more fps than it makes:
 - A game without one goes as far as the console can draw it, which is often well under 120.
 - The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60: that is normal, and the game goes on.
 - At a steady 60 fps it looks much the same as on a 60 Hz screen: each picture is shown twice.
+- A Switch game on its own is shown at most 60 times a second by the Switch 2, whatever the screen. With *Frame rate limit* at
+  *Unlocked* or *120 fps* (or *Force frame rate* at *90* or *120*) and the screen at 120 Hz, the loader asks the system to show a
+  new picture at each refresh, so the game can be seen above 60. The log says so: `[vsync] the game's present interval: 1; the
+  extended one, a picture each refresh, is asked for instead`.
+
+#### Over 60 fps: games that run too fast
+
+Showing more pictures is the loader's part; running at the right speed with them is the game's. Before turning a game past 60, it
+helps to know which kind it is:
+
+- **Games that time themselves by the clock** (the time each frame really took) run at the right speed at any rate, and look
+  smoother. Nothing else is needed.
+- **Games that move a fixed step each frame** (one sixtieth of a second, as most made for a 60 Hz console) run as many times faster
+  as they get frames: at 120 fps, twice as fast. Some parts may be fast and others not, when a game keeps its timing on more than
+  one clock: in a rhythm game, for example, the notes follow the music's clock and stay right, while the characters, the camera or
+  the effects run ahead and jump back at each cut. For these the limit is best left at the game's own, or at *60*.
+
+A game of the second kind needs a mod of its own to go past 60 correctly, one that gives its engine the time each frame really
+takes. What it has to change depends on the engine; things to look for:
+
+- the engine's own figure for its frame rate (often a 60 it was built with, and the step it derives from it, 60 / that figure);
+- the time the step is measured with: the system tick (`nn::os::GetSystemTick`) together with its frequency
+  (`nn::os::GetSystemTickFrequency`). The Switch 2's tick does not run at the Switch's 19.2 MHz, so a fixed 19.2 MHz in a mod gives
+  wrong times there;
+- every place the step is used, including values a scene keeps from its start (a song, a level) instead of reading them each frame;
+- for a test, two recordings of the same scene, one at the game's own rate and one above 60, compared picture by picture at the
+  same moment of its music or timer: they should match.
+
+Below 60, as a heavy scene that drops frames, such a game behaves as it always did on the console.
 
 #### Changes that need a restart
 
