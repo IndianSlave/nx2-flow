@@ -549,6 +549,49 @@ static int module_load_card(unsigned k, const char *name, const char *path, cons
     return module_load_nso(k, name, nso, size, patches_dir);
 }
 // (the bytes of one: the NSO, read whole; freed here)
+// Exclusive accesses given the ordering Nintendo's SDK gives its own (game.cfg exorder; on by default for Breath of the Wild):
+// in a game's own module, a load-exclusive (ldxr, ldxrb, ldxrh, ldxp) is made one with acquire (ldaxr...) and a store-exclusive
+// (stxr, stxrb, stxrh, stxp) one with release (stlxr...), bit 15 of the word. A game's compiler may have written a spin lock as
+// "ldxr; cbnz; stxr; cbnz" with no acquire and no barrier after it: the architecture lets the loads that follow be satisfied
+// before the lock is held. The Switch's Cortex-A57 never showed it; the Switch 2's cores do. Breath of the Wild 1.6.0 takes the
+// lock of its job queue so (main+13a0730: the pop at main+13a0784, the submit at main+13a0068): two workers took the same job and
+// built their draw lists into the same arena, and the game was closed by a data abort (2168-0002) at no fixed place, 10 seconds
+// to a few minutes in. Found and fixed so by the nxnative project (its issue 251, and docs/reference/threads.md: "Lock acquire
+// without acquire ordering runs a queue item twice", "Exclusive accesses without ordering"); Tears of the Kingdom's locks are
+// fenced (dmb ish), and it runs. Ordering only takes outcomes away, so no correct program does anything else for it. Only a load
+// and a store-exclusive on the same address register a few words apart are taken, so that data kept among the code is left
+// alone. With it, Breath of the Wild 1.6.0 played on with no close (18312 pairs in its main), 2026-12-23.
+static int exorder;
+static void exclusive_order(const char *name, u8 *code, u64 size) {
+#define NX2_EXCL(w)                                                                                                       \
+    (((w) & 0x3F800000u) == 0x08000000u && (((w) >> 21 & 1) || ((w) >> 10 & 31) == 31) &&                                 \
+     (!((w) >> 22 & 1) || ((w) >> 16 & 31) == 31) && (!((w) >> 21 & 1) || ((w) >> 31)))
+    const u64 words = size / 4;
+    u32 loads = 0, stores = 0, alone = 0;
+    for (u64 i = 0; i < words; i++) {
+        const u32 w = r32(code + 4 * i);
+        if (!NX2_EXCL(w) || (w & 0x8000u)) continue;  // (not an exclusive access, or one that already has its ordering)
+        const int load = w >> 22 & 1;
+        const u32 rn = w >> 5 & 31;
+        int paired = 0;
+        for (u64 d = 1; d <= 8 && !paired; d++) {
+            if (load ? i + d >= words : d > i) break;
+            const u32 v = r32(code + 4 * (load ? i + d : i - d));
+            paired = NX2_EXCL(v) && (v >> 22 & 1) != (u32)load && (v >> 5 & 31) == rn;
+        }
+        if (!paired) {
+            alone++;
+            continue;
+        }
+        w32(code + 4 * i, w | 0x8000u);
+        if (load) loads++;
+        else stores++;
+    }
+#undef NX2_EXCL
+    if (loads || stores || alone)
+        nx2_log("[game] %s: %u load-exclusives given acquire and %u store-exclusives given release (game.cfg exorder); %u with no partner "
+                "near, left as they are\n", name, (u64)loads, (u64)stores, (u64)alone);
+}
 static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir) {
     const struct {
         u64 size;
@@ -648,6 +691,7 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
         nx2_log("[compat] the compat code's own block of memory: %u MB (%s)\n", nx2_compat_block >> 20,
                 nx2_compat_block == 3072ull << 20 ? (found == 3 ? "its own" : "its own: its start isn't as known, left as it is") : how);
     }
+    if (exorder && strncmp(name, "compat", 6) && strcmp(name, "sdk")) exclusive_order(name, img + mem[0], size[0]);  // (the SDK's are ordered)
     const u64 mod0 = r32(img + 4);
     if (mod0 + 0x1C > image_size || memcmp(img + mod0, "MOD0", 4)) {
         nx2_log("[game] %s: no module header where its code says (%x)\n", name, mod0);
@@ -1884,6 +1928,12 @@ int nx2_game_open(const char *path) {
     // (a Switch 1: a Switch game's SDK is this console's own, so none of the Switch 2's code for Switch games is put with it)
     if (nx2_compat) nx2_compat = 0, nx2_log("[game] on a Switch: the game runs on its own SDK, without the Switch 2's code for Switch games\n");
 #endif
+    {  // (game.cfg exorder: on or off; left out, on for Breath of the Wild, whose locks need it, and off for the rest: exclusive_order)
+        char ex[8];
+        setting("exorder", ex, sizeof ex);
+        exorder = !strcmp(ex, "on") ? 1 : !strcmp(ex, "off") ? 0 : title == 0x01007EF00011E000ull;
+        if (exorder) nx2_log("[game] the game's exclusive accesses are given the SDK's ordering (game.cfg exorder%s)\n", ex[0] ? "=on" : ": on for this game");
+    }
     if (nx2_compat) {
         char mb[16];
         setting("compat_memory", mb, sizeof mb);
