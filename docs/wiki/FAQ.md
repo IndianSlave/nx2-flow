@@ -167,6 +167,12 @@ title instead: the next time nx2-flow opens, the game's saves go back to its slo
 Putting back an earlier LayeredFS start failed in part. Read what the message says. `/nx2-flow/layered-restore.txt` has the
 details. Send it with a report.
 
+### It says "Could not restore previous session" every time, and no game starts through LayeredFS.
+
+A game's files were left in a title's place and can't be moved back. Since 0.9.2 the notice names the possible fix and **X** offers
+it: delete what was left there and clear the record of that session. It asks first and lists what goes, and says so when
+something there is the only copy. **Y** confirms (not A, so it can't happen by accident). Nothing in the game's own folder is touched.
+
 ### I had saves from an earlier version (the game loader).
 
 Open the game's options > **Saved data** > **Import game loader saves**. They are copied into the slot in use, for each
