@@ -393,6 +393,27 @@ static void asleep_for_good(void) {
     nx2_log("[os] the thread that starts the amiibo library is put to sleep for good\n");
     for (;;) svcSleepThread(1000000000ull);
 }
+// nn::bluetooth's Acquire...Event(SystemEventType *): the events a game waits on for Bluetooth LE (its scan, a connection's state,
+// a service found, a new MTU, a GATT operation). Neither "bt" nor "btm:u" is given to the title the port is started over: the
+// port's stand-in session answers with nothing, and the SDK's own function ended the program from inside it (Pokémon Violet
+// 4.0.0 as it starts, looking for its Poké Ball Plus / GO Plus +: abort 2a2 at sdk+b9028, called from main+a0b05c). A real
+// event of the kernel's isn't the port's to make either: svcCreateEvent is a system call the title doesn't allow (2168-0008).
+// So the game is handed an event of its own process (nn::os::CreateSystemEvent, not inter-process: no system call, as the vsync
+// event above), which nothing ever signals: no device is ever found. With it Pokémon Violet 4.0.0 starts and plays, 2026-12-23.
+static u32 (*os_create_system_event)(void *, u32, int);
+static u32 ble_event(void *event) {
+    const u32 rc = os_create_system_event(event, 1, 0);  // (1: cleared as it is waited on)
+    static u32 said;
+    if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 4) {
+        const u64 back = (u64)__builtin_return_address(0);
+        const char *m = "?";
+        u64 o = back;
+        nx2_where(back, &m, &o);
+        nx2_log("[ble] the game's Bluetooth LE event is one of its own process, never signalled (%x), back at %s+%x\n", (u64)rc, m, o);
+    }
+    return 1;  // (had)
+}
+
 static void process_name(const char **name, u64 *length) {
 #ifdef NX2_LOADER
     *name = nx2_game_id, *length = strlen(nx2_game_id);
@@ -794,6 +815,14 @@ void *nx2_override(const char *name) {
     // not the game's module, and a game ended in that search at its first printed line (log, 2026-11-24). The name is
     // the port's to give.
     if (!strcmp(name, "_ZN2nn4diag6detail21GetProcessNamePointerEPPKcPm")) return process_name;
+    if (!strncmp(name, "_ZN2nn9bluetooth", 16) && strstr(name, "Acquire") && strstr(name, "EventEPNS_2os15SystemEventTypeE")) {
+        if (!os_create_system_event)
+            os_create_system_event = (u32 (*)(void *, u32, int))nx2_symbol("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
+        if (os_create_system_event) {
+            nx2_log("[ble] %s: given an event of the game's own process (bt and btm:u aren't the title's)\n", name);
+            return (void *)ble_event;
+        }
+    }
 #ifdef NX2_GAME_MB
     // (A try: the thread that starts the amiibo library never comes back from it. A game is closed by the system a
     // moment after that thread's start, every run; 2026-11-24.)
