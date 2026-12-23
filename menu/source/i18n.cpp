@@ -182,6 +182,51 @@ std::string Catalog::Fill(const std::string& target, const std::vector<std::stri
     return out;
 }
 
+bool Catalog::Lookup(std::string_view english, std::string& out, int depth) const {
+    if (auto it = exact.find(english); it != exact.end()) {
+        out = it->second;
+        return true;
+    }
+    std::vector<std::string_view> pieces;
+    for (const Pattern& p : patterns) {
+        if (Match(p, english, pieces)) {
+            // (a piece may itself be text the file has: "Off" in "Overlay: Off", "2 files" in "On (2 files)"; one level down)
+            std::vector<std::string> theirs;
+            for (const std::string_view piece : pieces) {
+                std::string own;
+                theirs.push_back(depth == 0 && Lookup(piece, own, 1) ? own : std::string{piece});
+            }
+            std::vector<std::string_view> views(theirs.begin(), theirs.end());
+            out = Fill(p.target, views);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string_view> Catalog::Sentences(std::string_view text) {
+    // (each ends at ". ", "? " or "! " before a capital letter or a bracket, the spaces after it kept with it: "3.5 MB" and
+    // "/x.nso) reads" are not ends)
+    std::vector<std::string_view> out;
+    std::size_t from = 0;
+    for (std::size_t k = 0; k + 2 < text.size(); ++k) {
+        if ((text[k] == '.' || text[k] == '?' || text[k] == '!') && text[k + 1] == ' ') {
+            std::size_t next = k + 1;
+            while (next < text.size() && text[next] == ' ') {
+                ++next;
+            }
+            if (next < text.size() && ((text[next] >= 'A' && text[next] <= 'Z') || text[next] == '(')) {
+                out.push_back(text.substr(from, k + 1 - from));
+                out.push_back(text.substr(k + 1, next - k - 1));  // (the spaces between, as they are)
+                from = next;
+                k = next - 1;
+            }
+        }
+    }
+    out.push_back(text.substr(from));
+    return out;
+}
+
 std::string_view Catalog::Translate(std::string_view english) {
     std::lock_guard<std::mutex> hold(lock);
     // (each text drawn comes here every frame: the ones seen before are found without copying them)
@@ -198,30 +243,26 @@ std::string_view Catalog::Translate(std::string_view english) {
     }
     const std::string key{english};
     std::string out;
-    if (auto it = exact.find(key); it != exact.end()) {
-        out = it->second;
-    } else {
-        std::vector<std::string_view> pieces;
-        bool found = false;
-        for (const Pattern& p : patterns) {
-            if (Match(p, english, pieces)) {
-                // (a piece may itself be text the file has: "Off" in "Overlay: Off")
-                std::vector<std::string> theirs;
-                for (const std::string_view piece : pieces) {
-                    auto e = exact.find(piece);
-                    theirs.push_back(e != exact.end() ? e->second : std::string{piece});
+    if (!Lookup(english, out)) {
+        // (not there whole: sentence by sentence. A message is often sentences put together as the case is, some there or
+        // not ("..., a Switch 2 game most of all."): each has its own line, and only those it hasn't are missing)
+        const std::vector<std::string_view> sentences = Sentences(english);
+        out.clear();
+        bool any = false;
+        for (const std::string_view sentence : sentences) {
+            std::string theirs;
+            if (sentences.size() > 1 && Lookup(sentence, theirs)) {
+                out += theirs;
+                any = true;
+            } else {
+                out += sentence;
+                if (HasLetter(sentence) && missing.size() < 4000) {
+                    missing.emplace(sentence);
                 }
-                std::vector<std::string_view> views(theirs.begin(), theirs.end());
-                out = Fill(p.target, views);
-                found = true;
-                break;
             }
         }
-        if (!found) {
+        if (!any) {
             out = key;
-            if (HasLetter(english) && missing.size() < 4000) {
-                missing.insert(key);
-            }
         }
     }
     if (out != key) {

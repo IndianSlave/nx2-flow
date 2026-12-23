@@ -10,7 +10,8 @@
 // A language is a file of lines "English = its own" (lang/<code>.txt, given with the menu, or sdmc:/nx2-flow/lang/<code>.txt, whose
 // lines are taken over the menu's own). A line whose English has {} is a pattern for text made of pieces: "Some on ({#} of {#}) =
 // Algunos activados ({} de {})" takes "Some on (3 of 5)". {#} takes a number only ("{} of {}" would take a game's title too: "Lord
-// of the Rings"), {} any text. {0} {1} put the pieces in another order. A text the file hasn't is drawn in English.
+// of the Rings"), {} any text. {0} {1} put the pieces in another order. A text the file hasn't whole is taken sentence by sentence
+// (a message is often sentences put together as the case is), and what it hasn't is drawn in English.
 
 #pragma once
 
@@ -72,6 +73,10 @@ private:
         std::string target;                // its own text, with {} or {n}
     };
     static bool Match(const Pattern& p, std::string_view text, std::vector<std::string_view>& pieces);
+    /// Its line, or a pattern's: false when it has neither.
+    bool Lookup(std::string_view english, std::string& out, int depth = 0) const;
+    /// The text cut in sentences, and the spaces between them as pieces of their own.
+    static std::vector<std::string_view> Sentences(std::string_view text);
     static std::string Fill(const std::string& target, const std::vector<std::string_view>& pieces);
 
     TextMap<std::string> exact;
