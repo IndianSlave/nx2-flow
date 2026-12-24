@@ -1720,3 +1720,5 @@ Experimental. = Experimental.
 Experimental = Experimental
 Some on ({#} of {#}) = Algunos activados ({} de {})
 Conflicting LayeredFS state in sdmc:/nx2-flow/.layered and {} for title {}. = Estado de LayeredFS contradictorio en sdmc:/nx2-flow/.layered y {} para el título {}.
+{#} combination = {} combinación
+{#} combinations = {} combinaciones
