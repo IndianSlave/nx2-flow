@@ -44,7 +44,7 @@ std::string g_current;
 std::vector<int> g_fds;  // The connections served now: Stop hangs them up.
 struct Worker {
     std::thread thread;
-    std::shared_ptr<std::atomic<bool>> done;  // (its computer is gone: the thread is joined as the server goes on)
+    std::unique_ptr<std::atomic<bool>> done;  // (its computer is gone: the thread is joined as the server goes on)
 };
 std::vector<Worker> g_threads;
 
@@ -758,7 +758,7 @@ void Session::Command(const std::string& verb, const std::string& arg) {
 
 // -------------------------------------------------------------------------------------- the server
 
-void Serve(int fd, std::shared_ptr<std::atomic<bool>> done) {
+void Serve(int fd, std::atomic<bool>* done) {
     {
         Session session{fd};
         session.Run();
@@ -831,8 +831,9 @@ void ServerThread() {
         std::lock_guard lock{g_mutex};
         ++g_clients;
         g_fds.push_back(fd);
-        auto done = std::make_shared<std::atomic<bool>>(false);
-        g_threads.push_back({std::thread{Serve, fd, done}, done});
+        std::unique_ptr<std::atomic<bool>> done{new std::atomic<bool>{false}};
+        std::atomic<bool>* told = done.get();  // (where it is stays put as the vector moves the Worker)
+        g_threads.push_back({std::thread{Serve, fd, told}, std::move(done)});
     }
     if (listener >= 0) {
         close(listener);
