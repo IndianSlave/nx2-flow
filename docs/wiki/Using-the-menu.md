@@ -251,6 +251,7 @@ of them while the game runs, and what is changed there is kept here too.
 | Screen refresh rate | (Switch games) How often the screen refreshes, not the game's fps: *Automatic* (120 Hz only with a limit of 40 or 120 fps), *60 Hz* or *120 Hz*. A screen that can't do 120 Hz, as most TVs, stays at 60, and the game goes on as before. [120 Hz isn't 120 fps](#120-hz-isnt-120-fps). |
 | 3D resolution (EXPERIMENTAL) | The size the game draws its 3D at, *Game's own* or from *360p* to *2160p (4K)*; the picture the TV gets keeps the game's size (1080p docked), so 4K makes the 3D sharper but isn't a 4K picture. More is sharper and slower; less is faster and blurrier. **Completely experimental:** it may crash the game or break its picture. A Switch 2 game gives its own memory for it, and above 720p it may not have enough. Set it back to *Game's own* if anything goes wrong. It is set when the game starts. |
 | Force frame rate (EXPERIMENTAL) | *Off*, *60*, *90* or *120 fps*: past the game's own limit, for a game that waits for the screen to hold itself to 30 or 60. Over 60 fps only a 120 Hz screen shows them. **Completely experimental:** a game that counts its time in frames runs much too fast, and a game that holds itself by its own clock isn't changed at all. |
+| Over 60 fps (EXPERIMENTAL) | (Switch games) *Off* or *On*. **Off, the default:** a Switch game is shown at most 60 times a second, as it always was, whatever *Frame rate limit* or *Force frame rate* say. **On:** with a limit of *Unlocked* or *120 fps* (or *Force frame rate* at *90* or *120*) and a screen at 120 Hz, it may be shown at up to 120. **Completely experimental:** most Switch games count their time in frames and run too fast above 60, all of them or only parts (characters, camera, effects ahead of the music). Turn it on only for a game known to keep its speed, or with a mod made for it; see [Over 60 fps](#over-60-fps-games-that-run-too-fast). |
 | CPU boost | *Always*: the console's CPU load boost all the time, not only while the game loads. The console slows the GPU down while it lasts, so most games **lose** frames with it. Leave it as the game has it unless the CPU is what holds the game back. |
 | CPU cores | (Switch games) *Six (wide)* also runs the game's other threads on the Switch 2's cores 3 to 5; its main thread keeps a core to itself. If the game doesn't start or crashes, set it back to *Three*. |
 | Console mode | What the game is told: the *Console's*, *Handheld* or *Docked*. **It changes only the picture** (the size and detail the game uses in that mode), **not the console's speeds**: the clocks stay as they are. *Docked* while in handheld gives a larger picture at the handheld speeds, so a heavy game may show fewer frames. For the speeds, see *Docked speeds in handheld*, the only option that changes them to the docked ones. |
@@ -284,15 +285,17 @@ game more fps than it makes:
 - A game without one goes as far as the console can draw it, which is often well under 120.
 - The screen must be able to: the console's own in handheld is. A TV at 60 Hz stays at 60: that is normal, and the game goes on.
 - At a steady 60 fps it looks much the same as on a 60 Hz screen: each picture is shown twice.
-- A Switch game on its own is shown at most 60 times a second by the Switch 2, whatever the screen. With *Frame rate limit* at
-  *Unlocked* or *120 fps* (or *Force frame rate* at *90* or *120*) and the screen at 120 Hz, the loader asks the system to show a
-  new picture at each refresh, so the game can be seen above 60. The log says so: `[vsync] the game's present interval: 1; the
-  extended one, a picture each refresh, is asked for instead`.
+- A Switch game on its own is shown at most 60 times a second by the Switch 2, whatever the screen, and with **Over 60 fps** off
+  (the default) it stays so. With **Over 60 fps** on (EXPERIMENTAL), *Frame rate limit* at *Unlocked* or *120 fps* (or *Force frame
+  rate* at *90* or *120*) and the screen at 120 Hz, the loader asks the system to show a new picture at each refresh, so the game
+  can be seen above 60. The log says so: `[vsync] the game's present interval: 1; the extended one, a picture each refresh, is
+  asked for instead`. With the limit past 60 but the switch off, it says `over 60 fps is off`, and the game stays at 60 at most.
 
 #### Over 60 fps: games that run too fast
 
-Showing more pictures is the loader's part; running at the right speed with them is the game's. Before turning a game past 60, it
-helps to know which kind it is:
+Showing more pictures is the loader's part; running at the right speed with them is the game's. That is why **Over 60 fps** is a
+switch of its own, off unless asked, and EXPERIMENTAL: an untested game may run too fast. Before turning it on for a game, it helps
+to know which kind it is:
 
 - **Games that time themselves by the clock** (the time each frame really took) run at the right speed at any rate, and look
   smoother. Nothing else is needed.
