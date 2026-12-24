@@ -7,6 +7,7 @@
 #include "sound.h"
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cctype>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include "media.h"
 #include "platform.h"
 #include "transfer.h"
+#include "ftp.h"
 
 namespace Flow {
 
@@ -409,7 +411,7 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
-enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetMenuLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
+enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetMenuLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetFtp, kSetFtpLogin, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
                   kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetCoverQuality, kSetCoverBackgrounds, kSetSgdbKey,
                   kSetRowCount };
@@ -436,6 +438,8 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatCovers,   // kSetDownload
     kSetCatTransfer, // kSetTransfer
     kSetCatTransfer, // kSetCap
+    kSetCatTransfer, // kSetFtp
+    kSetCatTransfer, // kSetFtpLogin
     kSetCatLibrary,  // kSetRescan
     kSetCatLibrary,  // kSetDups
     kSetCatLibrary,  // kSetFiles
@@ -731,6 +735,7 @@ void App::Start() {
         }
     }
     LoadSettings();
+    ApplyFtp();
     LoadAllStyles();
     if (!Sound::Start(sound_why)) {
         sound_why = "No sound: " + sound_why + ".";
@@ -855,6 +860,10 @@ void App::LoadSettings() {
     transfer_rcvbuf_kb = Number(Value(cfg, "transfer_rcvbuf_kb"), 256);
     // (written by hand, to try a file in parts on a card that takes it whole: the menu never sets it)
     transfer_split_mb = Number(Value(cfg, "split"), 0);
+    ftp_on = Value(cfg, "ftp") == "on";
+    ftp_port = std::clamp(Number(Value(cfg, "ftp_port"), Ftp::kDefaultPort), 1, 65535);
+    ftp_user = Value(cfg, "ftp_user").empty() ? std::string{"nx2"} : Value(cfg, "ftp_user");
+    ftp_password = Value(cfg, "ftp_password");
 }
 
 void App::SaveSettings() {
@@ -920,10 +929,45 @@ void App::SaveSettings() {
     cfg["transfer_block_kb"] = std::to_string(transfer_block_kb);
     cfg["transfer_queue"] = std::to_string(transfer_queue);
     cfg["transfer_rcvbuf_kb"] = std::to_string(transfer_rcvbuf_kb);
+    cfg["ftp"] = ftp_on ? "on" : "off";
+    if (ftp_on || !ftp_password.empty()) {
+        cfg["ftp_port"] = std::to_string(ftp_port);
+        cfg["ftp_user"] = ftp_user;
+        cfg["ftp_password"] = ftp_password;
+    }
     if (!WriteSettings(kMenuCfg, cfg)) {
         Notice("Could not save settings to SD card", true);
     }
     settings_changed = false;
+}
+
+// A password for the FTP server the first time it is turned on: six digits, shown in its row.
+static std::string NewFtpPassword() {
+    const auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::uint64_t x = now ^ 0x9E3779B97F4A7C15ull;
+    x ^= x >> 31, x *= 0xBF58476D1CE4E5B9ull, x ^= x >> 27;
+    char text[8];
+    std::snprintf(text, sizeof text, "%06u", static_cast<unsigned>(x % 1000000));
+    return text;
+}
+
+void App::ApplyFtp() {
+    if (!ftp_on) {
+        Ftp::Stop();
+        return;
+    }
+    if (ftp_password.empty()) {
+        ftp_password = NewFtpPassword();
+        settings_changed = true;
+    }
+    Platform::StartNetwork();
+    Ftp::Options options;
+    options.port = ftp_port;
+    options.user = ftp_user;
+    options.password = ftp_password;
+    options.root = OnCard("");
+    options.log_file = OnCard("/nx2-flow/ftp-log.txt");
+    Ftp::Start(options);
 }
 
 void App::Finish() {
@@ -7138,6 +7182,24 @@ std::vector<App::Row> App::SettingsRows() {
                     false});
     rows.push_back({"Receive files from a computer", "A", "Receive files over Wi-Fi on port 28302.", false});
     rows.push_back({"Transfer speed limit", CapText(transfer_kbps), "Cap Wi-Fi receive speed if SD card writes stall.", true});
+    {
+        const Ftp::State ftp = Ftp::Look();
+        const std::string address = ftp_on ? Platform::Address() : std::string{};
+        std::string value = !ftp_on ? "Off" : !ftp.listening ? "Starting..." : address.empty() ? "On (no network)" : address + ":" + std::to_string(ftp_port);
+        if (ftp_on && ftp.clients > 0) {
+            value += " (" + std::to_string(ftp.clients) + ")";
+        }
+        rows.push_back({"FTP server", value,
+                        "The whole SD card from a computer with any FTP program (FileZilla, a file manager, curl), while the menu is open: "
+                        "ftp://" + (address.empty() ? std::string{"<console>"} : address) + ":" + std::to_string(ftp_port) +
+                            ", with the user name and password below. Plain FTP: only on a network of your own. Last: " +
+                            (ftp.lines.empty() ? std::string{"-"} : ftp.lines.back()) + ".",
+                        true});
+        rows.push_back({"FTP user and password", ftp_user + " / " + (ftp_password.empty() ? std::string{"-"} : ftp_password),
+                        "A types a new password (empty: a new one is made up). The user name and the port are in /nx2-flow/menu.cfg "
+                        "(ftp_user, ftp_port).",
+                        false});
+    }
     rows.push_back({"Rescan library", "A", Count(games.size(), "item", "items") + " in " + games_folder + ".", false});
     std::size_t dups = 0;
     std::uint64_t dup_size = 0;
@@ -7447,6 +7509,23 @@ void App::ChangeSetting(int row, int dir, bool press) {
     case kSetTransfer:
         if (press) {
             OpenTransfer();
+        }
+        return;
+    case kSetFtp:
+        ftp_on = !ftp_on;
+        ApplyFtp();
+        break;
+    case kSetFtpLogin:
+        if (press) {
+            std::string typed;
+            if (Platform::AskText("FTP password", ftp_password, typed)) {
+                ftp_password = typed.empty() ? NewFtpPassword() : typed;
+                settings_changed = true;
+                if (ftp_on) {
+                    Ftp::Stop(); // (the new one asked from the next login on)
+                    ApplyFtp();
+                }
+            }
         }
         return;
     case kSetCap: {

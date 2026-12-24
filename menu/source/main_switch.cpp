@@ -28,6 +28,7 @@
 #include "platform.h"
 #include "standin.h"
 #include "transfer.h"
+#include "ftp.h"
 
 #ifndef __SWITCH2__
 // The Switch 1 has no Joy-Con 2 to slide on a table: its pointer is a USB mouse's, if one is plugged in (HID's own mouse), with
@@ -988,6 +989,7 @@ Framebuffer* g_fb;
 // would start its menu again under a title that is about to be closed)
 void Platform::EndNow() {
     Sound::Stop();
+    Ftp::Stop();
     Transfer::Stop();
     if (g_use_gpu) {
         Gpu::Stop();
@@ -1200,6 +1202,7 @@ int main(int argc, char** argv) {
     }
     app->Finish();
     Sound::Stop();
+    Ftp::Stop();
     Transfer::Stop();
     // The drive, the PC's connection and the sockets let go: the homebrew loader runs the next program in this same process, so
     // what is left open here stays taken. usb:hs gives one session only: the game loader couldn't open the drive (2026-12-14).

@@ -654,6 +654,13 @@ private:
     int transfer_queue{8};
     int transfer_rcvbuf_kb{256};
     int transfer_split_mb{}; // menu.cfg's "split": files over this many MB are received in parts; 0: only when the card needs it.
+    // The FTP server (ftp.h): menu.cfg's "ftp" (on, or off), "ftp_port", "ftp_user" and "ftp_password" (made up the first time it
+    // is turned on, when there is none). It listens for as long as the menu is open.
+    bool ftp_on{};
+    int ftp_port{5000};
+    std::string ftp_user{"nx2"};
+    std::string ftp_password;
+    void ApplyFtp();
     bool settings_changed{};
 
     // The shelf.
