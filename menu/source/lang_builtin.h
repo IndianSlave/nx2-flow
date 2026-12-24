@@ -1730,6 +1730,8 @@ inline constexpr LangBuiltin kLangBuiltin[] = {
         "Experimental. = Experimental.\n"
         "Experimental = Experimental\n"
         "Some on ({#} of {#}) = Algunos activados ({} de {})\n"
-        "Conflicting LayeredFS state in sdmc:/nx2-flow/.layered and {} for title {}. = Estado de LayeredFS contradictorio en sdmc:/nx2-flow/.layered y {} para el título {}.\n"},
+        "Conflicting LayeredFS state in sdmc:/nx2-flow/.layered and {} for title {}. = Estado de LayeredFS contradictorio en sdmc:/nx2-flow/.layered y {} para el título {}.\n"
+        "{#} combination = {} combinación\n"
+        "{#} combinations = {} combinaciones\n"},
 };
 }  // namespace I18n
