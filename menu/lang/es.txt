@@ -1722,3 +1722,24 @@ Some on ({#} of {#}) = Algunos activados ({} de {})
 Conflicting LayeredFS state in sdmc:/nx2-flow/.layered and {} for title {}. = Estado de LayeredFS contradictorio en sdmc:/nx2-flow/.layered y {} para el título {}.
 {#} combination = {} combinación
 {#} combinations = {} combinaciones
+
+# --- Servidor FTP del menú (rama feat/menu-ftp)
+FTP server = Servidor FTP
+FTP user and password = Usuario y contraseña del FTP
+FTP password = Contraseña del FTP
+On (no network) = Sí (sin red)
+The whole SD card from a computer with any FTP program (FileZilla, a file manager, curl), while the menu is open: ftp://{}, with the user name and password below. = Toda la tarjeta SD desde un ordenador con cualquier programa de FTP (FileZilla, un gestor de archivos, curl), mientras el menú está abierto: ftp://{}, con el usuario y la contraseña de abajo.
+Plain FTP: only on a network of your own. = FTP sin cifrar: solo en una red tuya.
+Last: {}. = Último: {}.
+A types a new password (empty: a new one is made up). = A escribe una contraseña nueva (vacía: se inventa una).
+The user name and the port are in /nx2-flow/menu.cfg (ftp_user, ftp_port). = El usuario y el puerto están en /nx2-flow/menu.cfg (ftp_user, ftp_port).
+Logged in as {} = Sesión iniciada como {}
+Login refused (user "{}") = Acceso rechazado (usuario "{}")
+{} disconnected = {} desconectado
+Received {} ({}, {} MB/s) = Recibido {} ({}, {} MB/s)
+Sent {} ({}, {} MB/s) = Enviado {} ({}, {} MB/s)
+Renamed {} to {} = Renombrado {} a {}
+Deleted folder {} = Carpeta borrada {}
+Can't listen on port {#}: {} = No se puede escuchar en el puerto {}: {}
+{}: receiving cut short at {} = {}: recepción cortada en {}
+{}: sending cut short at {} = {}: envío cortado en {}

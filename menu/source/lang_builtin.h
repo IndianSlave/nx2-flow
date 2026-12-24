@@ -1732,6 +1732,27 @@ inline constexpr LangBuiltin kLangBuiltin[] = {
         "Some on ({#} of {#}) = Algunos activados ({} de {})\n"
         "Conflicting LayeredFS state in sdmc:/nx2-flow/.layered and {} for title {}. = Estado de LayeredFS contradictorio en sdmc:/nx2-flow/.layered y {} para el título {}.\n"
         "{#} combination = {} combinación\n"
-        "{#} combinations = {} combinaciones\n"},
+        "{#} combinations = {} combinaciones\n"
+        "\n"
+        "# --- Servidor FTP del menú (rama feat/menu-ftp)\n"
+        "FTP server = Servidor FTP\n"
+        "FTP user and password = Usuario y contraseña del FTP\n"
+        "FTP password = Contraseña del FTP\n"
+        "On (no network) = Sí (sin red)\n"
+        "The whole SD card from a computer with any FTP program (FileZilla, a file manager, curl), while the menu is open: ftp://{}, with the user name and password below. = Toda la tarjeta SD desde un ordenador con cualquier programa de FTP (FileZilla, un gestor de archivos, curl), mientras el menú está abierto: ftp://{}, con el usuario y la contraseña de abajo.\n"
+        "Plain FTP: only on a network of your own. = FTP sin cifrar: solo en una red tuya.\n"
+        "Last: {}. = Último: {}.\n"
+        "A types a new password (empty: a new one is made up). = A escribe una contraseña nueva (vacía: se inventa una).\n"
+        "The user name and the port are in /nx2-flow/menu.cfg (ftp_user, ftp_port). = El usuario y el puerto están en /nx2-flow/menu.cfg (ftp_user, ftp_port).\n"
+        "Logged in as {} = Sesión iniciada como {}\n"
+        "Login refused (user \"{}\") = Acceso rechazado (usuario \"{}\")\n"
+        "{} disconnected = {} desconectado\n"
+        "Received {} ({}, {} MB/s) = Recibido {} ({}, {} MB/s)\n"
+        "Sent {} ({}, {} MB/s) = Enviado {} ({}, {} MB/s)\n"
+        "Renamed {} to {} = Renombrado {} a {}\n"
+        "Deleted folder {} = Carpeta borrada {}\n"
+        "Can't listen on port {#}: {} = No se puede escuchar en el puerto {}: {}\n"
+        "{}: receiving cut short at {} = {}: recepción cortada en {}\n"
+        "{}: sending cut short at {} = {}: envío cortado en {}\n"},
 };
 }  // namespace I18n
