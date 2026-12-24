@@ -376,11 +376,39 @@ bool Download(const std::string& url, const std::string& to_file, std::string& e
     return false;
 }
 
+// The system told that this program uses the network now (nifm's request, as a game makes one): without it, a homebrew program
+// over a title has an address but the console doesn't answer on it, its Wi-Fi left asleep (seen on 2026-12-24: neither the FTP
+// server nor the file receiver could be reached, while onceshell's FTP could). Submitted without waiting for the answer: the
+// menu goes on drawing, and the connection is there as soon as the system accepts it.
+NifmRequest g_net_request{};
+bool g_net_requested = false;
+
+void RequestNetwork() {
+    static bool nifm_ready = false;
+    if (g_net_requested) {
+        return;
+    }
+    if (!nifm_ready) {
+        nifm_ready = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
+    }
+    if (nifm_ready && R_SUCCEEDED(nifmCreateRequest(&g_net_request, true))) {
+        g_net_requested = R_SUCCEEDED(nifmRequestSubmit(&g_net_request));
+        if (!g_net_requested) {
+            nifmRequestClose(&g_net_request);
+        }
+    }
+}
+
 bool StartNetwork() {
+    RequestNetwork();
     return Sockets();
 }
 
 void StopNetwork() {
+    if (g_net_requested) {
+        nifmRequestClose(&g_net_request);
+        g_net_requested = false;
+    }
     if (g_sockets) {
         socketExit();
         g_sockets = false;
