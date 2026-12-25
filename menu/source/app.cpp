@@ -133,6 +133,10 @@ constexpr CfgOption kCfgOptions[] = {
      "Not measured: the GPU's time for each frame isn't timed (the panel shows no GPU time).", false},
     {kCatTrouble, "launch_screen", "Launch screen", 2, {"", "off"}, {"Shown", "Skipped"},
      "The style's screen and intro when this game is chosen. Skipped: A on it starts it at once.", false},
+    {kCatTrouble, "nintendo_patches", "Nintendo's patches", 2, {"", "on"}, {"Off", "On"},
+     "(Game loader, a Switch game) The patches the Switch 2 makes to each Switch game it starts, so that it runs on its cores: the "
+     "console's own cmptldr is run on the game's code as it is loaded. A game the loader starts went without them. Experimental."
+     "\x02If the game no longer starts with it on, set it back to Off and send its log.", false},
 };
 constexpr int kCfgCount = static_cast<int>(sizeof kCfgOptions / sizeof *kCfgOptions);
 // (an option the game loader has on this console: a Switch 1's has no FSR or compat memory, which are for Switch games on a

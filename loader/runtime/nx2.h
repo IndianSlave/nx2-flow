@@ -63,6 +63,8 @@ extern u8 *nx2_big_at;                    // the stretch of the program's memory
 extern u64 nx2_big_size;
 #define NX2_OVERLAY_POOL 0xDA9000  // (nvnwatch.c's overlay: its lists of commands, images, and optional graphics queue; game.c takes it)
 #define NX2_FSR_POOL 0xFF0000      // (nvnfsr.h: two pictures of 1920x1080 and its programs)
+// Nintendo's patches for the game's main, made by the system's cmptldr (cmptldr.c): the pages changed, or -1 when none could be
+int nx2_cmpt_patch(u8 *img, const u64 mem[3], const u64 size[3], u32 api_off, u32 api_size, u64 program_id);
 void *nx2_big_alloc(u64 size, int low);   // whole pages of it (low: from its bottom, for what stays); null when there is none
 void nx2_big_free(void *piece);
 u64 nx2_game_room_end(void);              // how far that stretch has to reach for the game that was opened (0: as far as it does)

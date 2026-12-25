@@ -331,6 +331,8 @@ table:;
 
 // ---------------------------------------------------------------- the program: an NSO's three parts, unpacked
 // LZ4, one block (an NSO's parts are single blocks): 0 if what came out is as long as it was said to be
+static int lz4_block(const u8 *src, u64 n, u8 *out, u64 out_size);
+int nx2_unpack_lz4(const u8 *src, u64 n, u8 *out, u64 out_size) { return lz4_block(src, n, out, out_size); }
 static int lz4_block(const u8 *src, u64 n, u8 *out, u64 out_size) {
     return nx2_lz4_decompress_safe(src, (size_t)n, out, (size_t)out_size);
 }
@@ -501,6 +503,7 @@ static void ips_log_cb(const char *rel_path, Nx2IpsStatus status, const Nx2IpsRe
 }
 
 static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir);
+static int nintendo_patches;  // (game.cfg nintendo_patches=on: cmptldr.c)
 // One module, from its file in the NUP: its image in memory (the bss not there), and the row of each table a port has for it.
 static int module_load(unsigned k, const char *name, u64 file, const char *patches_dir) {
     const NupFile f = nup_file(file);
@@ -609,6 +612,12 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
         };
         const IpsLogCtx ctx = {name, bid_hex};
         nx2_ips_apply_dir(patches_dir, build_id, img, image_size, segs, 3, ips_log_cb, (void *)&ctx);
+    }
+    // (Nintendo's own patches for the game, as the system's cmptldr makes them for a Switch game it starts: cmptldr.c. After the
+    // user's patches, as the system's come after Atmosphère's in a game's own process)
+    if (nintendo_patches && nx2_compat && !strcmp(name, "main")) {
+        const u32 api_off = nx2_api_info[k][0] ? (u32)(nx2_api_info[k][0] - mem[1]) : 0, api_size = (u32)nx2_api_info[k][1];
+        nx2_cmpt_patch(img, mem, size, api_off, api_size, nx2_game_title_id);
     }
     if (nx2_compat && !strcmp(name, "compat1")) {
         const char *how = "game.cfg's compat_memory";
@@ -1899,6 +1908,10 @@ int nx2_game_open(const char *path) {
         // Faster Switch 2 decoding otherwise fills 8 uncopied output slots, stalling players that only drain when queued <= 7 (1 + 8 = 9).
         nx2_compat_movie = 1ull << 13;
         char flag[24];
+        setting("nintendo_patches", flag, sizeof flag);
+        nintendo_patches = !strcmp(flag, "on");
+        if (nintendo_patches) nx2_log("[game] Nintendo's patches for the game asked of the system's cmptldr (game.cfg nintendo_patches=on)\n");
+        flag[0] = 0;
         setting("compat_graphics", flag, sizeof flag);
         if (flag[0]) nx2_compat_graphics = (u64)strtoull(flag, NULL, 0);
         setting("compat_movie", flag, sizeof flag);
