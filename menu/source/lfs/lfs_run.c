@@ -640,9 +640,16 @@ static void need_none_on_card(void) {
     if (need_save || need_journal || save_note) say("saves on the card: the title's save size doesn't matter (it isn't written)\n");
     need_save = need_journal = 0, save_note = 0;
 }
+// (an automatic choice looks first for a title that gives the game every service it asks for, the stand-in's included, so that
+// no start asks "Missing donor service permissions" when another title would have had none missing; then as before)
+static int services_first;
+static int services_fit(u64 d) {
+    char missing[300];
+    return game_services_missing(d, missing, sizeof missing) == 0;
+}
 static int allowed(u64 d, int prefer) {
     return listed(d) && of_kind(G->kind, d, prefer) && (G->self || !is_self(d)) &&
-           (!save_first || is_self(d) || save_fits(d, need_save, need_journal));
+           (!save_first || is_self(d) || save_fits(d, need_save, need_journal)) && (!services_first || services_fit(d));
 }
 static u64 a_card(void) {
     for (int pass = 0; pass < (G->kind == 3 ? 2 : 1); pass++)
@@ -680,7 +687,8 @@ static u64 pick(void) {
         }
         return d;
     }
-    for (save_first = 1; save_first >= 0; save_first--) {
+    for (int tier = 3; tier >= 0; tier--) {
+        services_first = tier >= 2, save_first = tier & 1;
         if (G->mode == MODE_RANDOM) {
             static u64 cands[512];
             int n = 0;
@@ -689,8 +697,9 @@ static u64 pick(void) {
                     if (allowed(lfs_ids[k], pass == 0) && usable(lfs_ids[k])) cands[n++] = lfs_ids[k];
             if (n) {
                 const u64 d = cands[randomGet64() % (u64)n];
-                say("at random, of %d that can start now%s\n", n, save_first ? " with a save large enough" : "");
-                save_first = 0;
+                say("at random, of %d that can start now%s%s\n", n, save_first ? " with a save large enough" : "",
+                    services_first ? " and every service the game asks for" : "");
+                save_first = services_first = 0;
                 return d;
             }
         } else {
@@ -702,13 +711,14 @@ static u64 pick(void) {
                     if (!is_self(lfs_ids[k]) && allowed(lfs_ids[k], prefer) && usable(lfs_ids[k])) d = lfs_ids[k];
                 if (!d && has(G->title) && allowed(G->title, prefer) && usable(G->title)) d = G->title;
                 if (d) {
-                    save_first = 0;
+                    if (services_first) say("%016llx gives the game every service it asks for%s\n", (unsigned long long)d, save_first ? ", and a save large enough" : "");
+                    save_first = services_first = 0;
                     return d;
                 }
             }
         }
     }
-    save_first = 0;
+    save_first = services_first = 0;
     const u64 card = a_card();
     if (!card)
         snprintf(why, sizeof why, "No compatible donor title found (requires %s%s). Install a matching title, or insert its game card "
