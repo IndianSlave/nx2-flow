@@ -540,7 +540,7 @@ int nx2_rom_ipc(u8 *m) {
         // (203, OpenPatchDataStorageByCurrentProcess: the update's own storage. The image given for 200 is the game with its update
         // already over it, so there is none to give: "not found", as the system says for a program with no update. Left to the
         // system, it would be asked in the name of the title this was started over. An SDK of 2017 asks it as it mounts the files;
-        // a static recompilation of Breath of the Wild 1.0.0 answers the same (BOTWRecompAndroid, docs/BOTW-PORT.md).)
+        // a static recompilation of a game of that SDK answers the same.)
         if (cmd == 203) {
             nx2_log("[rom] the SDK asks for the update's own storage (command 203): not found (7d402), the image given has it\n");
             answer(m, 0x7D402, NULL, 0, 0);

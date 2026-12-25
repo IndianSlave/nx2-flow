@@ -2696,7 +2696,7 @@ void *nx2_nvn_watch(const char *name) {
             return real_hdr ? (void *)hdr_watched : NULL;
         }
     }
-    if (nx2_overlay && !strcmp(name, "_ZN2nn2vi6detail13InternalLayer34SetNextSwapIntervalForNativeWindowEi")) {
+    if (nx2_overlay && nx2_compat && !strcmp(name, "_ZN2nn2vi6detail13InternalLayer34SetNextSwapIntervalForNativeWindowEi")) {
         *(void **)&real_swap_interval = nx2_symbol(name);
         *(void **)&ext_swap_interval = nx2_symbol("_ZN2nn2vi6detail13InternalLayer27SetNextExtendedSwapIntervalEii");
         if (real_swap_interval && !ext_swap_interval) nx2_log("[vsync] the extended swap interval isn't there: over 60 fps can't be shown\n");

@@ -152,9 +152,11 @@ static unsigned xmod_pending_count;
 
 int nx2_map_modules(void) {
     const u64 page = 0x1000;
-    // (main last: where the other modules are is known by then, for the static hooks' branches of main into them, below)
+    // (with a mod's own modules, main last: where the other modules are is known by then, for the static hooks' branches of main
+    // into them, below. Without one, in their order, as always)
+    extern int nx2_mod_modules;  // (loader.c)
     for (unsigned pass = 0; pass < nx2_module_count; pass++) {
-        const unsigned k = (pass + 1) % nx2_module_count;
+        const unsigned k = nx2_mod_modules ? (pass + 1) % nx2_module_count : pass;
         Nx2Module *m = &nx2_modules[k];
         const Nx2Image *im = &nx2_images[k];
         if (!im->image) continue;  // (a module that was relinked: it is in the program's own code and data)
@@ -206,7 +208,7 @@ int nx2_map_modules(void) {
             }
         }
         // A module not of an SDK's make (exlaunch's subsdk9: its first word is `b _start`, 0x14000008) has no second header. The
-        // SDK's module walk (nnCompat's, compat2+0x140b60, for nn::diag::GetAllModuleInfo) takes a first word of 0, 0x14000002 or
+        // SDK's module walk (nnCompat's, for nn::diag::GetAllModuleInfo) takes a first word of 0, 0x14000002 or
         // 0xEA000000 for "an older module, no second header", and any other for "the second header is at +8's offset": with
         // +8 at 0 it read the module's own start as that header, its version as 0x14000008, and ended in a data abort
         // (2168-0002; a game with a mod of exlaunch's, 2026-12-21). This page is never run: the word says only what the module is.
@@ -274,7 +276,7 @@ int nx2_map_modules(void) {
         // loader service maps each module where it can: such a branch is sent to a veneer of 16 bytes in main's first page,
         // `ldr x16, .+8; br x16` and the module's address. A branch of main's own goes no further than main's code; 2026-12-21. The
         // same for a hook's bridge to a module out of a branch's reach, adrp/add/br x16; 2026-12-22)
-        if (k == 0 && nx2_module_count > 1) {
+        if (k == 0 && nx2_mod_modules && nx2_module_count > 1) {
             u64 console_off[16] = {0};
             u64 running = (m->end + page - 1) & ~(page - 1);
             const unsigned console_count = nx2_module_count < sizeof console_off / sizeof *console_off ? nx2_module_count : sizeof console_off / sizeof *console_off;
@@ -295,7 +297,7 @@ int nx2_map_modules(void) {
                            && (*(const u32 *)(nro + shift + a + 4) & 0xFFC003FFu) == 0x91000210u
                            && *(const u32 *)(nro + shift + a + 8) == 0xD61F0200u) {
                     // (a bridge to a module further than a branch reaches, ±4 GB: a main with a bss of gigabytes puts the modules after
-                    // it that far, as Hatsune Miku Project DIVA Mega Mix's 3 GB; the adrp is made the branch to the veneer)
+                    // it that far, as one game's 3 GB; the adrp is made the branch to the veneer)
                     const s64 page_off = (s64)((u64)(((insn >> 5) & 0x7FFFFu) << 2 | ((insn >> 29) & 3u)) << 43) >> 31;  // (the page, signed, 4 KB each)
                     tgt = (s64)(a & ~0xFFFull) + page_off + (s64)((*(const u32 *)(nro + shift + a + 4) >> 10) & 0xFFFu);
                 } else continue;

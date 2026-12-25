@@ -68,7 +68,7 @@ game started by nx2-flow's game loader can't have its code written to. Mods buil
 Switch would, though the console's loader service puts each module elsewhere.
 
 A game whose `main` reserves gigabytes of memory puts the mod's module beyond a branch's reach: such mods' hooks go through
-`adrp`/`add`/`br` bridges, and nx2-flow sends those to the module too (Hatsune Miku Project DIVA Mega Mix).
+`adrp`/`add`/`br` bridges, and nx2-flow sends those to the module too.
 
 The game's log (`log.txt`) says what was loaded: `[mods] loaded ExeFS module subsdk9 from ...`, and for a static hooks mod
 `rewrote N cross-module static-hook branch(es)` (and, for a module merged with others, `N static-hook target(s) in merged modules filled in`).

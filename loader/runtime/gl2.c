@@ -395,11 +395,11 @@ static void asleep_for_good(void) {
 }
 // nn::bluetooth's Acquire...Event(SystemEventType *): the events a game waits on for Bluetooth LE (its scan, a connection's state,
 // a service found, a new MTU, a GATT operation). Neither "bt" nor "btm:u" is given to the title the port is started over: the
-// port's stand-in session answers with nothing, and the SDK's own function ended the program from inside it (Pokémon Violet
-// 4.0.0 as it starts, looking for its Poké Ball Plus / GO Plus +: abort 2a2 at sdk+b9028, called from main+a0b05c). A real
-// event of the kernel's isn't the port's to make either: svcCreateEvent is a system call the title doesn't allow (2168-0008).
-// So the game is handed an event of its own process (nn::os::CreateSystemEvent, not inter-process: no system call, as the vsync
-// event above), which nothing ever signals: no device is ever found. With it Pokémon Violet 4.0.0 starts and plays, 2026-12-23.
+// port's stand-in session answers with nothing, and the SDK's own function ended the program from inside it (a game that looks
+// for its accessory as it starts: abort 2a2). A real event of the kernel's isn't the port's to make either: svcCreateEvent is a
+// system call the title doesn't allow (2168-0008). So the game is handed an event of its own process (nn::os::CreateSystemEvent,
+// not inter-process: no system call, as the vsync event above), which nothing ever signals: no device is ever found. With it
+// that game starts and plays, 2026-12-23.
 static u32 (*os_create_system_event)(void *, u32, int);
 static u32 ble_event(void *event) {
     const u32 rc = os_create_system_event(event, 1, 0);  // (1: cleared as it is waited on)
