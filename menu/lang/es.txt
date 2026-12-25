@@ -1772,3 +1772,33 @@ Not all of {} could be deleted = No se pudo borrar todo {}
 # after the colon is looked up by itself: "{} free of {}".
 {} free of {} = {} libres de {}
 USB drive: counting... = Unidad USB: contando...
+
+# Settings, Covers: what downloading them did (source/covers.cpp, in sentences)
+Covers downloaded: {#}. = Carátulas descargadas: {}.
+Backgrounds downloaded: {#}. = Fondos descargados: {}.
+Not on GameTDB: {#}. = No están en GameTDB: {}.
+Not found by name: {#} (Game settings, Covers: its GameTDB code). = No encontrados por nombre: {} (ajustes del juego, Carátulas: su código de GameTDB).
+GameTDB's list couldn't be downloaded. = No se pudo descargar la lista de GameTDB.
+SteamGridDB didn't answer (is the key right?). = SteamGridDB no respondió (¿es correcta la clave?).
+What GameTDB sent isn't its list of games. = Lo que envió GameTDB no es su lista de juegos.
+No game in GameTDB's list. = No hay ningún juego en la lista de GameTDB.
+
+# A game's options: no donor title (source/lfs/lfs_run.c). The piece in the brackets is looked up by itself, one line each.
+No compatible donor title found (requires {}). = No se encontró ningún título donante compatible (necesita {}).
+Install a matching title, or insert its game card and launch it once from HOME. = Instala un título que encaje, o inserta su cartucho y ábrelo una vez desde HOME.
+a Switch 1 title = un título de Switch 1
+a native Switch 2 title = un título nativo de Switch 2
+a Switch 1 title (32-bit, or 64-bit with a scanned main.npdm) = un título de Switch 1 (de 32 bits, o de 64 bits con su main.npdm analizado)
+a 32-bit Switch 1 title with matching address space = un título de Switch 1 de 32 bits con el mismo espacio de direcciones
+a Switch 2 Edition or 64-bit Switch 1 title = una Switch 2 Edition o un título de Switch 1 de 64 bits
+a Switch 1 title other than this game itself = un título de Switch 1 distinto de este mismo juego
+a native Switch 2 title other than this game itself = un título nativo de Switch 2 distinto de este mismo juego
+a Switch 1 title (32-bit, or 64-bit with a scanned main.npdm) other than this game itself = un título de Switch 1 (de 32 bits, o de 64 bits con su main.npdm analizado) distinto de este mismo juego
+a 32-bit Switch 1 title with matching address space other than this game itself = un título de Switch 1 de 32 bits con el mismo espacio de direcciones, distinto de este mismo juego
+a Switch 2 Edition or 64-bit Switch 1 title other than this game itself = una Switch 2 Edition o un título de Switch 1 de 64 bits, distinto de este mismo juego
+
+# Settings, Library and Look: values made of pieces
+{#} item in {}. = {} elemento en {}.
+{#} items in {}. = {} elementos en {}.
+{}: The layout's own = {}: el del diseño
+{}: Changed = {}: cambiado
