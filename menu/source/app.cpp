@@ -24,6 +24,7 @@
 #include "covers.h"
 #include "media.h"
 #include "platform.h"
+#include "hostfix.h"
 #include "transfer.h"
 
 namespace Flow {
@@ -3766,6 +3767,20 @@ void App::PrestartStart() {
 
 void App::DoLayeredStart() {
     layered_pending = false;
+    // (what the game asks as itself that the title it runs as can't give it, changed by a patch of its own: hostfix.h. A 32-bit
+    // game's code isn't read here; game.cfg host_fixes=off goes without them)
+    if (layered_start.kind != 4 && layered_start.usb_image.empty() &&
+        Value(ReadSettings(layered_start.data.substr(CardRoot().size()) + "/game.cfg"), "host_fixes") != "off") {
+        const HostFixes fixes = MakeHostFixes(layered_start.home, layered_start.data);
+        // (what was made, in the game's folder: host-fixes.txt, written again at each start)
+        if (std::FILE* f = std::fopen((layered_start.data + "/host-fixes.txt").c_str(), "w")) {
+            for (const std::string& made : fixes.made) {
+                std::fprintf(f, "%s\n", made.c_str());
+            }
+            std::fprintf(f, "%s\n", fixes.made.empty() ? (fixes.why.empty() ? "none needed" : fixes.why.c_str()) : "(exefs_patches/nx2-host-fixes)");
+            std::fclose(f);
+        }
+    }
     if (!layered_start.usb_image.empty()) {
         StopUsbScan(); // (the start itself opens the drive, on this thread)
         StopViewScan();
