@@ -11323,7 +11323,11 @@ std::string App::StyleWords(const std::string& text) const {
             const char* f = key == "weekday" ? "%a" : key == "day" ? "%d" : key == "month" ? "%m" : key == "monthname" ? "%b"
                             : key == "year" ? "%Y" : key == "time12" ? "%I:%M" : key == "ampm" ? "%p" : "%d/%m";
             std::strftime(buf, sizeof buf, f, tm);
-            out += key == "time12" && buf[0] == '0' ? buf + 1 : buf;
+            if (key == "weekday" || key == "monthname" || key == "ampm") {
+                out += I18n::Tr(buf); // (the C library's names are English: "Fri", "Dec", "AM", in the menu's language)
+            } else {
+                out += key == "time12" && buf[0] == '0' ? buf + 1 : buf;
+            }
         } else if (key == "battery") {
             const int pct = Platform::Battery();
             out += pct >= 0 ? std::to_string(pct) + "%" : std::string{};
