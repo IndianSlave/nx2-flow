@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nx2-flow</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header id="top" hidden>
+  <div class="brand">nx2-flow</div>
+  <nav>
+    <a href="#home" data-i18n="Home">Home</a>
+    <a href="#games" data-i18n="Library">Library</a>
+    <a href="#send" data-i18n="Send games">Send games</a>
+    <a href="#files" data-i18n="Files">Files</a>
+  </nav>
+  <div class="right">
+    <select id="lang" aria-label="Language"><option value="en">English</option><option value="es">Español</option></select>
+    <button id="logout" class="ghost" data-i18n="Log out">Log out</button>
+  </div>
+</header>
+<main id="main"></main>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

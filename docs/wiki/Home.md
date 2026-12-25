@@ -93,6 +93,7 @@ WiiFlow, and starts them. On a Switch 1 with Atmosphère it is called **nxflow**
 | [Games from a USB drive](Games-from-a-USB-drive.md) | Highly experimental (0.7.0): games read from a USB drive as they run. What it needs, turning it on, speeds. |
 | [Games from a PC](Games-from-a-PC.md) | Highly experimental (0.7.0): games read from a computer over the network, served by the companion. Cable and Wi-Fi, speeds. |
 | [Companion app](Companion-app.md) | The program on the computer. |
+| [Web manager](Web-manager.md) | The games and the card from a browser, served by the menu itself. |
 | [Styles](Styles.md) | The styles of the shelf, and every key of a style's `style.json`. |
 | [Style files guide](Style-files-guide.md) | Making your own style: file formats, picture and sound sizes, limits, a step-by-step tutorial and common mistakes. |
 | [Style layout.js](Style-layout-js.md) | The JavaScript that places the games in a style. |
