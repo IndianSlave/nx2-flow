@@ -89,7 +89,7 @@ There are two ways to start a game. Each game has its own choice (**X → Start 
 
 **With both:**
 
-- **[Mods & patches](docs/wiki/Mods-and-patches.md):** Mod files in `/nx2-flow/<title-id>/modsets/<name>/` and `<build-id>.ips` / `.ips32` patches in `/nx2-flow/<title-id>/exefs_patches/<name>/`, each turned on or off in the game's options.
+- **[Mods & patches](docs/wiki/Mods-and-patches.md):** Mod files in `/nx2-flow/<title-id>/modsets/<name>/`, `<build-id>.ips` / `.ips32` patches in `/nx2-flow/<title-id>/exefs_patches/<name>/`, each turned on or off in the game's options, and (game loader) code modules such as a static-hooks mod's `subsdk9` in a mod's `exefs/` folder (`modsets/<name>/exefs/` or `mods/exefs/`).
 - **FAT32 cards:** Archives over 4 GB (`.nup`, `.nsp`, `.xci`) can be split into `<4 GB` numbered parts (`Game.nup.001`, `Game.nup.002`, etc., or sent via **Settings → Transfer → Receive files from a computer** / the Companion App to split automatically). On FAT32, an unpacked `romfs.bin` of 4 GB or more is written as a folder of parts (requires kaiHEN `20261201+`; experimental).
 
 ---

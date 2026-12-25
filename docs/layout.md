@@ -35,6 +35,9 @@ On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow
                                      index (four hex digits), apart from the saved data and the same for every slot
     log.txt  log.prev.txt  crash.txt the loader's log of the last run, of the one before, and a run that ended badly
     mods/                            files laid over the game's own (the default set)
+      exefs/                         (game loader) a mod's code modules, NSO files named as the game's (main, subsdk0..9,
+                                     sdk): in place of the game's, or as one more (subsdk9). Not with mods=off or hooks=off;
+                                     a mod in modsets/ has its own: modsets/<name>/exefs/, used while the mod is on
     modsets/<name>/                  other sets of such files, one folder each
       (a set's) Code/                not the game's files: mods' code, <name>.nxh (nx2-relink's hook files, made for one
                                      game and one version of it: checked, then mapped and called before the game starts,
