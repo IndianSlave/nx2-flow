@@ -722,8 +722,63 @@ static int family_given(u8 *m, const u8 *asked, u32 sm, const char *name) {
     return given;
 }
 
+// (An SDK of 2017 writes the buffers of a message to a service with 36 bits of their address: the bits a 39-bit address space added
+// (36 to 38: bits 2-4 of a buffer's last word, 6-8 of a pointer's first) it leaves 0. Its process had 36 bits; the one here, the
+// host's, has 39, and the game's stacks and heap may be above 64 GB: Breath of the Wild 1.0.0's first read of its files named a
+// buffer that wasn't there, and the game was closed by a data abort. For such an SDK, a buffer whose address isn't mapped is given
+// the high bits that make it so, first those of the calling thread's stack, then the others in turn. nx2_sdk_legacy: loader.c's
+// start for an SDK without nn::init::Start.)
+int nx2_sdk_legacy;
+static int mapped_at(u64 at, u64 size, int write) {
+    MemoryInfo mi;
+    u32 pi;
+    if (R_FAILED(svcQueryMemory(&mi, &pi, at)) || (mi.type & 0xFF) == MemType_Unmapped || !(mi.perm & Perm_R)) return 0;
+    if (write && !(mi.perm & Perm_W)) return 0;
+    return at + size <= mi.addr + mi.size;
+}
+static u64 high_bits_found(u64 low36, u64 size, int write, u64 near) {
+    if (mapped_at(low36, size, write)) return low36;
+    const u32 first = (u32)(near >> 36) & 7;
+    for (u32 t = 0; t < 8; t++) {
+        const u32 k = t ? (t <= first ? t - 1 : t) : first;
+        const u64 at = (low36 & 0xFFFFFFFFFull) | (u64)k << 36;
+        if (mapped_at(at, size, write)) return at;
+    }
+    return low36;
+}
+static void legacy_buffers(u8 *m, u64 near) {
+    const u32 w0 = rd32(m), w1 = rd32(m + 4);
+    u32 o = 8;
+    if (w1 >> 31) {
+        const u32 sd = rd32(m + o);
+        o += 4 + ((sd & 1) ? 8 : 0) + ((sd >> 1 & 15) + (sd >> 5 & 15)) * 4;
+    }
+    static u32 said;
+    for (u32 k = 0; k < (w0 >> 16 & 15) && o + 8 <= 0x100; k++, o += 8) {  // pointers (X)
+        const u32 a = rd32(m + o), lo = rd32(m + o + 4);
+        const u64 at = lo | (u64)(a >> 12 & 15) << 32 | (u64)(a >> 6 & 7) << 36, size = a >> 16;
+        if (!size) continue;
+        const u64 got = high_bits_found(at, size, 0, near);
+        if (got != at) {
+            put32(m + o, (a & ~(7u << 6)) | (u32)(got >> 36 & 7) << 6);
+            if (said++ < 8) nx2_log("[ipc] an SDK of 2017's pointer %x is %x (its high bits put back)\n", at, got);
+        }
+    }
+    const u32 sent = w0 >> 20 & 15, bufs = sent + (w0 >> 24 & 15) + (w0 >> 28 & 15);
+    for (u32 k = 0; k < bufs && o + 12 <= 0x100; k++, o += 12) {  // buffers sent, received and exchanged (A, B, W)
+        const u32 size_lo = rd32(m + o), lo = rd32(m + o + 4), hi = rd32(m + o + 8);
+        const u64 at = lo | (u64)(hi >> 28 & 15) << 32 | (u64)(hi >> 2 & 7) << 36, size = size_lo | (u64)(hi >> 24 & 15) << 32;
+        if (!size) continue;
+        const u64 got = high_bits_found(at, size, k >= sent, near);
+        if (got != at) {
+            put32(m + o + 8, (hi & ~(7u << 2)) | (u32)(got >> 36 & 7) << 2);
+            if (said++ < 8) nx2_log("[ipc] an SDK of 2017's buffer %x is %x (its high bits put back)\n", at, got);
+        }
+    }
+}
 static void send_sync(u64 *r, const char *module, u64 off, int log) {
     u8 *m = tls();
+    if (nx2_sdk_legacy) legacy_buffers(m, (u64)r);  // (r: the calling thread's stack)
     u32 h = (u32)r[0];
     const u32 type = rd32(m) & 0xFFFF;
     // (payload() finds an "SFCI" anywhere in the buffer, also one an earlier message left there: a message in the newer, shorter
@@ -1311,6 +1366,14 @@ void nx2_wide_switch(int on) {  // (the overlay's menu, on a thread of the game'
 void nx2_wide_switch(int on) { (void)on; }
 #endif
 int nx2_svc(u64 *r, u32 n) {
+    if (n == 0xBD) {  // (game.c: an SDK of 2017's place for its threads' stacks, x1 its start and x2 its end: the process's stack region)
+        u64 at = 0, size = 0;
+        const u32 a = svcGetInfo(&at, InfoType_StackRegionAddress, CUR_PROCESS_HANDLE, 0), b = svcGetInfo(&size, InfoType_StackRegionSize, CUR_PROCESS_HANDLE, 0);
+        nx2_log("[svc] the SDK's place for stacks: the stack region, %x bytes at %x (%x, %x)\n", size, at, (u64)a, (u64)b);
+        if (!a && !b && size) r[1] = at, r[2] = at + size;
+        else r[1] = 0x8000000, r[2] = 0x80000000u;
+        return 1;
+    }
 #ifdef __SWITCH2__
     if (n == 0x0b) nx2_vsync_tick();  // (SleepThread)
 #endif
