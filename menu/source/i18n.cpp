@@ -278,6 +278,19 @@ void Catalog::Own(std::string_view text) {
     }
 }
 
+void Catalog::KeepMissing(const Catalog& earlier) {
+    if (&earlier == this) {
+        return;
+    }
+    std::scoped_lock hold(lock, earlier.lock);
+    for (const std::string& m : earlier.missing) {
+        if (missing.size() >= 4000) {
+            break;
+        }
+        missing.insert(m);
+    }
+}
+
 std::string Catalog::Missing() const {
     std::lock_guard<std::mutex> hold(lock);
     std::string out;
@@ -354,6 +367,7 @@ std::string ChoiceName(const std::string& choice) {
 
 void Apply(const std::string& code, std::string_view extra) {
     SetCurrent(nullptr);
+    const bool same = active && active_code == code;
     active_code = code;
     if (code == "en") {
         active.reset();
@@ -369,6 +383,9 @@ void Apply(const std::string& code, std::string_view extra) {
     if (next->Empty()) {
         active.reset();
         return;
+    }
+    if (same) {
+        next->KeepMissing(*active);
     }
     // (the earlier catalog stays alive while a frame may still hold its text: replaced only here, between frames)
     active = std::move(next);
