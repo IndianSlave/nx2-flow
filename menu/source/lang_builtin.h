@@ -1777,6 +1777,11 @@ inline constexpr LangBuiltin kLangBuiltin[] = {
         "Its saved data, settings and mods stay in {}. = Sus partidas, ajustes y mods se quedan en {}.\n"
         "The game's files are deleted for good: there is no bin to take them back from. = Los archivos del juego se borran para siempre: no hay papelera de la que recuperarlos.\n"
         "Its saves and settings stay. = Sus partidas y ajustes se quedan.\n"
-        "Not all of {} could be deleted = No se pudo borrar todo {}\n"},
+        "Not all of {} could be deleted = No se pudo borrar todo {}\n"
+        "\n"
+        "# Settings, the corner: free space (feat/storage-info). \"SD card: {}\" and \"USB drive: {}\" (above) take the line, and the piece\n"
+        "# after the colon is looked up by itself: \"{} free of {}\".\n"
+        "{} free of {} = {} libres de {}\n"
+        "USB drive: counting... = Unidad USB: contando...\n"},
 };
 }  // namespace I18n
