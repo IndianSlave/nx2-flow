@@ -614,8 +614,10 @@ static void apply_rela(const Nx2Module *m, const Rela *r, u64 count) {
             if (!s->shndx) {  // an import the port answers itself (gl2.c; a Switch 1's loader: override1.c)
                 void *mine = nx2_override(name);
                 if (mine) v = mine, overridden++;
-            } else if (!strncmp(name, "_ZN5movie", 9) || !strncmp(name, "_ZN2nn4diag6detail21GetProcessName", 34)) {
-                // (and a few a module calls of its own: the video player's start, the process's name)
+            } else if (!strncmp(name, "_ZN5movie", 9) || !strncmp(name, "_ZN2nn4diag6detail21GetProcessName", 34) ||
+                       !strcmp(name, "_ZN2nn2vi6detail13InternalLayer34SetNextSwapIntervalForNativeWindowEi")) {
+                // (and a few a module calls of its own: the video player's start, the process's name, and the present interval
+                // the Switch 2's code for Switch games gives the system, nvnwatch.c)
                 void *mine = nx2_override(name);
                 if (mine) v = mine, overridden++;
             }

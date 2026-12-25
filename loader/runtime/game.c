@@ -2084,6 +2084,10 @@ int nx2_game_open(const char *path) {
             setting("refresh", rate, sizeof rate);
             nx2_refresh = !strcmp(rate, "120") ? 2 : !strcmp(rate, "60") ? 1 : 0;
             if (nx2_refresh) nx2_log("[overlay] game.cfg says refresh=%s\n", rate);
+            extern int nx2_over60;  // (over60=on: a Switch game may be shown above 60 fps; EXPERIMENTAL, off unless asked: nvnwatch.c)
+            setting("over60", rate, sizeof rate);
+            nx2_over60 = !strcmp(rate, "on");
+            if (nx2_over60) nx2_log("[overlay] game.cfg says over60=on: a Switch game may be shown above 60 fps (EXPERIMENTAL)\n");
             // (mode=handheld or docked: what the game is told of the console's mode; vrr=on or off: the screen's variable refresh)
             extern int nx2_mode_forced, nx2_vrr;
             setting("mode", rate, sizeof rate);
