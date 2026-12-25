@@ -482,10 +482,14 @@ static std::string ComboName(std::uint32_t buttons) {
     std::string out;
     for (const ComboButton& b : kComboButtons) {
         if (buttons & b.bit) {
-            out += (out.empty() ? "" : " + ") + std::string{b.name};
+            out += (out.empty() ? "" : " + ") + std::string{I18n::Tr(b.name)}; // (each button in the menu's language)
         }
     }
-    return out.empty() ? std::string{"No buttons"} : out;
+    if (out.empty()) {
+        return "No buttons";
+    }
+    I18n::Known(out); // (the menu's language's already: drawn as it is)
+    return out;
 }
 
 static std::string ComboWait(int wait) {
@@ -13063,15 +13067,18 @@ void App::DrawGameHead(Canvas& c, int x, int y, int w, const Game& game, const c
         tx = x + 24 + 64 + 18;
     }
     font.DrawRaw(c, tx, y + 44, font.TruncateRaw(game.title, 26, x + w - 28 - tx), 26, kColText);
-    std::string under = section ? section : game.publisher;
-    if (!section) {
-        for (const std::string& more : {game.version.empty() ? std::string{} : "v" + game.version, game.note}) {
-            if (!more.empty()) {
-                under += (under.empty() ? "" : "   ") + more;
-            }
+    if (section) {
+        font.Draw(c, tx, y + 72, font.Truncate(section, 17, x + w - 28 - tx), 17, kColAccent);
+        return;
+    }
+    // (the publisher and the version as they are, the note in the menu's language: "1 update", "Game card dump (.xci)")
+    std::string under = game.publisher;
+    for (const std::string& more : {game.version.empty() ? std::string{} : "v" + game.version, std::string{I18n::Tr(game.note)}}) {
+        if (!more.empty()) {
+            under += (under.empty() ? "" : "   ") + more;
         }
     }
-    font.Draw(c, tx, y + 72, font.Truncate(under, 17, x + w - 28 - tx), 17, section ? kColAccent : kColTextDim);
+    font.DrawRaw(c, tx, y + 72, font.TruncateRaw(under, 17, x + w - 28 - tx), 17, kColTextDim);
 }
 
 void App::DrawSheet(Canvas& c) {
