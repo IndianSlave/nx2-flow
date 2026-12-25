@@ -295,11 +295,11 @@ inline u32 ButtonLetter(u32 cp) {
     }
 }
 
-/// ButtonLetter's glyph: a ring a little taller than a capital, centred on a capital's middle, with `letter` (the face's letter at
+/// ButtonLetter's glyph: a ring as tall as the text's size, centred on a capital's middle, with `letter` (the face's letter at
 /// a smaller size) in its middle.
 template <class G>
 void MakeButtonGlyph(G& out, const G& letter, int size) {
-    const int d = std::max(9, (size * 9 + 5) / 10);
+    const int d = std::max(10, size);
     const float centre = (d - 1) / 2.0f, stroke = std::max(1.25f, size / 14.0f), radius = d / 2.0f - 0.5f - stroke / 2.0f;
     out.w = out.h = d;
     out.left = std::max(1, size / 16);
@@ -313,7 +313,21 @@ void MakeButtonGlyph(G& out, const G& letter, int size) {
             out.coverage[static_cast<std::size_t>(y) * d + x] = static_cast<u8>(a * 255.0f + 0.5f);
         }
     }
-    const int lx = (d - letter.w) / 2, ly = (d - letter.h) / 2;
+    // (centred by its ink, not its box: a glyph's box may have empty columns or rows on one side)
+    int ink_x0 = letter.w, ink_x1 = -1, ink_y0 = letter.h, ink_y1 = -1;
+    for (int y = 0; y < letter.h; ++y) {
+        for (int x = 0; x < letter.w; ++x) {
+            if (letter.coverage[static_cast<std::size_t>(y) * letter.w + x] > 24) {
+                ink_x0 = std::min(ink_x0, x), ink_x1 = std::max(ink_x1, x);
+                ink_y0 = std::min(ink_y0, y), ink_y1 = std::max(ink_y1, y);
+            }
+        }
+    }
+    if (ink_x1 < 0) {
+        ink_x0 = 0, ink_x1 = letter.w - 1, ink_y0 = 0, ink_y1 = letter.h - 1;
+    }
+    const int lx = static_cast<int>(std::lround(centre - (ink_x0 + ink_x1) / 2.0f));
+    const int ly = static_cast<int>(std::lround(centre - (ink_y0 + ink_y1) / 2.0f));
     for (int y = 0; y < letter.h; ++y) {
         for (int x = 0; x < letter.w; ++x) {
             if (lx + x < 0 || ly + y < 0 || lx + x >= d || ly + y >= d) {
@@ -484,7 +498,7 @@ private:
             return &it->second;
         }
         if (const u32 letter = ButtonLetter(cp)) {
-            const Glyph* inner = GetGlyph(letter, std::max(6, size * 58 / 100));
+            const Glyph* inner = GetGlyph(letter, std::max(7, size * 64 / 100));
             if (!inner) {
                 return nullptr;
             }
@@ -768,7 +782,7 @@ private:
             return it->second.advance < 0 ? nullptr : &it->second;
         }
         if (const u32 letter = ButtonLetter(cp)) {
-            const Glyph* inner = GetGlyph(letter, std::max(6, size * 58 / 100));
+            const Glyph* inner = GetGlyph(letter, std::max(7, size * 64 / 100));
             if (!inner) {
                 return nullptr;
             }
