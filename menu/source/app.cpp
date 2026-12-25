@@ -12963,14 +12963,16 @@ void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows,
             DrawIcon(c, Icon::Check, lx + 9.0f, ry + kRowH / 2.0f, 20.0f, kColAccent);
             lx += 30;
         }
-        const int value_w = font.Measure(row.value, 19);
+        // (a row opened with A says so with the button itself: its letter in a ring, ui_canvas.h's ButtonLetter)
+        const std::string row_value = row.value == "A" ? std::string{"\u24B6"} : row.value;
+        const int value_w = font.Measure(row_value, 19);
         const int side = row.arrows ? 64 : 22;
         // The label has what the value leaves; a value that would leave too little is cut from its front.
         const int label_room = std::max(160, w - (lx - x) - 40 - side - std::min(value_w, w / 2));
         const std::string label = font.Truncate(row.label, 19, label_room);
         font.Draw(c, lx, CenterBaseline(ry, kRowH, 19), label, 19, kColText);
         const int room = w - (lx - x) - font.Measure(label, 19) - 40 - side;
-        const std::string value = font.TruncateFront(row.value, 19, std::max(60, room));
+        const std::string value = font.TruncateFront(row_value, 19, std::max(60, room));
         const int vw = font.Measure(value, 19);
         int vx = x + w - 22 - vw;
         if (row.arrows) {
