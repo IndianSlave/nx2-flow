@@ -619,6 +619,7 @@ void TakeNsps(std::vector<Game>& nsps, std::vector<Game>& games) {
         for (Game& base : nsps) {
             if (base.title_id && (base.title_id & 0xFFF) == 0 && base.title_id == of) {
                 base.addons++;
+                base.addon_files.push_back(nsp.path);
                 nsp.title_id = 0;  // (taken: not listed by itself)
                 break;
             }
@@ -762,6 +763,54 @@ bool RemoveGame(const Game& game) {
     }
     if (ok && !game.own_folder.empty()) {
         rmdir(OnCard(game.own_folder).c_str()); // (refused when anything else is in it: then it stays)
+    }
+    return ok;
+}
+
+std::string DeleteGameCheck(const Game& game, const std::string& games_folder) {
+    if (!game.IsGame()) {
+        return "Only a game's files can be deleted here.";
+    }
+    if (game.Remote() || game.OnUsb()) {
+        return "It is on a USB drive or a PC, not on the SD card.";
+    }
+    if (game.want) {
+        return "It is one of several games in one game card's dump: deleting the file deletes them all (Settings, Files).";
+    }
+    if (game.Nx2Layered()) {
+        return "It is nx2-layered's own folder.";
+    }
+    // (never the games' folder itself, the menu's, or the card's top: a game's path always has a name of its own under them)
+    const auto plain = [](std::string p) {
+        while (p.size() > 1 && p.back() == '/') {
+            p.pop_back();
+        }
+        return p;
+    };
+    const std::string path = plain(game.form == Game::Form::Folder ? game.path : game.File());
+    if (path.empty() || path == "/" || path == plain(games_folder) || path == plain(kHome) || path.find('/', 1) == std::string::npos) {
+        return "Its place on the card is not one a game is deleted from.";
+    }
+    return {};
+}
+
+bool DeleteWholeGame(const Game& game) {
+    bool ok = true;
+    if (game.form == Game::Form::Folder) {
+        ok = RemoveFolder(game.path);
+        for (const std::vector<Game>* list : {&game.dups, &game.read_from}) {
+            for (const Game& other : *list) {
+                ok = DeleteWholeGame(other) && ok;
+            }
+        }
+        return ok;
+    }
+    ok = RemoveGame(game);
+    if (!game.update.empty()) {
+        ok = RemoveWithParts(game.update) && ok;
+    }
+    for (const std::string& addon : game.addon_files) {
+        ok = RemoveWithParts(addon) && ok;
     }
     return ok;
 }
@@ -975,6 +1024,8 @@ std::vector<Game> ScanGames(const std::string& games_folder, bool only_there) {
                 // (a prepared game's NSP is the one its files are read from: shown as the folder, never offered for deleting)
                 if (!folder.prepared) {
                     folder.dups.push_back(other);
+                } else {
+                    folder.read_from.push_back(other);
                 }
                 other.title_id = ~0ull; // (taken: dropped below)
             }

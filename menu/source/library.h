@@ -92,12 +92,14 @@ struct Game {
     std::uint64_t journal_size{};
     std::string update;           // Nsp: its update's NSP beside it (a path of the card), when there is one.
     int addons{};                 // Nsp: NSPs of its add-on content beside it (the game loader reads them).
+    std::vector<std::string> addon_files; // (those NSPs, paths of the card: deleted with the game, its options' Delete game)
     bool card_dump{};             // Nsp: a game card's dump (XCI), not an NSP.
     bool loader_folder{};         // Folder: exefs/main and romfs.bin (one file or its parts): the game loader can run it too.
     // Folder: the same game's NUP, NSP or game card's dump, also on the card (listed with it, not by itself): to be deleted
     // when the user says so, or (a NUP) run by the game loader where LayeredFS can't be used.
     std::vector<Game> dups;
     bool prepared{};              // Folder: a 32-bit game prepared on Switch 1 (rom32.map): its files are read from its NSP, kept apart from dups.
+    std::vector<Game> read_from;  // (prepared: that NSP, deleted with the folder only when the whole game is: Delete game)
     bool Nx2Layered() const { return form == Form::Folder && path.rfind("/nx2/", 0) == 0; } // nx2-layered's own folder
     // Folder, on a USB drive (Settings > Games from): its RomFS image there ("usb:/<path>/romfs.bin") and its exefs/ there. `path`
     // is then its small folder on the card (kUsbGames/<name>): its code, name and icon, copied from the drive.
@@ -156,6 +158,14 @@ struct Game {
         return std::string{kHome} + "/" + id;
     }
 };
+
+/// What its options' "Delete game" takes off the card: the game's own files, all of them (the archive and its parts, its update's
+/// and add-on content's NSPs beside it; a game folder, and the archives of the same game listed with it), never its folder of
+/// saves and settings (Folder()). Empty `why` when it can be; else why not (a game of a USB drive or a PC, one of several in a
+/// game card's dump, nx2-layered's own folder...).
+std::string DeleteGameCheck(const Game& game, const std::string& games_folder);
+/// Deletes them. False when not all of it could be (what could, is gone).
+bool DeleteWholeGame(const Game& game);
 
 /// Whether a folder is a game folder: its program (exefs/main, or exefs.nsp) and its files (romfs.bin, or romfs/).
 bool IsGameFolder(const std::string& card_path);
