@@ -97,6 +97,7 @@ installed title, through Atmosphère.
 |---|---|---|
 | Receive files from a computer | A | Opens the receiver. See [Using the menu](Using-the-menu.md#receiving-files-from-a-computer). |
 | Transfer speed limit | No limit, 0.5 MB/s, 1 to 48 MB/s | Caps the receiver's speed. A card that slows down now and then is often quicker at a steady pace. |
+| USB file transfer (MTP) | Off, On | The SD card on a computer over a USB cable, as a phone's (MTP): in Windows' Explorer, in Linux's file managers (gvfs, KIO) or with an MTP program on a Mac; no network and no FTP program. Files are read, sent, renamed and deleted there; a game copied into the games folder is listed when the menu is next on the shelf. On a FAT32 card a file of 4 GB or more is written in parts (`.001`, `.002`...). The card's top and the menu's, kaiHEN's and Atmosphère's folders can't be deleted as a whole, and the console's keys are never shown. While it is on, the console's USB port is the computer's. |
 
 ### Look
 

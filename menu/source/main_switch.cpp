@@ -26,6 +26,7 @@
 #include "nup.h"
 #include "platform.h"
 #include "standin.h"
+#include "mtp.h"
 #include "transfer.h"
 
 #ifndef __SWITCH2__
@@ -987,6 +988,7 @@ Framebuffer* g_fb;
 // would start its menu again under a title that is about to be closed)
 void Platform::EndNow() {
     Sound::Stop();
+    Mtp::StopUsb();
     Transfer::Stop();
     if (g_use_gpu) {
         Gpu::Stop();
@@ -1188,6 +1190,7 @@ int main(int argc, char** argv) {
     }
     app->Finish();
     Sound::Stop();
+    Mtp::StopUsb();
     Transfer::Stop();
     // The drive, the PC's connection and the sockets let go: the homebrew loader runs the next program in this same process, so
     // what is left open here stays taken. usb:hs gives one session only: the game loader couldn't open the drive (2026-12-14).

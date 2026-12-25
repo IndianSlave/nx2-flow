@@ -653,6 +653,7 @@ private:
     int transfer_block_kb{1024};
     int transfer_queue{8};
     int transfer_rcvbuf_kb{256};
+    bool mtp_rescan{};  // (files changed over USB, MTP: the library scanned again on the shelf)
     int transfer_split_mb{}; // menu.cfg's "split": files over this many MB are received in parts; 0: only when the card needs it.
     bool settings_changed{};
 

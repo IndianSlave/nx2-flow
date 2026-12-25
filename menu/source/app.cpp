@@ -24,6 +24,7 @@
 #include "covers.h"
 #include "media.h"
 #include "platform.h"
+#include "mtp.h"
 #include "transfer.h"
 
 namespace Flow {
@@ -408,7 +409,7 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
-enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetRescan, kSetDups, kSetFiles,
+enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetMtp, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
                   kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetCoverQuality, kSetCoverBackgrounds, kSetSgdbKey,
                   kSetRowCount };
@@ -434,6 +435,7 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatCovers,   // kSetDownload
     kSetCatTransfer, // kSetTransfer
     kSetCatTransfer, // kSetCap
+    kSetCatTransfer, // kSetMtp
     kSetCatLibrary,  // kSetRescan
     kSetCatLibrary,  // kSetDups
     kSetCatLibrary,  // kSetFiles
@@ -2374,6 +2376,15 @@ Request App::Update(const Input& in, float dt) {
         }
     } watch{*this, in, update_depth == 0 ? SoundNow() : SoundState{}};
     ++update_depth;
+    if (update_depth == 1 && Mtp::UsbRunning()) {
+        // (what a computer changed over USB: the library scanned again once the menu is back on the shelf)
+        mtp_rescan = mtp_rescan || Mtp::UsbLook(true).changed;
+        if (mtp_rescan && mode == Mode::Shelf && ask == Ask::None) {
+            mtp_rescan = false;
+            std::remove(OnCard(std::string{kCache} + "/library.txt").c_str());
+            Rescan();
+        }
+    }
     if (update_depth == 1 && mode != Mode::Player && !styles.empty() && !CurStyle().music_per_game.empty()) {
         // (a style with each game's own music: changed once the selection has stayed a moment)
         const std::string now = Selected() ? Selected()->path : std::string{};
@@ -7094,6 +7105,14 @@ std::vector<App::Row> App::SettingsRows() {
                     false});
     rows.push_back({"Receive files from a computer", "A", "Receive files over Wi-Fi on port 28302.", false});
     rows.push_back({"Transfer speed limit", CapText(transfer_kbps), "Cap Wi-Fi receive speed if SD card writes stall.", true});
+    {
+        const Mtp::Stats mtp = Mtp::UsbLook(false);
+        rows.push_back({"USB file transfer (MTP)", !Mtp::UsbRunning() ? std::string{"Off"} : mtp.current.empty() ? std::string{"On: connect the cable"} : mtp.current,
+                        "The SD card on a computer over a USB cable, as a phone's: in Windows' Explorer, Linux's file managers or an MTP "
+                        "program on a Mac, with no network or FTP program. Copy games into " + games_folder + "; the menu looks for them "
+                        "again by itself. While it is on, the console's USB port is the computer's. The console's keys are never shown.",
+                        true});
+    }
     rows.push_back({"Rescan library", "A", Count(games.size(), "item", "items") + " in " + games_folder + ".", false});
     std::size_t dups = 0;
     std::uint64_t dup_size = 0;
@@ -7394,6 +7413,21 @@ void App::ChangeSetting(int row, int dir, bool press) {
     case kSetTransfer:
         if (press) {
             OpenTransfer();
+        }
+        return;
+    case kSetMtp:
+        if (Mtp::UsbRunning()) {
+            Mtp::StopUsb();
+        } else {
+            Mtp::Options o;
+            o.root = OnCard("");
+            o.storage_name = "SD card";
+            o.device_name = "Nintendo Switch 2 (nx2-flow)";
+            o.version = kVersion;
+            o.hidden = {"/switch/prod.keys", "/switch/title.keys"};
+            if (std::string why; !Mtp::StartUsb(o, why)) {
+                Notice(why, true);
+            }
         }
         return;
     case kSetCap: {
