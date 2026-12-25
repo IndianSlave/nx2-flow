@@ -28,6 +28,7 @@ On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow
 /nx2-flow/recommended.txt          (optional) settings known to help a game, added to the menu's own list or in its place for
                                    a game: [<title id>], then name=, versions=1.6.0,1.5.0 (left out: any), why=, source= and
                                    lines "set <key>=<value>" of game.cfg. Offered in its options (Troubleshooting), set on yes
+/nx2-flow/cache/last-runs.txt      the menu's own: of each game, the last run that ended badly it has told of (said once)
 /nx2-flow/transfer.log             the menu's own: the figures of every large file received from a computer
 /nx2-flow/<title id>/              one game's folder, named by its title id (16 hex digits, lower case):
     save/                            its saved data: the slot named "default"
