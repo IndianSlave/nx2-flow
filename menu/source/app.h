@@ -661,6 +661,15 @@ private:
     std::string ftp_user{"nx2"};
     std::string ftp_password;
     void ApplyFtp();
+    // The web manager (web.h): menu.cfg's "web" (on, or off), "web_port" and "web_password" (made up the first time it is turned
+    // on). The menu gives it its games after each scan (PublishWeb) and acts on what it changed (TakeWebEvents, each frame).
+    bool web_on{};
+    int web_port{8080};
+    std::string web_password;
+    bool web_rescan{};  // (the page sent or deleted files while the menu was busy: scanned again once it is back on the shelf)
+    void ApplyWeb();
+    void PublishWeb();
+    void TakeWebEvents();
     bool settings_changed{};
 
     // The shelf.

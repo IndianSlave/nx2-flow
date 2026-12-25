@@ -97,6 +97,8 @@ installed title, through Atmosphère.
 |---|---|---|
 | Receive files from a computer | A | Opens the receiver. See [Using the menu](Using-the-menu.md#receiving-files-from-a-computer). |
 | Transfer speed limit | No limit, 0.5 MB/s, 1 to 48 MB/s | Caps the receiver's speed. A card that slows down now and then is often quicker at a steady pace. |
+| Web manager | Off, On | The games and the card from a browser of a computer or a phone, while the menu is open. Shows the address to open. See [Web manager](Web-manager.md). |
+| Web manager password | A | A new password (empty: six digits made up). |
 
 ### Look
 

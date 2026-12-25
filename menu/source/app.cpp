@@ -27,6 +27,7 @@
 #include "platform.h"
 #include "transfer.h"
 #include "ftp.h"
+#include "web.h"
 
 namespace Flow {
 
@@ -410,7 +411,7 @@ static std::vector<std::string> mods_checked(const std::string& said) {
 
 enum AdvancedRow { kAdvancedMemory, kAdvancedRoom, kAdvancedLearn };
 enum SourceRow { kSrcUsb, kSrcNet, kSrcFrom, kSrcUsbSpeed, kSrcPcSpeed, kSrcPcHost, kSrcDone };
-enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetFtp, kSetFtpLogin, kSetRescan, kSetDups, kSetFiles,
+enum SettingRow { kSetFolder, kSetSource, kSetSources, kSetStart, kSetStart1, kSetLanguage, kSetWhole, kSetShelf, kSetCovers, kSetCases, kSetTheme, kSetDownload, kSetTransfer, kSetCap, kSetFtp, kSetFtpLogin, kSetWeb, kSetWebLogin, kSetRescan, kSetDups, kSetFiles,
                   kSetRenderer, kSetFps, kSetEndless, kSetViews, kSetDump, kSetSounds, kSetMusic, kSetLabels, kSetProgress,
                   kSetOverlayKeys, kSetReturn, kSetLookEdit, kSetCoverForce, kSetCoverMatch, kSetCoverRegion, kSetCoverKind, kSetCoverQuality, kSetCoverBackgrounds, kSetSgdbKey,
                   kSetRowCount };
@@ -438,6 +439,8 @@ constexpr int kSetCatOf[kSetRowCount] = {
     kSetCatTransfer, // kSetCap
     kSetCatTransfer, // kSetFtp
     kSetCatTransfer, // kSetFtpLogin
+    kSetCatTransfer, // kSetWeb
+    kSetCatTransfer, // kSetWebLogin
     kSetCatLibrary,  // kSetRescan
     kSetCatLibrary,  // kSetDups
     kSetCatLibrary,  // kSetFiles
@@ -717,6 +720,7 @@ void App::Start() {
     }
     LoadSettings();
     ApplyFtp();
+    ApplyWeb();
     LoadAllStyles();
     if (!Sound::Start(sound_why)) {
         sound_why = "No sound: " + sound_why + ".";
@@ -844,6 +848,9 @@ void App::LoadSettings() {
     ftp_port = std::clamp(Number(Value(cfg, "ftp_port"), Ftp::kDefaultPort), 1, 65535);
     ftp_user = Value(cfg, "ftp_user").empty() ? std::string{"nx2"} : Value(cfg, "ftp_user");
     ftp_password = Value(cfg, "ftp_password");
+    web_on = Value(cfg, "web") == "on";
+    web_port = std::clamp(Number(Value(cfg, "web_port"), Web::kDefaultPort), 1, 65535);
+    web_password = Value(cfg, "web_password");
 }
 
 void App::SaveSettings() {
@@ -910,6 +917,11 @@ void App::SaveSettings() {
         cfg["ftp_user"] = ftp_user;
         cfg["ftp_password"] = ftp_password;
     }
+    cfg["web"] = web_on ? "on" : "off";
+    if (web_on || !web_password.empty()) {
+        cfg["web_port"] = std::to_string(web_port);
+        cfg["web_password"] = web_password;
+    }
     if (!WriteSettings(kMenuCfg, cfg)) {
         Notice("Could not save settings to SD card", true);
     }
@@ -943,6 +955,93 @@ void App::ApplyFtp() {
     options.root = OnCard("");
     options.log_file = OnCard("/nx2-flow/ftp-log.txt");
     Ftp::Start(options);
+}
+
+void App::ApplyWeb() {
+    if (!web_on) {
+        Web::Stop();
+        return;
+    }
+    if (web_password.empty()) {
+        web_password = NewFtpPassword();  // (six digits, as the FTP server's: shown in its row)
+        settings_changed = true;
+    }
+    Platform::StartNetwork();
+    PublishWeb();
+    Web::Options options;
+    options.port = web_port;
+    options.password = web_password;
+    options.games_folder = games_folder;
+    options.version = kVersion;
+    options.log_file = OnCard("/nx2-flow/web-log.txt");
+    Web::Start(options);
+}
+
+// What the web manager is given of the menu's: its games (the card's, as the shelf lists them) and the settings of game.cfg it
+// offers, with the values its options take (kCfgOptions, and the rows of a game's options that write a key of their own).
+void App::PublishWeb() {
+    if (!web_on) {
+        return;
+    }
+    std::vector<Web::Game> list;
+    for (const Game& g : library) {
+        if (!g.IsGame() || g.id.empty()) {
+            continue;
+        }
+        Web::Game w;
+        w.id = g.id;
+        w.title = g.own_title.empty() ? g.title : g.own_title;
+        w.version = g.version;
+        w.note = g.note;
+        w.path = g.path;
+        w.size = g.size;
+        w.form = g.form == Game::Form::Nup ? "NUP" : g.form == Game::Form::Nsp ? (g.card_dump ? "XCI" : "NSP") : "folder";
+        w.starts = StartsLayered(g) ? "LayeredFS" : "game loader";
+        list.push_back(std::move(w));
+    }
+    Web::SetLibrary(std::move(list));
+    std::vector<Web::CfgOption> options;
+    const auto plain = [](const char* help) {  // (a help's warning, after \x02, said as a sentence of its own)
+        std::string s = help;
+        std::replace(s.begin(), s.end(), '\x02', ' ');
+        return s;
+    };
+    options.push_back({"language", "Game language", kCatNames[kCatStart], "The language the game is told the console is in.", {}, {}});
+    for (const GameLanguage& l : kGameLanguages) {
+        options.back().values.push_back(l.code);
+        options.back().shown.push_back(l.name);
+    }
+    options.push_back({"dlc", "Add-on content (DLC)", kCatNames[kCatStart], "Given to the game, or left out.", {"", "off"}, {"Given", "Left out"}});
+    options.push_back({"mods", "Mods", kCatNames[kCatMods], "The game's mods and patches, used or not.", {"", "off"}, {"On", "Off"}});
+    options.push_back({"overlay", "Overlay", kCatNames[kCatOverlay], "The game loader's overlay: as the game's kind says, on or off.",
+                       {"", "on", "off"}, {"Automatic", "On", "Off"}});
+    for (const CfgOption& o : kCfgOptions) {
+        Web::CfgOption w{o.key, o.label, kCatNames[o.cat], plain(o.help), {}, {}};
+        for (int k = 0; k < o.count; ++k) {
+            w.values.push_back(o.values[k]);
+            w.shown.push_back(o.shown[k]);
+        }
+        options.push_back(std::move(w));
+    }
+    options.push_back({"memory", "Reported RAM (MB)", kCatNames[kCatTrouble], "Advanced: the memory the game is told it has. Empty: automatic.", {}, {}});
+    options.push_back({"room", "Loader reserve (MB)", kCatNames[kCatTrouble], "Advanced: memory the game loader keeps for itself. Empty: automatic.", {}, {}});
+    Web::SetCfgOptions(std::move(options));
+}
+
+void App::TakeWebEvents() {
+    const Web::Events e = Web::TakeEvents();
+    web_rescan = web_rescan || e.rescan;
+    if (web_rescan && mode == Mode::Shelf && ask == Ask::None) {
+        web_rescan = false;
+        std::remove(OnCard(std::string{kCache} + "/library.txt").c_str());
+        Rescan();
+    }
+    // (a game whose options are open: what the page changed shown at once, and not written over by the next change made here)
+    if (const Game* g = Selected(); g && mode == Mode::Sheet &&
+                                    std::find(e.cfg_changed.begin(), e.cfg_changed.end(), g->id) != e.cfg_changed.end()) {
+        game_cfg = ReadSettings(g->Folder() + "/game.cfg");
+        LookAtPatches();
+    }
 }
 
 void App::Finish() {
@@ -1295,6 +1394,7 @@ void App::Rescan() {
     FitStyle(!view_fitted);
     view_fitted = true;
     BuildView(keep);
+    PublishWeb();
 }
 
 void App::AddPluginViews() {
@@ -2418,6 +2518,9 @@ Request App::Update(const Input& in, float dt) {
         }
     } watch{*this, in, update_depth == 0 ? SoundNow() : SoundState{}};
     ++update_depth;
+    if (update_depth == 1 && web_on) {
+        TakeWebEvents();
+    }
     if (update_depth == 1 && mode != Mode::Player && !styles.empty() && !CurStyle().music_per_game.empty()) {
         // (a style with each game's own music: changed once the selection has stayed a moment)
         const std::string now = Selected() ? Selected()->path : std::string{};
@@ -7156,6 +7259,21 @@ std::vector<App::Row> App::SettingsRows() {
                         "(ftp_user, ftp_port).",
                         false});
     }
+    {
+        const Web::State web = Web::Look();
+        const std::string address = web_on ? Platform::Address() : std::string{};
+        std::string value = !web_on ? "Off" : !web.listening ? "Starting..." : address.empty() ? "On (no network)" : "http://" + address + ":" + std::to_string(web_port);
+        rows.push_back({"Web manager", value,
+                        "The games and the SD card from a browser of a computer or a phone on the same network, with nothing to install: "
+                        "each game's settings, patches, logs and saves, games sent by dropping them on the page, and the card's files. "
+                        "Open http://" + (address.empty() ? std::string{"<console>"} : address) + ":" + std::to_string(web_port) +
+                            " and give the password below. Last: " + (web.lines.empty() ? std::string{"-"} : web.lines.back()) + ".",
+                        true});
+        rows.push_back({"Web manager password", web_password.empty() ? std::string{"-"} : web_password,
+                        "A types a new password (empty: a new one is made up); the pages logged in log in again. The port is in "
+                        "/nx2-flow/menu.cfg (web_port).",
+                        false});
+    }
     rows.push_back({"Rescan library", "A", Count(games.size(), "item", "items") + " in " + games_folder + ".", false});
     std::size_t dups = 0;
     std::uint64_t dup_size = 0;
@@ -7462,6 +7580,24 @@ void App::ChangeSetting(int row, int dir, bool press) {
         ftp_on = !ftp_on;
         ApplyFtp();
         break;
+    case kSetWeb:
+        web_on = !web_on;
+        settings_changed = true;
+        ApplyWeb();
+        break;
+    case kSetWebLogin:
+        if (press) {
+            std::string typed;
+            if (Platform::AskText("Web manager password", web_password, typed)) {
+                web_password = typed.empty() ? NewFtpPassword() : typed;
+                settings_changed = true;
+                if (web_on) {
+                    Web::Stop();  // (its sessions forgotten: every page logs in with the new one)
+                    ApplyWeb();
+                }
+            }
+        }
+        return;
     case kSetFtpLogin:
         if (press) {
             std::string typed;
