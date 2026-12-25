@@ -282,6 +282,49 @@ private:
     int height = kPanelH;
 };
 
+// The controller's buttons in a text ("Ⓐ to open"): Ⓐ Ⓑ Ⓧ Ⓨ (U+24B6, U+24B7, U+24CD, U+24CE) are drawn by the Font as the
+// button's letter in a ring, made of the face's own letter (few faces have those signs, and each draws them its own way). The
+// letter of one, or 0.
+inline u32 ButtonLetter(u32 cp) {
+    switch (cp) {
+    case 0x24B6: return 'A';
+    case 0x24B7: return 'B';
+    case 0x24CD: return 'X';
+    case 0x24CE: return 'Y';
+    default: return 0;
+    }
+}
+
+/// ButtonLetter's glyph: a ring a little taller than a capital, centred on a capital's middle, with `letter` (the face's letter at
+/// a smaller size) in its middle.
+template <class G>
+void MakeButtonGlyph(G& out, const G& letter, int size) {
+    const int d = std::max(9, (size * 9 + 5) / 10);
+    const float centre = (d - 1) / 2.0f, stroke = std::max(1.25f, size / 14.0f), radius = d / 2.0f - 0.5f - stroke / 2.0f;
+    out.w = out.h = d;
+    out.left = std::max(1, size / 16);
+    out.top = static_cast<int>(std::lround(size * 0.36f)) + d / 2;
+    out.advance = out.left + d + std::max(1, size / 8);
+    out.coverage.assign(static_cast<std::size_t>(d) * d, 0);
+    for (int y = 0; y < d; ++y) {
+        for (int x = 0; x < d; ++x) {
+            const float off = std::fabs(std::hypot(x - centre, y - centre) - radius);
+            const float a = std::clamp(stroke / 2.0f + 0.5f - off, 0.0f, 1.0f);
+            out.coverage[static_cast<std::size_t>(y) * d + x] = static_cast<u8>(a * 255.0f + 0.5f);
+        }
+    }
+    const int lx = (d - letter.w) / 2, ly = (d - letter.h) / 2;
+    for (int y = 0; y < letter.h; ++y) {
+        for (int x = 0; x < letter.w; ++x) {
+            if (lx + x < 0 || ly + y < 0 || lx + x >= d || ly + y >= d) {
+                continue;
+            }
+            u8& to = out.coverage[static_cast<std::size_t>(ly + y) * d + lx + x];
+            to = std::max(to, letter.coverage[static_cast<std::size_t>(y) * letter.w + x]);
+        }
+    }
+}
+
 #ifdef UI_FONT_FREETYPE
 class Font {
 public:
@@ -439,6 +482,15 @@ private:
         const u64 key = (static_cast<u64>(size) << 32) | cp;
         if (auto it = cache.find(key); it != cache.end()) {
             return &it->second;
+        }
+        if (const u32 letter = ButtonLetter(cp)) {
+            const Glyph* inner = GetGlyph(letter, std::max(6, size * 58 / 100));
+            if (!inner) {
+                return nullptr;
+            }
+            Glyph g;
+            MakeButtonGlyph(g, *inner, size);
+            return &cache.emplace(key, std::move(g)).first->second;
         }
         FT_Face face = faces.empty() ? nullptr : faces.front();
         for (FT_Face candidate : faces) {
@@ -674,6 +726,9 @@ private:
         if (cp >= 0xC0 && cp <= 0xFF) {
             return static_cast<u8>(latin1[cp - 0xC0]);
         }
+        if (const u32 letter = ButtonLetter(cp)) {
+            return letter; // (the pixel font: the letter alone)
+        }
         if (cp >= 0x100 && cp <= 0x17F) {
             static const char* const ext =
                 "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
@@ -711,6 +766,15 @@ private:
         const u64 key = (static_cast<u64>(size) << 32) | cp;
         if (auto it = cache.find(key); it != cache.end()) {
             return it->second.advance < 0 ? nullptr : &it->second;
+        }
+        if (const u32 letter = ButtonLetter(cp)) {
+            const Glyph* inner = GetGlyph(letter, std::max(6, size * 58 / 100));
+            if (!inner) {
+                return nullptr;
+            }
+            Glyph g;
+            MakeButtonGlyph(g, *inner, size);
+            return &cache.emplace(key, std::move(g)).first->second;
         }
         const BakedFont::Glyph* b = Baked(cp);
         if (!b) {
