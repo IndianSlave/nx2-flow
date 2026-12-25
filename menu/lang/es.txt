@@ -1743,3 +1743,27 @@ Deleted folder {} = Carpeta borrada {}
 Can't listen on port {#}: {} = No se puede escuchar en el puerto {}: {}
 {}: receiving cut short at {} = {}: recepción cortada en {}
 {}: sending cut short at {} = {}: envío cortado en {}
+{}: sending cut short at {} (the card couldn't be read) = {}: envío cortado en {} (no se pudo leer la tarjeta)
+
+# A game's options: Delete game (feat/game-delete)
+Delete game = Borrar juego
+Not here = Aquí no
+Deletes the game's files from the SD card: its folder and any archive of it. = Borra de la tarjeta SD los archivos del juego: su carpeta y cualquier archivo comprimido suyo.
+Deletes the game's files from the SD card: its file, its update and its DLC. = Borra de la tarjeta SD los archivos del juego: su archivo, su actualización y sus DLC.
+Its saved data, settings and mods stay in {}, for when it is put back. = Sus partidas, ajustes y mods se quedan en {}, por si se vuelve a poner.
+Asked twice. = Se pregunta dos veces.
+Only a game's files can be deleted here. = Aquí solo se pueden borrar los archivos de un juego.
+It is on a USB drive or a PC, not on the SD card. = Está en una unidad USB o en un PC, no en la tarjeta SD.
+It is one of several games in one game card's dump: deleting the file deletes them all (Settings, Files). = Es uno de varios juegos de un mismo volcado de cartucho: borrar el archivo los borra todos (Ajustes, Archivos).
+It is nx2-layered's own folder. = Es la carpeta propia de nx2-layered.
+Its place on the card is not one a game is deleted from. = Está en un sitio de la tarjeta del que no se borran juegos.
+Deletes its folder {}. = Borra su carpeta {}.
+Also {#} archive of the same game ({}). = También {} archivo comprimido del mismo juego ({}).
+Also {#} archives of the same game ({}). = También {} archivos comprimidos del mismo juego ({}).
+Deletes its file ({}). = Borra su archivo ({}).
+Also its update and DLC: {#} file. = También su actualización y sus DLC: {} archivo.
+Also its update and DLC: {#} files. = También su actualización y sus DLC: {} archivos.
+Its saved data, settings and mods stay in {}. = Sus partidas, ajustes y mods se quedan en {}.
+The game's files are deleted for good: there is no bin to take them back from. = Los archivos del juego se borran para siempre: no hay papelera de la que recuperarlos.
+Its saves and settings stay. = Sus partidas y ajustes se quedan.
+Not all of {} could be deleted = No se pudo borrar todo {}
