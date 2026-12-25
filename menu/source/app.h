@@ -704,6 +704,7 @@ private:
 
     // Pre-launch NUP container health check.
     bool health_pending{};
+    bool nsp_checking{};  // (an NSP or XCI being checked on its thread: nsp_check.h)
     Nup::HealthReport health_report;
 
     // The settings page and its folder picker.

@@ -330,7 +330,7 @@ line names it (`none`: no kind). Patches don't follow the **Mods** row: each is 
 |---|---|
 | Detailed log | Writes much more to the game loader's log (the file `debug` in the game's folder). For reports. Slower. |
 | View crash log / View last log | Shows `crash.txt` or `log.txt` on the console. Shown when the game has one. |
-| Check file | Checks the NUP file: that it is all there and what it holds. |
+| Check file | Checks the NUP file: that it is all there and what it holds. For an NSP or a game card's dump (XCI): every NCA read and its SHA-256 compared with its name, which is that sum's first half (no keys needed); a file cut short, a part missing or a damaged byte shows. An NSZ's or XCZ's compressed NCAs can't be checked so, and are said. |
 | Advanced | (Game loader) Opens the advanced options, after a warning. |
 | Graphics memory | (LayeredFS) The game's own, or a number of MB forced. |
 | Launch screen | *Skipped*: **A** on this game starts it at once, without its style's screen and intro. |

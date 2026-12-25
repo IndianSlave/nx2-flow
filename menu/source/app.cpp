@@ -24,6 +24,7 @@
 #include "covers.h"
 #include "media.h"
 #include "platform.h"
+#include "nsp_check.h"
 #include "transfer.h"
 
 namespace Flow {
@@ -2552,6 +2553,24 @@ Request App::UpdateInner(const Input& in, float dt) {
     }
     if (health_pending) {
         FinishHealthCheck(); // (the frame that says "checking" has been shown)
+        return {};
+    }
+    if (nsp_checking) {  // (an NSP or XCI read on its thread: what it is at, said until it is done; nothing else meanwhile)
+        const NspCheck::State st = NspCheck::Look();
+        if (!st.done) {
+            busy = "Checking file... " + std::to_string(st.percent) + "%" + (st.current.empty() ? std::string{} : "  " + st.current);
+            return {};
+        }
+        nsp_checking = false;
+        busy.clear();
+        std::string text;
+        for (std::size_t k = 0; k < st.lines.size() && k < 8; ++k) {
+            text += (k ? " " : "") + st.lines[k];
+        }
+        if (st.lines.size() > 8) {
+            text += " (" + std::to_string(st.lines.size() - 8) + " more)";
+        }
+        PutQuestion(Ask::Told, st.ok ? "File checked: complete" : "File checked: problems found", text, "OK", "Back", !st.ok);
         return {};
     }
     if (layered_pending) {
@@ -5668,6 +5687,11 @@ std::vector<App::Row> App::SheetRows() {
     }
     if ((game->form == Game::Form::Nup && !game->Remote()) || NupDup(*game)) {
         add(kCatTrouble, kSheetCheck, {"Check file", "A", "Reads the whole NUP file and says whether it is complete and how it is packed."});
+    } else if (game->form == Game::Form::Nsp && !game->Remote() && !game->OnUsb()) {
+        add(kCatTrouble, kSheetCheck,
+            {"Check file", "A", std::string{"Reads every NCA of the "} + (game->card_dump ? "game card's dump" : "NSP") +
+                                    " and checks its sum against its name: whether it is as it was dumped (a file cut short, a part "
+                                    "missing, a byte damaged in copying). No keys needed. Takes a few minutes for a large game."});
     }
     if (!layered) {
         std::string advanced;
@@ -6270,6 +6294,17 @@ Request App::UpdateSheet(const Input& in) {
 
 void App::BeginHealthCheck() {
     const Game* game = Selected();
+    if (game && game->form == Game::Form::Nsp && !game->Remote() && !game->OnUsb()) {
+        // (an NSP or a game card's dump: its NCAs' sums against their names, on a thread: nsp_check.h)
+        std::vector<Nup::Part> parts;
+        for (const Game::Part& p : game->parts) {
+            parts.push_back({OnCard(p.path), p.size});
+        }
+        NspCheck::Start(std::move(parts), game->card_dump);
+        nsp_checking = true;
+        busy = "Checking file...";
+        return;
+    }
     if (!game || (game->form != Game::Form::Nup && !NupDup(*game))) {
         return;
     }
