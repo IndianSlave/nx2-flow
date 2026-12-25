@@ -7,8 +7,10 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <memory>
@@ -30,7 +32,9 @@ namespace {
 using u64 = std::uint64_t;
 
 constexpr int kMostClients = 6;              // (FileZilla opens two or three; more is someone else, or a program gone wrong)
-constexpr std::size_t kBuffer = 512 * 1024;  // One read or write of a file: few calls to the card, at its pace
+constexpr std::size_t kBlock = 1 << 20;      // One read or write of a file: few calls to the card, at its pace
+constexpr int kBlocks = 8;                   // Blocks between the card and the network (as the file receiver has: transfer.h)
+constexpr u64 kGrow = 64ull << 20;           // A file received is made this much longer ahead of what is written (see Store)
 constexpr int kIdleSeconds = 600;            // A connection with nothing said for so long is hung up
 
 Options g_options;
@@ -106,6 +110,104 @@ void SetTimeouts(int fd, int seconds) {
     tv.tv_sec = seconds;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
+
+// -------------------------------------------------------------------------------------- blocks
+
+/// The blocks a transfer's two threads hand each other, the card's and the network's: so the card is read (or written) while
+/// the network sends (or brings) the block before, where one thread did one and then the other (on 2026-12-24 a file went
+/// at 14 to 17 MB/s so, as fast as neither alone). A fixed number of them: whichever is ahead waits for the other.
+class Pipe {
+public:
+    struct Block {
+        char* data{};
+        std::size_t size{};
+    };
+
+    ~Pipe() {
+        for (char* memory : storage_) {
+            std::free(memory);
+        }
+    }
+
+    bool Open() {
+        for (int i = 0; i < kBlocks; ++i) {
+            char* memory = static_cast<char*>(std::aligned_alloc(0x1000, kBlock));
+            if (memory == nullptr) {
+                return false;
+            }
+            storage_.push_back(memory);
+        }
+        free_ = storage_;
+        return true;
+    }
+
+    /// An empty block to fill. Null once the other side has given up.
+    char* Empty() {
+        std::unique_lock lock{mutex_};
+        cv_.wait(lock, [this] { return !free_.empty() || stopped_; });
+        if (stopped_) {
+            return nullptr;
+        }
+        char* block = free_.back();
+        free_.pop_back();
+        return block;
+    }
+
+    void Fill(char* data, std::size_t size) {
+        {
+            std::lock_guard lock{mutex_};
+            filled_.push_back({data, size});
+        }
+        cv_.notify_all();
+    }
+
+    /// The next filled block, in order. False at the end, or once the other side has given up.
+    bool Next(Block& out) {
+        std::unique_lock lock{mutex_};
+        cv_.wait(lock, [this] { return !filled_.empty() || ended_ || stopped_; });
+        if (stopped_ || filled_.empty()) {
+            return false;
+        }
+        out = filled_.front();
+        filled_.erase(filled_.begin());
+        return true;
+    }
+
+    void Give(char* data) {
+        {
+            std::lock_guard lock{mutex_};
+            free_.push_back(data);
+        }
+        cv_.notify_all();
+    }
+
+    void End() {
+        {
+            std::lock_guard lock{mutex_};
+            ended_ = true;
+        }
+        cv_.notify_all();
+    }
+
+    void Stop() {
+        {
+            std::lock_guard lock{mutex_};
+            stopped_ = true;
+        }
+        cv_.notify_all();
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::vector<char*> storage_, free_;
+    std::vector<Block> filled_;
+    bool ended_{false}, stopped_{false};
+};
+
+double Since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
 
 // -------------------------------------------------------------------------------------- paths
@@ -186,7 +288,7 @@ std::string ListLine(const std::string& name, const struct stat& st, bool mlsd) 
 
 class Session {
 public:
-    explicit Session(int fd) : control_(fd), buffer_(new char[kBuffer]) {}
+    explicit Session(int fd) : control_(fd) {}
     void Run();
 
 private:
@@ -214,8 +316,8 @@ private:
     sockaddr_in active_{};        // Where to connect for the next transfer (PORT, EPRT)
     bool has_active_{false};
     u64 restart_{0};              // REST: the next RETR or STOR begins there
+    u64 allocate_{0};             // ALLO: how large the next STOR's file will be, when the program said
     std::string rename_from_;     // RNFR, for the RNTO after it
-    std::unique_ptr<char[]> buffer_;
 };
 
 bool Session::Reply(int code, const std::string& text) {
@@ -442,6 +544,13 @@ void Session::Retrieve(const std::string& path) {
         CloseData();
         return;
     }
+    Pipe pipe;
+    if (!pipe.Open()) {
+        close(file);
+        Reply(451, "Not enough memory for the transfer");
+        CloseData();
+        return;
+    }
     Reply(150, "Opening data connection for " + path + " (" + std::to_string(st.st_size) + " bytes)");
     const int fd = DataConnection();
     if (fd < 0) {
@@ -451,35 +560,78 @@ void Session::Retrieve(const std::string& path) {
     }
     const auto began = std::chrono::steady_clock::now();
     const u64 total = static_cast<u64>(st.st_size);
-    u64 done = from;
-    bool ok = true;
-    while (ok && !g_quit) {
-        const ssize_t n = read(file, buffer_.get(), kBuffer);
-        if (n < 0) {
-            ok = false;
+    // The card's side: a block read while the one before is on its way.
+    bool read_ok = true;
+    double read_s = 0;
+    std::thread reader{[&] {
+        for (bool more = true; more;) {
+            char* block = pipe.Empty();
+            if (block == nullptr) {
+                return;
+            }
+            const auto t = std::chrono::steady_clock::now();
+            std::size_t have = 0;
+            while (have < kBlock) {
+                const ssize_t n = read(file, block + have, kBlock - have);
+                if (n < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (n < 0) {
+                    read_ok = false;
+                    pipe.Stop();
+                    return;
+                }
+                if (n == 0) {
+                    more = false;
+                    break;
+                }
+                have += static_cast<std::size_t>(n);
+            }
+            read_s += Since(t);
+            if (have > 0) {
+                pipe.Fill(block, have);
+            } else {
+                pipe.Give(block);
+            }
         }
-        if (n <= 0) {
+        pipe.End();
+    }};
+    // The network's side.
+    u64 done = from;
+    bool sent_ok = true;
+    double waited_s = 0;
+    Pipe::Block block;
+    for (auto t = std::chrono::steady_clock::now(); pipe.Next(block); t = std::chrono::steady_clock::now()) {
+        waited_s += Since(t);
+        if (g_quit || !SendAll(fd, block.data, block.size)) {
+            sent_ok = false;
+            pipe.Stop();
             break;
         }
-        ok = SendAll(fd, buffer_.get(), static_cast<std::size_t>(n));
-        done += static_cast<u64>(n);
-        g_sent += static_cast<u64>(n);
+        done += block.size;
+        g_sent += block.size;
+        pipe.Give(block.data);
         std::lock_guard lock{g_mutex};
         g_current = "Sending " + path + " (" + Size(done) + " of " + Size(total) + ")";
     }
+    reader.join();
     close(file);
     close(fd);
     {
         std::lock_guard lock{g_mutex};
         g_current.clear();
     }
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-    if (ok && done == total) {
+    const double seconds = Since(began);
+    if (sent_ok && read_ok && done == total) {
         Log("Sent %s (%s, %.1f MB/s)", path.c_str(), Size(total - from).c_str(),
             seconds > 0 ? static_cast<double>(total - from) / (1 << 20) / seconds : 0.0);
+        // (in the log file only: which of the two held it back, to tune by)
+        char text[200];
+        std::snprintf(text, sizeof text, "  %.1f s: reading the card %.1f s, the network waiting for the card %.1f s", seconds, read_s, waited_s);
+        AddLine(text, false);
         Reply(226, "Transfer complete");
     } else {
-        Log("%s: sending cut short at %s", path.c_str(), Size(done).c_str());
+        Log("%s: sending cut short at %s%s", path.c_str(), Size(done).c_str(), read_ok ? "" : " (the card couldn't be read)");
         Reply(426, "Connection closed; transfer aborted");
     }
 }
@@ -515,6 +667,15 @@ void Session::Store(const std::string& path, bool append) {
         CloseData();
         return;
     }
+    Pipe pipe;
+    if (!pipe.Open()) {
+        close(file);
+        Reply(451, "Not enough memory for the transfer");
+        CloseData();
+        return;
+    }
+    const u64 expected = allocate_ ? from + allocate_ : 0;
+    allocate_ = 0;
     Reply(150, "Ok to send data");
     const int fd = DataConnection();
     if (fd < 0) {
@@ -523,14 +684,59 @@ void Session::Store(const std::string& path, bool append) {
         return;
     }
     const auto began = std::chrono::steady_clock::now();
+    // The card's side. The file is made longer well ahead of what is written, all of it at once when ALLO said how large: a
+    // file that grows block by block is what makes a card slow (what the file receiver found: transfer.cpp's DoPut). It is
+    // cut to what came at the end. When the card won't make it longer (full, or 4 GB on FAT32) it is written as it comes.
+    bool written = true, growing = true;
+    u64 reserved = from;
+    double write_s = 0, grow_s = 0;
+    std::thread writer{[&] {
+        u64 at = from;
+        Pipe::Block block;
+        while (pipe.Next(block)) {
+            const u64 end = at + block.size;
+            if (growing && end > reserved) {
+                const auto t = std::chrono::steady_clock::now();
+                const u64 to = std::max(end, expected > end ? expected : reserved + kGrow);
+                if (ftruncate(file, static_cast<off_t>(to)) == 0) {
+                    reserved = to;
+                } else {
+                    growing = false;
+                }
+                grow_s += Since(t);
+            }
+            const auto t = std::chrono::steady_clock::now();
+            for (std::size_t put = 0; put < block.size;) {
+                const ssize_t w = write(file, block.data + put, block.size - put);
+                if (w < 0 && errno == EINTR) {
+                    continue;
+                }
+                if (w <= 0) {
+                    written = false;
+                    pipe.Stop();
+                    return;
+                }
+                put += static_cast<std::size_t>(w);
+            }
+            write_s += Since(t);
+            at = end;
+            pipe.Give(block.data);
+        }
+    }};
+    // The network's side: a full block before it goes to the card, not each piece the network brings.
     u64 done = from;
-    bool ok = true, written = true;
-    while (!g_quit) {
-        // (a full buffer before each write: the card is written in large pieces, not in each piece the network brings)
+    bool ok = true;
+    double waited_s = 0;
+    for (bool end = false; !end && !g_quit;) {
+        const auto t = std::chrono::steady_clock::now();
+        char* block = pipe.Empty();
+        waited_s += Since(t);
+        if (block == nullptr) {
+            break;  // (the card gave up)
+        }
         std::size_t have = 0;
-        bool end = false;
-        while (have < kBuffer) {
-            const ssize_t n = recv(fd, buffer_.get() + have, kBuffer - have, 0);
+        while (have < kBlock) {
+            const ssize_t n = recv(fd, block + have, kBlock - have, 0);
             if (n < 0 && errno == EINTR) {
                 continue;
             }
@@ -541,23 +747,20 @@ void Session::Store(const std::string& path, bool append) {
             }
             have += static_cast<std::size_t>(n);
         }
-        for (std::size_t at = 0; at < have && written;) {
-            const ssize_t w = write(file, buffer_.get() + at, have - at);
-            if (w <= 0) {
-                written = false;
-                break;
-            }
-            at += static_cast<std::size_t>(w);
+        if (have > 0) {
+            pipe.Fill(block, have);
+        } else {
+            pipe.Give(block);
         }
         done += have;
         g_received += have;
-        {
-            std::lock_guard lock{g_mutex};
-            g_current = "Receiving " + path + " (" + Size(done) + ")";
-        }
-        if (end || !written) {
-            break;
-        }
+        std::lock_guard lock{g_mutex};
+        g_current = "Receiving " + path + " (" + Size(done) + ")";
+    }
+    pipe.End();
+    writer.join();
+    if (reserved > done && ftruncate(file, static_cast<off_t>(done)) != 0) {
+        written = false;
     }
     const bool closed = close(file) == 0;
     close(fd);
@@ -565,10 +768,14 @@ void Session::Store(const std::string& path, bool append) {
         std::lock_guard lock{g_mutex};
         g_current.clear();
     }
-    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    const double seconds = Since(began);
     if (ok && written && closed && !g_quit) {
         Log("Received %s (%s, %.1f MB/s)", path.c_str(), Size(done - from).c_str(),
             seconds > 0 ? static_cast<double>(done - from) / (1 << 20) / seconds : 0.0);
+        char text[200];
+        std::snprintf(text, sizeof text, "  %.1f s: writing the card %.1f s, making the file longer %.1f s%s, the network waiting for the card %.1f s",
+                      seconds, write_s, grow_s, growing ? "" : " (refused)", waited_s);
+        AddLine(text, false);
         Reply(226, "Transfer complete");
     } else if (!written || !closed) {
         Log("%s: the card couldn't take it (full, or a file of 4 GB or more on FAT32?) at %s", path.c_str(), Size(done).c_str());
@@ -745,7 +952,8 @@ void Session::Command(const std::string& verb, const std::string& arg) {
         }
         rename_from_.clear();
     } else if (verb == "ALLO") {
-        Reply(202, "No need to allocate");
+        allocate_ = std::strtoull(arg.c_str(), nullptr, 10);  // ("ALLO 1234", or "ALLO 1234 R 512": the first number)
+        Reply(200, "Room will be made for it");
     } else if (verb == "ABOR") {
         CloseData();
         Reply(226, "Nothing to abort");
