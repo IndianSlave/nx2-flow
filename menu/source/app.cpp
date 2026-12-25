@@ -13003,12 +13003,21 @@ int App::HelpHeight(const std::string& text, int w) {
 }
 
 // (a warning that starts \x02\x03 is drawn in red: one that may crash the game)
-void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text) {
+void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text, int max_y) {
     const std::size_t at = text.find('\x02');
     const bool red = at != std::string::npos && at + 1 < text.size() && text[at + 1] == '\x03';
-    for (const std::string& line : WrapLines(font, text.substr(0, at), 16, w)) {
-        font.Draw(c, x, y, line, 16, kColTextDim);
+    const std::vector<std::string> wrapped = WrapLines(font, text.substr(0, at), 16, w);
+    for (std::size_t k = 0; k < wrapped.size(); ++k) {
+        if (y + 21 > max_y && k + 1 < wrapped.size()) {
+            // (no room for the next: this line is the last, cut to show there is more; the lines are the language's already)
+            font.DrawPlain(c, x, y, font.TruncateRaw(wrapped[k] + " …", 16, w), 16, kColTextDim);
+            return;
+        }
+        font.Draw(c, x, y, wrapped[k], 16, kColTextDim);
         y += 21;
+    }
+    if (at != std::string::npos && y + 21 > max_y) {
+        return; // (the warning box under it has no room)
     }
     if (at != std::string::npos) {
         const std::vector<std::string> lines = WrapLines(font, text.substr(at + (red ? 2 : 1)), 16, w - 56);
@@ -13190,7 +13199,8 @@ void App::DrawSheet(Canvas& c) {
     const int shown = std::min(static_cast<int>(list.size()), visible);
     const int help_at = sheet_on_cats || sheet_cursor >= static_cast<int>(rows.size()) ? -1 : sheet_cursor;
     if (help_at >= 0) {
-        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 12, rw - 12, rows[help_at].help);
+        // (never over the Start button, nor the facts under the Troubleshooting page: a long help is cut short above them)
+        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 12, rw - 12, rows[help_at].help, bottom);
     }
     if (facts_shown) {
         // Where the game's things are on the card.
