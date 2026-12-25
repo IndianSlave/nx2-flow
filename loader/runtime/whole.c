@@ -31,6 +31,7 @@
 #include <switch.h>
 
 #include "nx2.h"
+#include "xmod.h"
 void nx2_log(const char *fmt, ...);
 void nx2_log_flush(void);
 extern char nx2_svc_entry[];
@@ -143,11 +144,11 @@ Result nx2_ro_map(u8 *nro, u64 nro_size, u8 *bss, u64 bss_size, u64 *at) {
 
 // (A static hook's target in a module not mapped yet when main is, one the loader merges into one image after the modules kept whole:
 // its veneer reads the address from one of these, filled once that image is mapped; 2026-12-22)
-static u64 xmod_slots[64];
 static struct {
-    unsigned module;
+    u64 at;  // (the address the veneer reads)
     u64 offset;
-} xmod_pending[64];
+    unsigned module;
+} *xmod_pending;
 static unsigned xmod_pending_count;
 
 int nx2_map_modules(void) {
@@ -195,8 +196,10 @@ int nx2_map_modules(void) {
         w[1] = (u32)(shift + first[1]);  // (the module's header, MOD0)
         // (+8 is a later SDK's second header only where it points into the module: a mod's module of exlaunch's or another
         // homebrew maker's has an instruction there, the NOP after its `b _start`, 0xD503201F, and what walks the modules read it
-        // as an offset; 2026-12-21)
-        if (first[2] >= 0x10 && first[2] + 4 <= im->image_size && !(first[2] & 3)) {
+        // as an offset; 2026-12-21. Looked at only with a mod's module: a game without one has its words as they always were)
+        if (!nx2_mod_modules) {
+            w[2] = first[2] ? (u32)(shift + first[2]) : 0;
+        } else if (first[2] >= 0x10 && first[2] + 4 <= im->image_size && !(first[2] & 3)) {
             w[2] = (u32)(shift + first[2]);
         } else {
             const u32 was = first[2];
@@ -212,7 +215,7 @@ int nx2_map_modules(void) {
         // 0xEA000000 for "an older module, no second header", and any other for "the second header is at +8's offset": with
         // +8 at 0 it read the module's own start as that header, its version as 0x14000008, and ended in a data abort
         // (2168-0002; a game with a mod of exlaunch's, 2026-12-21). This page is never run: the word says only what the module is.
-        if (first[0] > 1 && first[0] != 0x14000002u && first[0] != 0xEA000000u && !w[2]) {
+        if (nx2_mod_modules && first[0] > 1 && first[0] != 0x14000002u && first[0] != 0xEA000000u && !w[2]) {
             w[0] = 0;
             nx2_log("[load] %s: not of an SDK's make (first word %x): said to be an older module, with no second header\n", m->name, (u64)first[0]);
         }
@@ -287,21 +290,18 @@ int nx2_map_modules(void) {
             }
             u64 veneer_at = (near_literal + 8 + 7) & ~7ull;
             u32 xmod_count = 0;
+            const u64 pending_room = shift > veneer_at ? (shift - veneer_at) / 24 : 0;  // (as many as there can be veneers for)
+            xmod_pending = calloc(pending_room + 1, sizeof *xmod_pending), xmod_pending_count = 0;
+            if (!xmod_pending) {
+                nx2_log("[load] no memory for the static hooks' %u places\n", pending_room);
+                return -1;
+            }
             for (u64 a = 0; a + 4 <= im->text_size; a += 4) {
-                const u32 insn = *(const u32 *)(nro + shift + a);
+                // (a branch, a call, or a bridge to a module further than a branch reaches: a main with a bss of gigabytes puts the
+                // modules after it that far, as one game's 3 GB; the bridge's adrp is made the branch to the veneer. xmod.h)
                 s64 tgt;
-                if ((insn & 0xFC000000u) == 0x14000000u) {  // unconditional B
-                    const s32 imm26 = (s32)(insn << 6) >> 6;
-                    tgt = (s64)a + ((s64)imm26 << 2);
-                } else if ((insn & 0x9F00001Fu) == 0x90000010u && a + 12 <= im->text_size  // adrp x16; add x16, x16, #lo; br x16
-                           && (*(const u32 *)(nro + shift + a + 4) & 0xFFC003FFu) == 0x91000210u
-                           && *(const u32 *)(nro + shift + a + 8) == 0xD61F0200u) {
-                    // (a bridge to a module further than a branch reaches, ±4 GB: a main with a bss of gigabytes puts the modules after
-                    // it that far, as one game's 3 GB; the adrp is made the branch to the veneer)
-                    const s64 page_off = (s64)((u64)(((insn >> 5) & 0x7FFFFu) << 2 | ((insn >> 29) & 3u)) << 43) >> 31;  // (the page, signed, 4 KB each)
-                    tgt = (s64)(a & ~0xFFFull) + page_off + (s64)((*(const u32 *)(nro + shift + a + 4) >> 10) & 0xFFFu);
-                } else continue;
-                if (tgt < (s64)im->text_size) continue;
+                int link;
+                if (!nx2_code_goes_to(nro + shift, a, im->text_size, &tgt, &link) || tgt < (s64)im->text_size) continue;
                 for (unsigned j = 1; j < console_count; j++) {
                     const u64 mod_text_sz = nx2_images[j].text_size;
                     if (!strncmp(nx2_modules[j].name, "compat", 6) || !mod_text_sz) continue;
@@ -311,7 +311,7 @@ int nx2_map_modules(void) {
                         const int later = !nx2_modules[j].text;  // (merged after the modules kept whole: its address isn't known yet)
                         const u64 size = later ? 24 : 16;
                         if (veneer_at + size > shift || dist < -(s64)0x8000000 || dist >= (s64)0x8000000 ||
-                            (later && xmod_pending_count >= sizeof xmod_slots / sizeof *xmod_slots)) {
+                            (later && xmod_pending_count >= pending_room)) {
                             nx2_log("[load] %s: no veneer room or out of range for static-hook branch at %x -> %s+%x\n", m->name, a, nx2_modules[j].name, cb);
                             return -1;
                         }
@@ -321,7 +321,7 @@ int nx2_map_modules(void) {
                             v[1] = 0xF9400210u;  // ldr x16, [x16] (the target, written there once the module is mapped)
                             v[2] = 0xD61F0200u;  // br x16
                             v[3] = 0xD503201Fu;  // nop
-                            *(u64 *)(v + 4) = (u64)&xmod_slots[xmod_pending_count];
+                            *(u64 *)(v + 4) = (u64)&xmod_pending[xmod_pending_count].at;
                             xmod_pending[xmod_pending_count].module = j, xmod_pending[xmod_pending_count].offset = cb;
                             xmod_pending_count++;
                         } else {
@@ -329,7 +329,7 @@ int nx2_map_modules(void) {
                             v[1] = 0xD61F0200u;  // br x16
                             *(u64 *)(v + 2) = (u64)nx2_modules[j].text + cb;
                         }
-                        *(u32 *)(nro + shift + a) = 0x14000000u | (u32)((dist / 4) & 0x3FFFFFFu);
+                        *(u32 *)(nro + shift + a) = (link ? 0x94000000u : 0x14000000u) | (u32)((dist / 4) & 0x3FFFFFFu);
                         veneer_at += size;
                         xmod_count++;
                         break;
@@ -364,7 +364,7 @@ int nx2_map_modules(void) {
             nx2_log("[load] %s isn't mapped: a static hook into it can't be sent there\n", t->name);
             return -1;
         }
-        xmod_slots[i] = (u64)t->text + xmod_pending[i].offset;
+        xmod_pending[i].at = (u64)t->text + xmod_pending[i].offset;
     }
     if (xmod_pending_count) nx2_log("[load] %u static-hook target(s) in merged modules filled in\n", (u64)xmod_pending_count);
 #ifdef __SWITCH2__

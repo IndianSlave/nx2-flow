@@ -62,6 +62,14 @@ A mod in `modsets/<name>/` keeps its own in `modsets/<name>/exefs/`, and they ar
 checked mods have the same module, the one later in the list wins, as with files. With **Mods** or code hooks off (`mods=off` or
 `hooks=off` in `game.cfg`) none is loaded.
 
+A module that can't work is left out, the game starts without it, and `log.txt` says why: one in place of the game's that is of
+another build of the game (another version), or one more, such as `subsdk9`, when nothing in the game's `main` goes to it: its
+`.ips` patch isn't there or isn't for this version, or the mod is of the kind below that doesn't work. `exefs=on` in `game.cfg` loads
+them all the same, and `exefs=off` leaves only these modules out.
+
+The patch and the module go together: turn both on, or both off. With the patch alone, the game jumps to code that isn't there and
+closes.
+
 **Only mods made with static hooks work.** A Switch mod of code (exlaunch, Skyline) usually changes the game's code as it runs, and a
 game started by nx2-flow's game loader can't have its code written to. Mods built with exlaunch's `EXL_STATIC_HOOKS` don't: their
 `.ips` patch changes `main` before the game starts, and their `subsdk9` holds the rest. nx2-flow loads both and links them as the

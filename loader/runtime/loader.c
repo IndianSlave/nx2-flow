@@ -735,8 +735,8 @@ static void relocate(unsigned k) {
     // console the game's rtld writes its record too, in the game's own layout, and what walks the list reads it so. Given the
     // older record in a game of the newer kind, its base was read where its dynamic section's address is and its size as 0.)
     const u32 own_first = *(const u32 *)nx2_host(m, 0), game_first = *(const u32 *)nx2_host(&nx2_modules[0], 0);
-    const int newer = (own_first == 1 || (own_first > 1 && game_first == 1)) && (!nx2_compat || game_first == 1);
-    if (own_first > 1 && own_first != 0x14000002u && own_first != 0xEA000000u) nx2_log("[load] %s: not of an SDK's make (its first word is %x): its record is in the game's layout (%s)\n", m->name, (u64)own_first, newer ? "the newer" : "the older");
+    const int newer = (own_first == 1 || (nx2_mod_modules && own_first > 1 && game_first == 1)) && (!nx2_compat || game_first == 1);
+    if (nx2_mod_modules && own_first > 1 && own_first != 0x14000002u && own_first != 0xEA000000u) nx2_log("[load] %s: not of an SDK's make (its first word is %x): its record is in the game's layout (%s)\n", m->name, (u64)own_first, newer ? "the newer" : "the older");
 #else
     const int newer = *(const u32 *)nx2_host(m, 0) == 1;
 #endif

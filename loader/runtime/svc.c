@@ -730,14 +730,19 @@ static int family_given(u8 *m, const u8 *asked, u32 sm, const char *name) {
 // start for an SDK without nn::init::Start.)
 int nx2_sdk_legacy;
 static int mapped_at(u64 at, u64 size, int write) {
-    MemoryInfo mi;
-    u32 pi;
-    if (R_FAILED(svcQueryMemory(&mi, &pi, at)) || (mi.type & 0xFF) == MemType_Unmapped || !(mi.perm & Perm_R)) return 0;
-    if (write && !(mi.perm & Perm_W)) return 0;
-    return at + size <= mi.addr + mi.size;
+    for (u64 p = at;;) {  // (block by block: a buffer may lie over two that the kernel keeps apart)
+        MemoryInfo mi;
+        u32 pi;
+        if (R_FAILED(svcQueryMemory(&mi, &pi, p)) || (mi.type & 0xFF) == MemType_Unmapped || !(mi.perm & Perm_R)) return 0;
+        if (write && !(mi.perm & Perm_W)) return 0;
+        if (at + size <= mi.addr + mi.size) return 1;
+        if (mi.addr + mi.size <= p) return 0;
+        p = mi.addr + mi.size;
+    }
 }
 static u64 high_bits_found(u64 low36, u64 size, int write, u64 near) {
-    if (mapped_at(low36, size, write)) return low36;
+    // (an address with any of the high bits was written whole, and one that is mapped as it stands is what the SDK meant)
+    if (low36 >> 36 || mapped_at(low36, 1, write)) return low36;
     const u32 first = (u32)(near >> 36) & 7;
     for (u32 t = 0; t < 8; t++) {
         const u32 k = t ? (t <= first ? t - 1 : t) : first;

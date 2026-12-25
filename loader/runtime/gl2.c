@@ -847,7 +847,10 @@ void *nx2_override(const char *name) {
     // not the game's module, and a game ended in that search at its first printed line (log, 2026-11-24). The name is
     // the port's to give.
     if (!strcmp(name, "_ZN2nn4diag6detail21GetProcessNamePointerEPPKcPm")) return process_name;
-    if (!strncmp(name, "_ZN2nn9bluetooth", 16) && strstr(name, "Acquire") && strstr(name, "EventEPNS_2os15SystemEventTypeE")) {
+    static const char ble_end[] = "EventEPNS_2os15SystemEventTypeE";  // (that one argument and no other)
+    const size_t name_len = strlen(name);
+    if (!strncmp(name, "_ZN2nn9bluetooth", 16) && strstr(name, "AcquireBle") && name_len > sizeof ble_end &&
+        !strcmp(name + name_len - (sizeof ble_end - 1), ble_end)) {
         if (!os_create_system_event)
             os_create_system_event = (u32 (*)(void *, u32, int))nx2_symbol("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
         if (os_create_system_event) {

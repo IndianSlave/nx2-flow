@@ -36,7 +36,8 @@ On a Switch 1 the menu is called nxflow, and both programs go in `/switch/nxflow
     log.txt  log.prev.txt  crash.txt the loader's log of the last run, of the one before, and a run that ended badly
     mods/                            files laid over the game's own (the default set)
       exefs/                         (game loader) a mod's code modules, NSO files named as the game's (main, subsdk0..9,
-                                     sdk): in place of the game's, or as one more (subsdk9). Not with mods=off or hooks=off;
+                                     sdk): in place of the game's when it is of the same build, or as one more (subsdk9) when
+                                     a patch of main goes to it. Not with mods=off, hooks=off or exefs=off;
                                      a mod in modsets/ has its own: modsets/<name>/exefs/, used while the mod is on
     modsets/<name>/                  other sets of such files, one folder each
       (a set's) Code/                not the game's files: mods' code, <name>.nxh (nx2-relink's hook files, made for one
@@ -172,7 +173,8 @@ Written by the menu, read by the loader. A key that is absent or empty means the
 | `standin` | through LayeredFS: `off` leaves the stand-in module out: a service the title doesn't allow is refused, as the console does, the saves are swapped with the title's and the game sees the title's DLC | on |
 | `aoc` | through LayeredFS: `off`: the DLC in the game folder's `aoc/` isn't given to the game | given |
 | `sdsaves` | through LayeredFS: `off` swaps the slot's saves with the title's while the game runs, as before; on, the game reads and writes them straight on the card | on |
-| `hooks` | `off`: the mod set's code (`Code/*.nxh`, below) is not loaded; its files still are | on |
+| `hooks` | `off`: the mod set's code (`Code/*.nxh`, below, and the modules of its `exefs/`) is not loaded; its files still are | on |
+| `exefs` | a mod's modules (`exefs/`, game loader): `off`: none is loaded; `on`: every one is, also one of another build of the game or that nothing in `main` goes to. By hand: the menu has no row for it | those that can work with the game |
 | `save` | the slot of saved data to use: the name of a folder under `saves/` | `save/` (the slot "default") |
 | `memory` | MB the game is told of (2048 to 8992). **Advanced** | decided by the loader |
 | `compat_memory` | MB (256 to 4094) kept for the Switch 2's own code for Switch games, its graphics most of all (a Switch game's NSP, game loader). Less leaves more to the game; too little may break its graphics or end it, even long after the start. Up to 3072 it is never more than fits beside the game's memory. Read at the start only | as much as fits, up to 3072 |

@@ -2667,17 +2667,16 @@ static u64 hdr_watched(u64 layer, u64 encoding, u64 c, u64 d) {
 // unchanged, and such a game stays at 60 at most, as it always did.
 // The pace itself stays pace_wait's. Whether the game then runs at the right speed is the game's: see the wiki, Using the menu,
 // "Over 60 fps: games that run too fast".
-static void (*real_swap_interval)(void *, int);
-static void (*ext_swap_interval)(void *, int, int);
-static void swap_interval_watched(void *layer, int interval) {
+static u64 (*real_swap_interval)(void *, int);  // (what they give back, a result, is handed on)
+static u64 (*ext_swap_interval)(void *, int, int);
+static u64 swap_interval_watched(void *layer, int interval) {
     static int said;
     const int limit = limit_now(), hz = pace_hz_wanted(limit, nx2_compat ? nx2_refresh : 0);
     const int wanted = ext_swap_interval && (limit == 1 || limit > 60) && hz > 60, extended = wanted && nx2_over60;
     if (said < 4) said++, nx2_log("[vsync] the game's present interval: %d%s\n", (s64)interval,
                                    extended ? "; the extended one, a picture each refresh, is asked for instead"
                                    : wanted ? "; over 60 fps is off (game.cfg over60=on, Over 60 fps), so it stays at 60 at most" : "");
-    if (extended) ext_swap_interval(layer, 1, hz);
-    else real_swap_interval(layer, interval);
+    return extended ? ext_swap_interval(layer, 1, hz) : real_swap_interval(layer, interval);
 }
 
 // (gl2.c asks, for a game whose graphics are its own SDK's)

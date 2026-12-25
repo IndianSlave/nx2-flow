@@ -34,6 +34,7 @@
 #include "nup_title.h"
 #include "keep.h"
 #include "pace.h"
+#include "xmod.h"      // (a mod's static hooks: the ways out of main's code)
 void nx2_log(const char *fmt, ...);
 void nx2_log_flush(void);
 s64 nx2_zbic_to_zstd(const u8 *data, u64 size, u8 *out, u64 room);  // zbic.c
@@ -501,8 +502,8 @@ static void ips_log_cb(const char *rel_path, Nx2IpsStatus status, const Nx2IpsRe
 }
 
 static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, const char *patches_dir);
-// One module, from its file in the NUP: its image in memory (the bss not there), and the row of each table a port has for it.
-static int module_load(unsigned k, const char *name, u64 file, const char *patches_dir) {
+// A module's file in the NUP, read whole; NULL: it can't be read, or isn't one.
+static u8 *module_bytes(const char *name, u64 file) {
     const NupFile f = nup_file(file);
     u8 *nso = nx2_big_alloc(f.size, 0);
     int read = -1;
@@ -520,9 +521,14 @@ static int module_load(unsigned k, const char *name, u64 file, const char *patch
     if (read || f.size < 0x100 || memcmp(nso, "NSO0", 4)) {
         nx2_log("[game] %s: not a module's file (%u KB)\n", name, f.size >> 10);
         nx2_big_free(nso);
-        return -1;
+        return NULL;
     }
-    return module_load_nso(k, name, nso, f.size, patches_dir);
+    return nso;
+}
+// One module, from its file in the NUP: its image in memory (the bss not there), and the row of each table a port has for it.
+static int module_load(unsigned k, const char *name, u64 file, const char *patches_dir) {
+    u8 *nso = module_bytes(name, file);
+    return nso ? module_load_nso(k, name, nso, nup_file(file).size, patches_dir) : -1;
 }
 // One module from a file of the card: an NSO kept as one Zstandard frame (the compat modules).
 static int module_load_card(unsigned k, const char *name, const char *path, const char *patches_dir) {
@@ -559,11 +565,39 @@ static int module_load_raw_card(unsigned k, const char *name, const char *path, 
     const int got = nso && fread(nso, 1, (size_t)sz, in) == (size_t)sz;
     fclose(in);
     if (!got || memcmp(nso, "NSO0", 4)) {
-        nx2_log("[mods] %s: %s isn't a valid NSO0 file (%ld bytes)\n", name, path, (s64)sz);
+        nx2_log("[mods] %s: %s isn't a valid NSO0 file (%d bytes)\n", name, path, (s64)sz);
         nx2_big_free(nso);
         return -1;
     }
     return module_load_nso(k, name, nso, (u64)sz, patches_dir);
+}
+// (a mod's exefs folder is in use, or main is a mod's; and how many of main's branches go past its end, to a mod's own module:
+// its patch's static hooks, xmod.h)
+static int exefs_there, main_by_mod;
+static u32 main_ways_out;
+// Whether a mod's module is one to load, in place of the game's (`file`, its file in the NUP) or as one more (`file` < 0). One that
+// can't work with this game is left out and the log says so: until now such a folder did nothing, and a mod's set of files made
+// for a console may have had one there all along, with a code mod that changes the game as it runs or is for another version.
+// (game.cfg exefs=on: all of them, as they are)
+static int mod_module_fits(const char *name, const char *path, s64 file) {
+    if (file < 0) {
+        if (main_by_mod || main_ways_out) return 1;
+        nx2_log("[mods] %s not loaded, %s: nothing in main goes to it. Its .ips patch isn't in exefs_patches, isn't for this version of the "
+                "game, or the mod changes the game's code as it runs, which can't be done here (game.cfg exefs=on loads it all the same)\n",
+                name, path);
+        return 0;
+    }
+    u8 theirs[0x60];
+    FILE *in = fopen(path, "rb");
+    const int got = in && fread(theirs, 1, sizeof theirs, in) == sizeof theirs && !memcmp(theirs, "NSO0", 4);
+    if (in) fclose(in);
+    u8 *own = got ? module_bytes(name, (u64)file) : NULL;
+    const int same = own && !memcmp(own + 0x40, theirs + 0x40, 0x20);
+    nx2_big_free(own);
+    if (!same)
+        nx2_log("[mods] %s not loaded, %s: %s, and the game's own is used (game.cfg exefs=on loads it all the same)\n", name, path,
+                got ? "it is of another build of the game" : "it isn't a module's file");
+    return same;
 }
 // (the bytes of one: the NSO, read whole; freed here)
 // Exclusive accesses given the ordering Nintendo's SDK gives its own (game.cfg exorder; on by default for one title):
@@ -652,6 +686,7 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
     }
     u8 build_id[NX2_IPS_BUILD_ID_SIZE];
     memcpy(build_id, nso + 0x40, sizeof build_id);
+    unsigned patched = 0;
     const u64 bss_size = r32(nso + 0x3C), dynstr_off = r32(nso + 0x90), dynstr_size = r32(nso + 0x94), dynsym_off = r32(nso + 0x98),
               dynsym_size = r32(nso + 0x9C);
     nx2_api_info[k][0] = r32(nso + 0x8C) && mem[1] + r32(nso + 0x88) + r32(nso + 0x8C) <= mem[1] + size[1] ? mem[1] + r32(nso + 0x88) : 0;
@@ -667,7 +702,7 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
             {mem[2], size[2]},
         };
         const IpsLogCtx ctx = {name, bid_hex};
-        nx2_ips_apply_dir(patches_dir, build_id, img, image_size, segs, 3, ips_log_cb, (void *)&ctx);
+        patched = nx2_ips_apply_dir(patches_dir, build_id, img, image_size, segs, 3, ips_log_cb, (void *)&ctx);
     }
     if (nx2_compat && !strcmp(name, "compat1")) {
         const char *how = "game.cfg's compat_memory";
@@ -765,8 +800,11 @@ static int module_load_nso(unsigned k, const char *name, u8 *nso, u64 nso_size, 
         const u32 w = r32(img + a);
         if ((w & 0xFFE0001Fu) == 0xD4000001u) svcs[2 * count] = (u32)a, svcs[2 * count + 1] = w >> 5 & 0xFFFF, count++;
     }
+    if (!strcmp(name, "main")) main_ways_out = patched || main_by_mod ? nx2_ways_past(img, size[0], (end + 0xFFF) & ~0xFFFull) : 0;
+    // (and room for the way to a mod's module of each of its static hooks, whole.c)
+    const u64 ways_room = exefs_there && !strcmp(name, "main") && main_ways_out ? 8 + main_ways_out * 24ull : 0;
     u64 prefix = 0x1000;
-    const u64 need_prefix = (0x80 + count * 24ull + 8 + 0xFFFull) & ~0xFFFull;
+    const u64 need_prefix = (0x80 + count * 24ull + 8 + ways_room + 0xFFFull) & ~0xFFFull;
     if (need_prefix > prefix) {
         const u64 aligned_img = (image_size + 0xFFFull) & ~0xFFFull;
         u8 *tmp = nx2_big_alloc(aligned_img, 0);
@@ -1965,7 +2003,12 @@ int nx2_game_open(const char *path) {
     {  // (game.cfg exorder: on or off; left out, on for one title whose locks need it, and off for the rest: exclusive_order)
         char ex[8];
         setting("exorder", ex, sizeof ex);
-        exorder = !strcmp(ex, "on") ? 1 : !strcmp(ex, "off") ? 0 : title == 0x01007EF00011E000ull;
+#ifdef __SWITCH2__
+        const int needs = title == 0x01007EF00011E000ull;
+#else
+        const int needs = 0;  // (a Switch's own cores never showed it)
+#endif
+        exorder = !strcmp(ex, "on") ? 1 : !strcmp(ex, "off") ? 0 : needs;
         if (exorder) nx2_log("[game] the game's exclusive accesses are given the SDK's ordering (game.cfg exorder%s)\n", ex[0] ? "=on" : ": on for this game");
     }
     if (nx2_compat) {
@@ -1994,17 +2037,20 @@ int nx2_game_open(const char *path) {
     }
     // (a mod's modules, its exefs folder: in the sets the game's files are taken from below (modson's mods one by one, a later one
     // winning; or modset; or mods/), a file there named as one of the game's modules is loaded in its place, and one the game
-    // hasn't, as subsdk9, is loaded too. Not with mods=off or hooks=off)
+    // hasn't, as subsdk9, is loaded too, when it can work with this game: mod_module_fits. Not with mods=off, hooks=off or
+    // exefs=off)
     extern int nx2_mod_modules;  // (loader.c)
     char exefs_sets[NX2_MODS_MAX][256];
-    int exefs_set_count = 0;
+    int exefs_set_count = 0, exefs_all = 0;
     {
-        char m_val[16], h_val[16], ms_val[64], on[1024];
+        char m_val[16], h_val[16], ms_val[64], on[1024], e_val[8];
         setting("mods", m_val, sizeof m_val);
         setting("hooks", h_val, sizeof h_val);
         setting("modset", ms_val, sizeof ms_val);
         setting("modson", on, sizeof on);
-        if (strcmp(m_val, "off") && strcmp(h_val, "off")) {
+        setting("exefs", e_val, sizeof e_val);
+        exefs_all = !strcmp(e_val, "on");
+        if (strcmp(m_val, "off") && strcmp(h_val, "off") && strcmp(e_val, "off")) {
             for (char *next = on, *name = ms_val; name && exefs_set_count < NX2_MODS_MAX;) {
                 if (on[0]) {
                     name = next, next = strchr(name, '|');
@@ -2015,25 +2061,33 @@ int nx2_game_open(const char *path) {
                     len = snprintf(exefs_sets[exefs_set_count], sizeof exefs_sets[0], "sdmc:%s/modsets/%s/exefs", home, name);
                 else if (!on[0]) len = snprintf(exefs_sets[exefs_set_count], sizeof exefs_sets[0], "sdmc:%s/mods/exefs", home);
                 if (len >= (int)sizeof exefs_sets[0]) nx2_log("[mods] %s: the mod's name is too long for its exefs folder to be read\n", name);
-                else if (len > 0) exefs_set_count++;
+                else if (len > 0) {  // (only a mod that has the folder)
+                    struct stat st;
+                    if (!stat(exefs_sets[exefs_set_count], &st) && S_ISDIR(st.st_mode)) exefs_set_count++;
+                }
                 if (!on[0] || !next) break;
             }
         }
     }
+    exefs_there = exefs_set_count > 0;
     for (u32 k = 0; k < sizeof order / sizeof *order; k++) {
+        const s64 file = nup_find(with_code.exefs, order[k]);
         int loaded_from_mod = 0;
         for (int set = exefs_set_count - 1; set >= 0 && !loaded_from_mod; set--) {  // (the last set that has it)
             char mod_path[300];
             struct stat st;
             snprintf(mod_path, sizeof mod_path, "%s/%s", exefs_sets[set], order[k]);
-            if (!stat(mod_path, &st) && S_ISREG(st.st_mode)) {
-                if (nx2_module_count >= MODULES || module_load_raw_card(nx2_module_count, order[k], mod_path, patches_dir[0] ? patches_dir : NULL)) return -1;
-                nx2_log("[mods] loaded ExeFS module %s from %s\n", order[k], mod_path);
-                loaded_from_mod = 1, nx2_mod_modules++;
+            if (stat(mod_path, &st) || !S_ISREG(st.st_mode) || (!exefs_all && !mod_module_fits(order[k], mod_path, file))) continue;
+            if (!k) main_by_mod = 1;
+            if (nx2_module_count >= MODULES || module_load_raw_card(nx2_module_count, order[k], mod_path, patches_dir[0] ? patches_dir : NULL)) {
+                nx2_log("[mods] %s: %s couldn't be loaded: %s\n", order[k], mod_path, file < 0 ? "left out" : "the game's own is used");
+                if (!k) main_by_mod = 0;
+                continue;
             }
+            nx2_log("[mods] loaded ExeFS module %s from %s\n", order[k], mod_path);
+            loaded_from_mod = 1, nx2_mod_modules++;
         }
         if (!loaded_from_mod) {
-            const s64 file = nup_find(with_code.exefs, order[k]);
             if (file < 0) continue;
             if (nx2_module_count >= MODULES || module_load(nx2_module_count, order[k], (u64)file, patches_dir[0] ? patches_dir : NULL)) return -1;
         }
@@ -2050,6 +2104,9 @@ int nx2_game_open(const char *path) {
         nx2_log("[game] the Switch 2's code for Switch games is loaded after main (<folder>/compat)\n");
     }
     if (patches_dir[0]) nx2_patches_look(patches_dir);
+    if (main_ways_out && !nx2_mod_modules)
+        nx2_log("[patch] main: %u of its branches go past its end, where a mod's own module would be, and none is loaded. If a patch is a "
+                "mod's static hooks, its module belongs in modsets/<name>/exefs/, or the game may close as it gets there\n", (u64)main_ways_out);
     nx2_whole = (int)nx2_module_count;
     {  // (the loader service maps eight images for a program, this one's own among them: the modules that needn't be whole are
         // made into one image when the game needs the room; merge.c. game.cfg's "modules": "whole" or "merge", to say which)
