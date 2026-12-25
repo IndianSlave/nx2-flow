@@ -85,6 +85,9 @@ struct UsbSpeed {
     unsigned packet{};
 };
 UsbSpeed UsbMeasured();
+/// The open drive's room: its volume's free and total bytes. Counted once after it is opened, on a thread of its own (a FAT32
+/// drive whose FSInfo has no count has its whole FAT read): `counting` until then. False when no drive is open, or it couldn't be.
+bool UsbSpace(std::uint64_t& free, std::uint64_t& total, bool& counting);
 // The USB read form measured fastest when the drive was opened (4 KiB x 4 until then): for HEN, in nx2.ini.
 void UsbReadForm(unsigned& urb_size, unsigned& urbs);
 // True when a USB drive was put in or taken out since the last call (cheap: checked twice a second on the shelf). The

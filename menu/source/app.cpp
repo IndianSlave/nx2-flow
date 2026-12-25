@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +20,7 @@
 #include <thread>
 
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 
 #include "compat_extract.h"
 #include "covers.h"
@@ -31,6 +33,23 @@ namespace Flow {
 using namespace SwitchFrontend::Ui;
 
 namespace {
+
+/// The SD card's free and total bytes, read again at most every 2 seconds (the settings' corner is drawn each frame).
+bool CardSpace(std::uint64_t& free, std::uint64_t& total) {
+    static std::uint64_t had_free = 0, had_total = 0;
+    static bool ok = false;
+    static std::chrono::steady_clock::time_point read_at{};
+    const auto now = std::chrono::steady_clock::now();
+    if (read_at == std::chrono::steady_clock::time_point{} || now - read_at > std::chrono::seconds(2)) {
+        struct statvfs st {};
+        ok = statvfs(OnCard("/").c_str(), &st) == 0 && st.f_blocks != 0;
+        had_free = static_cast<std::uint64_t>(st.f_bavail) * st.f_frsize;
+        had_total = static_cast<std::uint64_t>(st.f_blocks) * st.f_frsize;
+        read_at = now;
+    }
+    free = had_free, total = had_total;
+    return ok;
+}
 
 constexpr int kRowH = 52;
 constexpr int kRowGap = 8;
@@ -13435,7 +13454,20 @@ void App::DrawSettings(Canvas& c) {
     const bool more = use_usb || use_net;
     const std::string from = source_pc ? "PC" : source_usb ? "USB drive" : "SD card";
     const int chip_w = 76 + font.Measure(from, 18) + (more && Labels() ? 40 : 0), chip_h = 42;
-    const int chip_x = x + w - 28 - chip_w, chip_y = y + (96 - chip_h) / 2;
+    // (and under it the room there is: the SD card's, and a USB drive's while one is open; the chip goes up to leave it room)
+    std::string card_room, usb_room;
+    {
+        std::uint64_t free = 0, total = 0;
+        if (CardSpace(free, total)) {
+            card_room = "SD card: " + HumanSize(free) + " free of " + HumanSize(total);
+        }
+        bool counting = false;
+        if (Platform::UsbSpace(free, total, counting)) {
+            usb_room = counting ? std::string{"USB drive: counting..."} : "USB drive: " + HumanSize(free) + " free of " + HumanSize(total);
+        }
+    }
+    const bool any_room = !card_room.empty() || !usb_room.empty();
+    const int chip_x = x + w - 28 - chip_w, chip_y = any_room ? y + 12 : y + (96 - chip_h) / 2;
     c.FillRoundRect(chip_x, chip_y, chip_w, chip_h, chip_h / 2, kColSurface);
     DrawIcon(c, Icon::Refresh, chip_x + 26.0f, chip_y + chip_h / 2.0f, 22.0f, more ? kColAccent : kColTextDim);
     font.Draw(c, chip_x + 48, CenterBaseline(chip_y, chip_h, 18), from, 18, kColText);
@@ -13446,6 +13478,15 @@ void App::DrawSettings(Canvas& c) {
     }
     const std::string where = "Games from";
     font.Draw(c, chip_x - 14 - font.Measure(where, 15), CenterBaseline(chip_y, chip_h, 15), where, 15, kColTextDim);
+    // (right-aligned under it, the drive's last; each drawn by itself, a line of a language file of its own: lang/README.md)
+    int room_x = x + w - 28;
+    for (const std::string* part : {&usb_room, &card_room}) {
+        if (!part->empty()) {
+            room_x -= font.Measure(*part, 14);
+            font.Draw(c, room_x, y + 82, *part, 14, kColTextDim);
+            room_x -= 24;
+        }
+    }
 
     // The categories, on the left: the one shown marked, ringed while the focus is on them
     const std::vector<int> cats = SettingsCats();

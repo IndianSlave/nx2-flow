@@ -71,6 +71,10 @@ int usbms_mount(void);
 void usbms_close(void);
 
 const UsbmsInfo* usbms_info(void);
+/* The mounted volume's free and total bytes. Zero, or -1 (none mounted, or
+ * not read). Its FAT is read whole when FAT32's FSInfo has no count: some
+ * seconds on a large drive (every other call waits for it). */
+int usbms_space(u64* free_bytes, u64* total_bytes);
 /* The last failure, as text ("" when none). */
 const char* usbms_error(void);
 
