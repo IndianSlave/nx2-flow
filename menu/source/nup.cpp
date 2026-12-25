@@ -287,7 +287,7 @@ int OtherEntry(const std::string& dir, const std::string& name, std::vector<Part
         return 0;
     }
     const std::string stem = as.stem;
-    if (!EndsWithNoCase(stem, ".nsp") && !EndsWithNoCase(stem, ".xci")) {
+    if (!EndsWithNoCase(stem, ".nsp") && !EndsWithNoCase(stem, ".xci") && !EndsWithNoCase(stem, ".nsz") && !EndsWithNoCase(stem, ".xcz")) {
         return 0;
     }
     char path[NUP_PARTS_PATH];

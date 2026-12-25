@@ -260,7 +260,7 @@ void FindGames(const std::string& folder, int deeper, bool nameless_asked, std::
     const std::string here = folder == "/" ? std::string{} : folder;
     if (others) {
         for (const std::string& file : files) {
-            if (EndsWith(file, ".nsp") || EndsWith(file, ".xci")) {
+            if (EndsWith(file, ".nsp") || EndsWith(file, ".xci") || EndsWith(file, ".nsz") || EndsWith(file, ".xcz")) {
                 others->push_back({here + "/" + file, false, {}});
                 continue;
             }
@@ -597,6 +597,16 @@ void NspHead(Game& game, const std::vector<unsigned char>& head, std::size_t par
         game.id = Hex16(game.title_id);
     }
     game.kind = 1; // (an NSP is a Switch game's: it runs in the compatibility mode)
+    {  // (an NSZ or XCZ: its NCAs packed by the nsz tool, which only unpacking reads: extract.cpp's NczReader)
+        std::string low = game.file;
+        for (char& ch : low) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        game.packed = low.find(".nsz") != std::string::npos || low.find(".xcz") != std::string::npos;
+        if (game.packed) {
+            game.note = game.card_dump ? "Compressed game card dump (.xcz)" : "Compressed (.nsz)";
+        }
+    }
     // (of parts, "Game [id].nsp.001": the ending of the part first)
     game.title = PlainName(parts > 1 ? game.file.substr(0, game.file.rfind('.')) : game.file);
     if (parts > 1) {

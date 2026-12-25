@@ -1877,9 +1877,163 @@ struct Section {
     u64 rel_off{}, rel_size{}, sub_off{}, sub_size{};
 };
 
+// An NCZ: an NCA as the nsz tool packs it (an NSZ's, an XCZ's), read as the NCA it was. Its first 0x4000 bytes are the NCA's
+// (the header, encrypted as it was); then "NCZSECTN" and its sections (where each is, and the key and counter it was
+// encrypted with), then the rest of the NCA from 0x4000 decrypted and compressed with Zstandard: as one stream, or in blocks of
+// a size of their own ("NCZBLOCK": each block alone, or stored as it is where it didn't shrink), which can be read where asked.
+// What is read from 0x4000 on is the NCA's plain data: the sections need no decrypting.
+class NczReader {
+public:
+    NczReader(File& f, u64 base, u64 size) : f{f}, base{base}, size{size} {}
+    ~NczReader() {
+        if (stream) {
+            ZSTD_freeDStream(stream);
+        }
+    }
+    static bool IsNcz(File& f, u64 base) {
+        u8 magic[8];
+        return f.ReadAt(base + 0x4000, magic, 8) && std::memcmp(magic, "NCZSECTN", 8) == 0;
+    }
+    bool Open() {
+        u8 head[16];
+        if (!f.ReadAt(base + 0x4000, head, 16) || std::memcmp(head, "NCZSECTN", 8) != 0) {
+            return why = "not an NCZ", false;
+        }
+        const u64 n = Rd64(head + 8);
+        if (n == 0 || n > 64) {
+            return why = "an NCZ of an unexpected number of sections", false;
+        }
+        std::vector<u8> table(static_cast<std::size_t>(n * 0x40));
+        if (!f.ReadAt(base + 0x4010, table.data(), table.size())) {
+            return why = "an NCZ's sections can't be read", false;
+        }
+        for (u64 k = 0; k < n; ++k) {
+            plain_end = std::max(plain_end, Rd64(&table[k * 0x40]) + Rd64(&table[k * 0x40 + 8]));  // (offset + size, in the NCA)
+        }
+        data = 0x4010 + n * 0x40;
+        u8 block_head[24];
+        if (f.ReadAt(base + data, block_head, sizeof block_head) && std::memcmp(block_head, "NCZBLOCK", 8) == 0) {
+            const u32 exponent = block_head[11], count = Rd32(block_head + 12);
+            if (exponent < 14 || exponent > 32 || count == 0 || count > (1u << 24)) {
+                return why = "an NCZ's block table isn't of the expected shape", false;
+            }
+            block_size = 1ull << exponent;
+            plain_end = std::max(plain_end, 0x4000 + Rd64(block_head + 16));
+            std::vector<u8> sizes(static_cast<std::size_t>(count) * 4);
+            if (!f.ReadAt(base + data + 24, sizes.data(), sizes.size())) {
+                return why = "an NCZ's block table can't be read", false;
+            }
+            u64 at = data + 24 + sizes.size();
+            for (u32 k = 0; k < count; ++k) {
+                const u32 packed = Rd32(&sizes[k * 4]);
+                blocks.push_back({at, packed});
+                at += packed;
+            }
+        } else {
+            stream = ZSTD_createDStream();
+            if (!stream) {
+                return why = "no memory for an NCZ's stream", false;
+            }
+        }
+        return true;
+    }
+    /// n bytes at pos of the NCA (pos at 0x4000 or after), as its plain data.
+    bool Read(u64 pos, u8* to, std::size_t n) {
+        while (n) {
+            if (pos < 0x4000) {
+                return false;  // (the header is read as it is, by the NCA)
+            }
+            if (pos >= window_at && pos < window_at + window.size()) {
+                const std::size_t take = static_cast<std::size_t>(std::min<u64>(n, window_at + window.size() - pos));
+                std::memcpy(to, window.data() + (pos - window_at), take);
+                to += take, pos += take, n -= take;
+                continue;
+            }
+            if (!(blocks.empty() ? StreamTo(pos) : BlockOf(pos))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    std::string why;
+
+private:
+    // Block mode: the block that holds pos, in the window.
+    bool BlockOf(u64 pos) {
+        const u64 k = (pos - 0x4000) / block_size;
+        if (k >= blocks.size()) {
+            return why = "a read past an NCZ's end", false;
+        }
+        const u64 plain = std::min<u64>(block_size, plain_end - 0x4000 - k * block_size);
+        std::vector<u8> packed(blocks[k].second);
+        if (!f.ReadAt(base + blocks[k].first, packed.data(), packed.size())) {
+            return why = "an NCZ's block can't be read", false;
+        }
+        window.resize(static_cast<std::size_t>(plain));
+        if (packed.size() >= plain) {
+            std::memcpy(window.data(), packed.data(), window.size());  // (stored as it is)
+        } else if (ZSTD_decompress(window.data(), window.size(), packed.data(), packed.size()) != window.size()) {
+            return why = "an NCZ's block is damaged", false;
+        }
+        window_at = 0x4000 + k * block_size;
+        return true;
+    }
+    // Stream mode: read forward to pos (from the start again when pos is behind), a window of 4 MB at a time.
+    bool StreamTo(u64 pos) {
+        if (pos < stream_pos || !started) {
+            ZSTD_initDStream(stream);
+            stream_pos = 0x4000, in_at = data, in_buf.clear(), in_used = 0, started = true;
+        }
+        window.resize(4u << 20);
+        while (true) {
+            ZSTD_outBuffer out{window.data(), window.size(), 0};
+            while (out.pos < out.size) {
+                if (in_used == in_buf.size()) {
+                    const u64 left = size > in_at ? size - in_at : 0;
+                    in_buf.resize(static_cast<std::size_t>(std::min<u64>(left, 1u << 20)));
+                    if (in_buf.empty() || !f.ReadAt(base + in_at, in_buf.data(), in_buf.size())) {
+                        break;
+                    }
+                    in_at += in_buf.size(), in_used = 0;
+                }
+                ZSTD_inBuffer in{in_buf.data(), in_buf.size(), in_used};
+                const std::size_t rc = ZSTD_decompressStream(stream, &out, &in);
+                in_used = in.pos;
+                if (ZSTD_isError(rc)) {
+                    return why = "an NCZ's stream is damaged", false;
+                }
+                if (rc == 0 && in_used == in_buf.size() && in_at >= size) {
+                    break;
+                }
+            }
+            if (!out.pos) {
+                return why = "a read past an NCZ's end", false;
+            }
+            window.resize(out.pos);
+            window_at = stream_pos, stream_pos += out.pos;
+            if (pos < stream_pos) {
+                return true;
+            }
+            window.resize(4u << 20);
+        }
+    }
+
+    File& f;
+    u64 base, size;
+    u64 data{}, plain_end{0x4000}, block_size{};
+    std::vector<std::pair<u64, u32>> blocks;  // (where each block is in the file, and its packed size)
+    std::vector<u8> window;                   // (plain data at window_at)
+    u64 window_at{~0ull};
+    ZSTD_DStream* stream{};
+    bool started{};
+    u64 stream_pos{0x4000}, in_at{}, in_used{};
+    std::vector<u8> in_buf;
+};
+
 class Nca {
 public:
     Nca(File& f, u64 base, u64 size) : f{f}, base{base}, size{size} {}
+    std::unique_ptr<NczReader> ncz;  // (an NCZ's: its data read through it)
 
     /// The header read with the keys. False, with `why`, when it can't be.
     bool Open(const Keys& keys, const std::map<std::string, std::vector<u8>>& title_keys) {
@@ -1984,6 +2138,9 @@ public:
 
     /// n bytes at pos in the section, decrypted with AES-CTR (upper: the counter's upper half; the section's own if null).
     bool Raw(const Section& s, u64 pos, u8* to, std::size_t n, const u8* upper = nullptr) {
+        if (ncz) {
+            return ncz->Read(pos + s.start, to, n);  // (an NCZ's data is plain: nothing to decrypt, no key needed)
+        }
         if (!has_key) {
             return false;
         }
@@ -2013,7 +2170,7 @@ public:
             return Patched(s, pos, to, n);
         }
         if (s.crypto == 1) {
-            return f.ReadAt(base + s.start + pos, to, n);
+            return ncz ? ncz->Read(s.start + pos, to, n) : f.ReadAt(base + s.start + pos, to, n);
         }
         if (s.crypto == 3) {
             return Raw(s, pos, to, n);
@@ -2321,10 +2478,18 @@ bool OpenNsp(const std::string& path, const Keys& keys, Nsp& nsp, std::string& e
         }
     }
     for (const auto& [name, e] : files) {
-        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".nca") != 0) {
+        const bool packed = name.size() > 4 && name.compare(name.size() - 4, 4, ".ncz") == 0;
+        if (name.size() <= 4 || (!packed && name.compare(name.size() - 4, 4, ".nca") != 0)) {
             continue;
         }
         auto nca = std::make_unique<Nca>(nsp.file, e.offset, e.size);
+        if (packed) {
+            nca->ncz = std::make_unique<NczReader>(nsp.file, e.offset, e.size);
+            if (!nca->ncz->Open()) {
+                nsp.why = name + ": " + nca->ncz->why;
+                continue;
+            }
+        }
         if (!nca->Open(keys, title_keys)) {
             nsp.why = nca->why;
             continue;

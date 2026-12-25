@@ -93,6 +93,7 @@ struct Game {
     std::string update;           // Nsp: its update's NSP beside it (a path of the card), when there is one.
     int addons{};                 // Nsp: NSPs of its add-on content beside it (the game loader reads them).
     bool card_dump{};             // Nsp: a game card's dump (XCI), not an NSP.
+    bool packed{};                // Nsp: an NSZ or XCZ (the nsz tool's): unpacked for LayeredFS, never run as it is by the game loader.
     bool loader_folder{};         // Folder: exefs/main and romfs.bin (one file or its parts): the game loader can run it too.
     // Folder: the same game's NUP, NSP or game card's dump, also on the card (listed with it, not by itself): to be deleted
     // when the user says so, or (a NUP) run by the game loader where LayeredFS can't be used.

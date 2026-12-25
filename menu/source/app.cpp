@@ -3183,7 +3183,7 @@ void App::BeginDump(bool layered) {
 // beside it, through the Switch 2's own code for Switch games (/nx2-flow/compat/, the console's keys). A dump only once it is known
 // which game it holds (CardGames, with the keys).
 static bool NspByLoader(const Game& game) {
-    return game.form == Game::Form::Nsp && game.kind == 1 && (!game.card_dump || game.title_id);
+    return game.form == Game::Form::Nsp && game.kind == 1 && !game.packed && (!game.card_dump || game.title_id);
 }
 // An unpacked game (a folder with exefs/main and romfs.bin, not a 32-bit game's): the game loader reads its files where they are.
 static bool FolderByLoader(const Game& game) {
@@ -7033,7 +7033,7 @@ void App::UpdateBackups(const Input& in) {
 
 std::vector<App::Row> App::SettingsRows() {
     std::vector<Row> rows;
-    rows.push_back({"Games folder", games_folder, "SD card folder scanned for games (.nup, .nsp, .xci, and unpacked folders).", false});
+    rows.push_back({"Games folder", games_folder, "SD card folder scanned for games (.nup, .nsp, .xci, .nsz, .xcz, and unpacked folders).", false});
     rows.push_back({"Games from", source_pc ? "PC (network)" : source_usb ? "USB drive" : "SD card",
                     std::string{"Where the games listed are: the card's games folder, or a USB drive or a PC turned on in "
                                 "USB drive and PC (the next row). Y anywhere in the settings goes to the next."} +
