@@ -76,8 +76,181 @@ const ES = {
   'Not on the shelf (no game of this id is listed).': 'No está en la estantería (no hay ningún juego con este id).',
   'Error': 'Error', 'Logged out': 'Sesión cerrada', 'Back': 'Volver',
 };
+
+// The menu's own texts the page is sent in English (a game's settings, how a run ended, the server's errors): the same
+// Spanish as the menu's (menu/lang/es.txt), for a page and a menu that say the same.
+Object.assign(ES, {
+  'A box under each line': 'Una caja bajo cada línea',
+  'A faster CPU all the time, not only while the game loads. The console slows the GPU down for it, so most games LOSE frames. Only for a game held back by the CPU.': 'Una CPU más rápida todo el tiempo, no solo mientras carga el juego. La consola frena la GPU a cambio, así que la mayoría de los juegos PIERDEN fotogramas. Solo para un juego al que limita la CPU.',
+  'a fault': 'un fallo',
+  'a jump to a place with no code (instruction abort)': 'un salto a un sitio sin código (instruction abort)',
+  'a misaligned access': 'un acceso desalineado',
+  'a patch is a .ips, .ips32 or .pchtxt file, in a folder of a plain name': 'un parche es un archivo .ips, .ips32 o .pchtxt, en una carpeta de nombre sencillo',
+  'a setting\'s name or value can\'t be written:': 'el nombre o el valor de un ajuste no se puede escribir:',
+  'A Switch game is made for three cores. Six: its main thread keeps a core to itself and its other threads also run on the Switch 2\'s cores 3 to 5. The overlay switches it too (More CPU cores). If the game doesn\'t start, or crashes, with Six, set it back to Three.': 'Un juego de Switch está hecho para tres núcleos. Seis: su hilo principal tiene un núcleo para él solo y sus otros hilos se ejecutan también en los núcleos 3 a 5 de la Switch 2. El overlay también lo cambia (Más núcleos de CPU). Si el juego no arranca, o se cierra, con Seis, vuelve a ponerlo en Tres.',
+  'a system call the kernel didn\'t allow': 'una llamada al sistema que el núcleo no permitió',
+  'Add-on content (DLC)': 'Contenido descargable (DLC)',
+  'Advanced: memory the game loader keeps for itself. Empty: automatic.': 'Avanzado: la memoria que el cargador de juegos guarda para sí. Vacío: automática.',
+  'Advanced: the memory the game is told it has. Empty: automatic.': 'Avanzado: la memoria que se le dice al juego que tiene. Vacío: automática.',
+  'Always': 'Siempre',
+  'AMD\'s FSR 1 on the finished picture: a game that shows 720p is made 1080p and sharpened, one at 1080p is sharpened only. It costs some GPU. The overlay switches it too; the last choice gives the game the 16 MB it keeps ready.': 'FSR 1 de AMD sobre la imagen terminada: un juego que muestra 720p pasa a 1080p y se enfoca; uno a 1080p solo se enfoca. Consume algo de GPU. El overlay también lo cambia; la última opción da al juego los 16 MB que deja reservados.',
+  'an instruction the processor doesn\'t know': 'una instrucción que el procesador no conoce',
+  'Automatic': 'Automática',
+  'bad path': 'ruta no válida',
+  'bad request': 'petición no válida',
+  'Changes only the picture the game makes (its size and detail), as it would in that mode. It doesn\'t change the console\'s speeds: that is Docked speeds in handheld. Docked while in handheld: a larger picture at the handheld speeds. Some games show fewer frames.': 'Cambia solo la imagen que hace el juego (su tamaño y detalle), como lo haría en ese modo. No cambia las velocidades de la consola: eso es Velocidad de sobremesa en portátil. Sobremesa en modo portátil: una imagen más grande con las velocidades de portátil. Algunos juegos muestran menos fotogramas.',
+  'Chinese (Simplified)': 'Chino (simplificado)',
+  'Chinese (Traditional)': 'Chino (tradicional)',
+  'Compact': 'Compacto',
+  'Compat memory': 'Memoria de compat',
+  'Console mode': 'Modo de la consola',
+  'Console\'s': 'El de la consola',
+  'could not make': 'no se pudo crear',
+  'could not rename': 'no se pudo renombrar',
+  'could not write': 'no se pudo escribir',
+  'Covers': 'Carátulas',
+  'CPU boost': 'Impulso de CPU',
+  'CPU cores': 'Núcleos de CPU',
+  'Default': 'Predeterminado',
+  'Docked': 'Sobremesa',
+  'Docked speeds in handheld': 'Velocidad de sobremesa en portátil',
+  'Dutch': 'Neerlandés',
+  'English (UK)': 'Inglés (Reino Unido)',
+  'English (US)': 'Inglés (EE. UU.)',
+  'folder': 'carpeta',
+  'Force frame rate (EXPERIMENTAL)': 'Forzar fotogramas (EXPERIMENTAL)',
+  'Frame rate limit': 'Límite de fotogramas',
+  'Frame rate only': 'Solo fotogramas',
+  'Frame rate panel': 'Panel de fotogramas',
+  'French': 'Francés',
+  'French (Canada)': 'Francés (Canadá)',
+  'Full': 'Completo',
+  'Game language': 'Idioma del juego',
+  'game loader': 'el cargador de juegos',
+  'Game\'s own': 'El del juego',
+  'German': 'Alemán',
+  'Given': 'Se le da',
+  'Given to the game, or left out)NX2WEB"
+R"NX2WEB(.': 'Se le da al juego, o se deja fuera.',
+  'GPU frame time': 'Tiempo de fotograma de la GPU',
+  'Graphs': 'Gráficas',
+  'Handheld': 'Portátil',
+  'Handheld or docked, besides the frame rate.': 'Portátil o sobremesa, además de los fotogramas.',
+  'Hidden': 'Oculto',
+  'Hidden: the panel stays off until the overlay\'s menu turns it on; what it shows is kept. The overlay\'s Performance panel row is this one.': 'Oculto: el panel queda apagado hasta que el menú del overlay lo enciende; lo que muestra se conserva. La fila Panel de rendimiento del overlay es esta.',
+  'How much the panel shows, and how.': 'Cuánto muestra el panel, y cómo.',
+  'How often the screen refreshes: it isn\'t the game\'s fps. Automatic: 120 Hz with a limit of 40 or 120 fps, else as the console has it. A screen that can\'t do 120 Hz stays at 60. Experimental.': 'Cada cuánto se refresca la pantalla: no son los fps del juego. Automática: 120 Hz con un límite de 40 o 120 fps; si no, como la tenga la consola. Una pantalla que no admita 120 Hz se queda en 60. Experimental.',
+  'How see-through the panel is.': 'Lo transparente que es el panel.',
+  'In handheld on a charger, the speeds the console uses docked: a faster GPU. It does nothing docked or on the battery, and it isn\'t Nintendo\'s Handheld Mode Boost. More heat, and the charger may not keep the battery up.': 'En portátil con el cargador puesto, las velocidades que usa la consola en sobremesa: una GPU más rápida. No hace nada en sobremesa ni con batería, y no es el Handheld Mode Boost de Nintendo. Más calor, y el cargador puede no mantener la batería.',
+  'Italian': 'Italiano',
+  'Japanese': 'Japonés',
+  'Korean': 'Coreano',
+  'Launch screen': 'Pantalla de inicio',
+  'LayeredFS': 'LayeredFS',
+  'Left out': 'Fuera',
+  'Library': 'Biblioteca',
+  'Loader reserve (MB)': 'Reserva del cargador (MB)',
+  'log in first': 'inicia sesión primero',
+  'Measured': 'Medido',
+  'Memory kept for the Switch 2\'s Switch graphics code. Less gives the game more, for heavy texture mods; it adds no frames. Too little may break the graphics or CRASH the game, even hours into it: save often.': 'Memoria reservada para el código gráfico de la Switch 2 para juegos de Switch. Menos deja más al juego, para mods de texturas pesados; no añade fotogramas. Demasiado poca puede estropear los gráficos o CERRAR el juego, incluso tras horas jugando: guarda a menudo.',
+  'memory read or written where there is none (data abort)': 'memoria leída o escrita donde no la hay (data abort)',
+  'no such call': 'no existe esa llamada',
+  'no such folder': 'no existe esa carpeta',
+  'no such game': 'no existe ese juego',
+  'no such patch folder': 'no existe esa carpeta de parches',
+  'not all of it could be deleted': 'no se pudo borrar todo',
+  'not found': 'no encontrado',
+  'Not measured': 'Sin medir',
+  'Not measured: the GPU\'s time for each frame isn\'t timed (the panel shows no GPU time).': 'Sin medir: no se cronometra el tiempo de la GPU en cada fotograma (el panel no muestra tiempo de GPU).',
+  'Off': 'No',
+  'Off, no memory kept': 'No, sin memoria reservada',
+  'On': 'Sí',
+  'On a charger': 'Con el cargador puesto',
+  'On, sharper': 'Sí, más nítido',
+  'One box': 'Una caja',
+  'One box under the whole panel, or a box under each of its lines.': 'Una caja bajo todo el panel, o una caja bajo cada una de sus líneas.',
+  'only a local network\'s computers are answered': 'solo se responde a los ordenadores de la red local',
+  'Panel background': 'Fondo del panel',
+  'Panel on the screen': 'Panel en pantalla',
+  'Panel opacity': 'Opacidad del panel',
+  'Panel shows console mode': 'El panel muestra el modo de la consola',
+  'Panel shows CPU': 'El panel muestra la CPU',
+  'Panel shows GPU': 'El panel muestra la GPU',
+  'Panel shows memory': 'El panel muestra la memoria',
+  'Panel shows resolution': 'El panel muestra la resolución',
+  'Past the game\'s own limit, for a game that waits for the screen. Over 60 fps only a 120 Hz screen shows them. COMPLETELY EXPERIMENTAL: a game that counts its time in frames runs much too fast, and some can\'t be forced at all.': 'Por encima del límite del propio juego, para un juego que espera a la pantalla. Por encima de 60 fps solo una pantalla de 120 Hz los muestra. COMPLETELY EXPERIMENTAL: a game that counts its time in frames runs much too fast, and some can\'t be forced at all.',
+  'Performance': 'Rendimiento',
+  'Portuguese': 'Portugués',
+  'Portuguese (Brazil)': 'Portugués (Brasil)',
+  'Reported RAM (MB)': 'RAM indicada (MB)',
+  'Russian': 'Ruso',
+  'Saved data': 'Datos guardados',
+  'Screen refresh rate': 'Frecuencia de la pantalla',
+  'Shown': 'Visible',
+  'Shows the panel with the frame rate at the top left from the start.': 'Muestra desde el principio el panel con los fotogramas arriba a la izquierda.',
+  'Six (wide)': 'Seis (amplio)',
+  'Skipped': 'Omitida',
+  'Solid': 'Opaco',
+  'Spanish': 'Español',
+  'Spanish (Latin America)': 'Español (Latinoamérica)',
+  'Start': 'Inicio',
+  'System': 'Sistema',
+  'the card has': 'la tarjeta tiene',
+  'the console closed the program for a fault': 'la consola cerró el programa por un fallo',
+  'the console\'s keys are never sent from the card': 'las claves de la consola nunca se envían desde la tarjeta',
+  'The CPU\'s load, besides the frame rate.': 'La carga de la CPU, además de los fotogramas.',
+  'the game asked the console to switch to another program inside a multi-program title (nn::oe::ExecuteProgram, e.g. an arcade minigame or sub-mode). The loader does not support multi-program switching yet; the request was kept from the system so the title this was started over is not marked corrupted': 'el juego pidió a la consola pasar a otro programa dentro de un título con varios (nn::oe::ExecuteProgram, p. ej. un minijuego arcade o un submodo). El cargador aún no admite cambiar de programa; la petición no se pasó al sistema para que el título sobre el que se inició no quede marcado como dañado',
+  'the game called a function that none of its modules has (the log\'s last "[load]" line names it)': 'el juego llamó a una función que no tiene ninguno de sus módulos (la última línea "[load]" del log la nombra)',
+  'the game called a function that none of its modules has (the log\'s lines "no module defines" name what was missing)': 'el juego llamó a una función que no tiene ninguno de sus módulos (las líneas "no module defines" del log dicen qué faltaba)',
+  'The game loader\'s overlay: as the game\'s kind says, on or off.': 'El overlay del cargador de juegos: según el tipo de juego, activado o desactivado.',
+  'The game\'s mods and patches, used or not.': 'Los mods y parches del juego, usados o no.',
+  'the game\'s modules could not be put in memory (the log\'s lines that begin "[load]" say which and why)': 'no se pudieron cargar en memoria los módulos del juego (las líneas del log que empiezan por "[load]" dicen cuáles y por qué)',
+  'the game\'s NUP file could not be read, or holds a game this loader can\'t run (the log\'s lines that begin "[game]" say which and why)': 'no se pudo leer el archivo NUP del juego, o tiene un juego que este cargador no puede ejecutar (las líneas del log que empiezan por "[game]" dicen cuál y por qué)',
+  'The game\'s resolution, besides the frame rate.': 'La resolución del juego, además de los fotogramas.',
+  'the game\'s SDK ended the program itself (an abort: the lines before "Break" at the log\'s end say what it had just asked for)': 'el SDK del juego terminó el programa por su cuenta (un abort: las líneas antes de "Break", al final del log, dicen qué acababa de pedir)',
+  'the game\'s SDK ended the program itself (an abort: the lines before "Break" at the log\'s end say what it had just asked for). The console still had memory the game wasn\'t told of: if the game ended for lack of memory, a larger figure may let it run (Advanced options, memory: 8992)': 'el SDK del juego terminó el programa por su cuenta (un abort: las líneas antes de "Break", al final del log, d)NX2WEB"
+R"NX2WEB(icen qué acababa de pedir). A la consola aún le quedaba memoria de la que no se le dijo al juego: si terminó por falta de memoria, una cifra mayor puede dejarlo funcionar (Opciones avanzadas, memoria: 8992)',
+  'the game\'s SDK ended the program: it read the game\'s files and found them damaged (a file system result of the "data is corrupted" kind). Install the port again, the game\'s files with it, and see that the card has room for them': 'el SDK del juego terminó el programa: leyó los archivos del juego y los encontró dañados (un resultado del sistema de archivos del tipo "data is corrupted"). Vuelve a instalar el port, con los archivos del juego, y comprueba que la tarjeta tiene sitio para ellos',
+  'The GPU\'s load, besides the frame rate.': 'La carga de la GPU, además de los fotogramas.',
+  'The language the game is told the console is in.': 'El idioma en el que se le dice al juego que está la consola.',
+  'the last run left no word (closed from the HOME menu, or a fault): its crash.txt is written as it next starts': 'la última partida no dejó aviso (cerrada desde el menú HOME, o un fallo): su crash.txt se escribe la próxima vez que arranque',
+  'The memory the game has used, of all it can use, besides the frame rate.': 'La memoria que ha usado el juego, de toda la que puede usar, además de los fotogramas.',
+  'The most frames a second, in place of the game\'s own limit. A game with a limit of its own besides, or too heavy for the console, stays below. Experimental. Many games count their time in frames: they run too fast or too slow, or misbehave. Set it back if this one does.': 'Los fotogramas por segundo como máximo, en lugar del límite del propio juego. Un juego que además tenga su propio límite, o que sea demasiado pesado para la consola, se queda por debajo. Experimental. Muchos juegos cuentan el tiempo en fotogramas: van demasiado rápido o demasiado lento, o fallan. Vuelve a ponerlo como estaba si a este le pasa.',
+  'the piece was cut short (the network, or the card is full)': 'el trozo llegó cortado (la red, o la tarjeta está llena)',
+  'the program ended itself (a break)': 'el programa terminó por su cuenta (un break)',
+  'the run ended with no word to the program, and the console\'s records couldn\'t be asked: it was closed from the HOME menu, or the console was turned off, or it ended in a fault': 'la partida terminó sin avisar al programa, y no se pudieron consultar los registros de la consola: se cerró desde el menú HOME, se apagó la consola o terminó en un fallo',
+  'The screen\'s variable refresh while the game runs. Some screens flicker with it when the frame rate jumps: set it to Off then.': 'La frecuencia variable de la pantalla mientras se ejecuta el juego. Algunas pantallas parpadean con ella cuando los fotogramas saltan: entonces ponlo en No.',
+  'The size the game\'s 3D is drawn at; the picture the TV gets keeps its size. More: sharper and slower. Less: faster. The overlay\'s Experimental page changes it while playing. COMPLETELY EXPERIMENTAL: it may CRASH the game or break its picture. A Switch 2 game gives its own memory for it: above 720p it may not work. Set it back to Game\'s own if anything goes wrong.': 'El tamaño al que se dibuja el 3D del juego; la imagen que recibe la tele mantiene su tamaño. Más: más nítido y más lento. Menos: más rápido. La página Experimental del overlay lo cambia mientras juegas. COMPLETELY EXPERIMENTAL: it may CRASH the game or break its picture. A Switch 2 game gives its own memory for it: above 720p it may not work. Set it back to Game\'s own if anything goes wrong.',
+  'The style\'s screen and intro when this game is chosen. Skipped: A on it starts it at once.': 'La pantalla e introducción del estilo al elegir este juego. Omitida: A sobre él lo inicia al momento.',
+  'there is a file of that name already: nothing is written over': 'ya hay un archivo con ese nombre: no se sobrescribe nada',
+  'there is something of that name already': 'ya hay algo con ese nombre',
+  'this can\'t be deleted from here': 'esto no se puede borrar desde aquí',
+  'Three (as made)': 'Tres (como se hizo)',
+  'too large for a patch': 'demasiado grande para un parche',
+  'Troubleshooting': 'Solución de problemas',
+  'Unchanged': 'Sin cambios',
+  'Unlocked': 'Sin límite',
+  'Variable refresh (VRR)': 'Frecuencia variable (VRR)',
+  'wrong password': 'contraseña incorrecta',
+});
 let lang = localStorage.getItem('nx2-lang') || ((navigator.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en');
-const t = (s) => (lang === 'es' && ES[s]) || s;
+// (the menu's own texts the page is sent in English: a few made of pieces, each piece put in the language by itself)
+const PATTERNS = [
+  [/^error (\S+): (.+)$/, (m) => 'error ' + m[1] + ': ' + t(m[2])],
+  [/^(could not write|could not make|could not rename|a setting's name or value can't be written:) (.+)$/, (m) => t(m[1]) + ' ' + m[2]],
+  [/^the card has (.+)$/, (m) => t('the card has') + ' ' + m[1]],
+];
+function t(s) {
+  if (lang !== 'es' || s == null || s === '') return s;
+  if (ES[s]) return ES[s];
+  for (const [re, f] of PATTERNS) { const m = re.exec(s); if (m) return f(m); }
+  return s;
+}
+// A help with a warning after its \x02: each part by itself, as the menu draws them.
+function tx(s) {
+  const whole = (s || '').replace(/\x02/g, ' ');
+  return t(whole) !== whole ? t(whole) : (s || '').split('\x02').map(t).join(' ');
+}
 
 // ---------------------------------------------------------------------------------------------- little helpers
 
@@ -137,7 +310,8 @@ function page(...kids) { main().replaceChildren(...kids); }
 
 function showLogin() {
   $('#top').hidden = true;
-  const input = el('input', { type: 'password', autocomplete: 'current-password', placeholder: t('Password'), autofocus: true });
+  const input = el('input', { type: 'password', autocomplete: 'current-password', placeholder: t('Password'), autofoc)NX2WEB"
+R"NX2WEB(us: true });
   const said = el('div', { class: 'bad' });
   const go = async (e) => {
     e.preventDefault();
@@ -161,15 +335,14 @@ async function homePage() {
   const crashes = h.crashes.length
     ? el('table', {}, h.crashes.map((c) => el('tr', { class: 'click', onclick: () => (location.hash = '#game/' + c.id) },
         el('td', {}, el('strong', {}, c.title || c.id), el('div', { class: 'dim' }, c.id)),
-        el('td', {}, el('div', { class: 'bad' }, c.record || c.ended), c.record ? el('div', { class: 'dim' }, c.ended) : null),
+        el('td', {}, el('div', { class: 'bad' }, t(c.record || c.ended)), c.record ? el('div', { class: 'dim' }, t(c.ended)) : null),
         el('td', { class: 'num dim' }, when(c.when)))))
     : el('div', { class: 'dim' }, t('None. Every game ended well.'));
   page(el('h1', {}, t('Home')),
     el('div', { class: 'stats' },
       el('div', { class: 'card stat' }, el('div', { class: 'label' }, t('Menu')), el('div', { class: 'big' }, h.version)),
       el('div', { class: 'card stat' }, el('div', { class: 'label' }, t('SD card') + (h.fs ? ' (' + h.fs.toUpperCase() + ')' : '')),
-        el('div', { class: 'big' }, size(h.free)), el('div', { class: 'dim' }, t('free of') + ' ' + size(h.total)), bar)NX2WEB"
-R"NX2WEB(),
+        el('div', { class: 'big' }, size(h.free)), el('div', { class: 'dim' }, t('free of') + ' ' + size(h.total)), bar),
       el('div', { class: 'card stat' }, el('div', { class: 'label' }, t('Games')), el('div', { class: 'big' }, h.games),
         el('div', { class: 'dim' }, t('Games folder') + ': ' + h.games_folder))),
     el('h2', {}, t('Last runs that ended badly')), el('div', { class: 'card' }, crashes));
@@ -187,7 +360,7 @@ async function gamesPage() {
     const s = search.value.trim().toLowerCase();
     const shown = games.filter((g) => !s || (g.title + ' ' + g.id).toLowerCase().includes(s));
     grid.replaceChildren(...(shown.length ? shown.map((g) => el('a', { class: 'tile', href: '#game/' + g.id },
-      icon(g), el('div', { class: 'name' }, g.title || g.id), el('div', { class: 'sub' }, [g.form, g.version].filter(Boolean).join(' · ')))) :
+      icon(g), el('div', { class: 'name' }, g.title || g.id), el('div', { class: 'sub' }, [t(g.form), g.version].filter(Boolean).join(' · ')))) :
       [el('div', { class: 'dim' }, t('No games.'))]));
   };
   search.addEventListener('input', draw);
@@ -205,7 +378,7 @@ async function gamePage(id, tab = 'settings') {
   const head = el('div', { class: 'row' },
     el('div', { class: 'tile', style: null }, icon(g)),
     el('div', {}, el('h1', {}, g.title || id),
-      el('div', { class: 'dim' }, [id, g.form, g.version && t('version') + ' ' + g.version, g.size && size(g.size), g.starts && t('starts with') + ' ' + g.starts].filter(Boolean).join(' · ')),
+      el('div', { class: 'dim' }, [id, t(g.form), g.version && t('version') + ' ' + g.version, g.size && size(g.size), g.starts && t('starts with') + ' ' + t(g.starts)].filter(Boolean).join(' · ')),
       g.title ? null : el('div', { class: 'warn' }, t('Not on the shelf (no game of this id is listed).')),
       el('div', { class: 'dim' }, t('Folder') + ': ' + info.folder)));
   head.firstChild.style.width = '110px';
@@ -228,19 +401,19 @@ function settingsTab(body, id, info) {
   const list = el('div', { class: 'card' });
   let group = null;
   for (const o of info.options) {
-    if (o.group !== group) { group = o.group; list.append(el('h2', {}, o.group)); }
+    if (o.group !== group) { group = o.group; list.append(el('h2', {}, t(o.group))); }
     const row = el('div', { class: 'setting' });
     let input;
     const value = now.get(o.key) || '';
     if (o.values.length) {
-      input = el('select', {}, o.values.map((v, k) => el('option', { value: v, selected: v === value }, o.shown[k] || v || t('Default'))));
+      input = el('select', {}, o.values.map((v, k) => el('option', { value: v, selected: v === value }, t(o.shown[k]) || v || t('Default'))));
       if (!o.values.includes(value)) input.prepend(el('option', { value, selected: true }, value));
     } else {
       input = el('input', { type: 'text', value, placeholder: t('Default') });
     }
     input.addEventListener('input', () => { wanted.set(o.key, input.value); mark(row, o.key); });
     input.addEventListener('change', () => { wanted.set(o.key, input.value); mark(row, o.key); });
-    row.append(el('div', { class: 'key' }, o.label, el('code', {}, o.key)), input, el('div', { class: 'help' }, o.help.replace(/\x02/g, ' ')));
+    row.append(el('div', { class: 'key' }, t(o.label), el('code', {}, o.key)), input, el('div', { class: 'help' }, tx(o.help)));
     list.append(row);
   }
   // (the keys of game.cfg the menu offers no row for: kept, and changed as text)
@@ -274,13 +447,14 @@ function settingsTab(body, id, info) {
       await api('game/cfg', { id }, { method: 'POST', form });
       toast(t('Saved') + '. ' + t('Changes count from the game\'s next start.'));
       gamePage(id, 'settings');
-    } catch (e) { toast(t('Error') + ': ' + e.message, true); }
+    } catch (e) { toast(t('Error') + ': ' + t(e.message), true); }
   });
   body.replaceChildren(el('div', { class: 'row spread' }, el('div', { class: 'dim' }, t('Changes count from the game\'s next start.')), saveBtn), list, others);
 }
 
 function patchesTab(body, id, info) {
-  const rows = info.patches.length ? el('table', {}, info.patches.map((p) => {
+  const rows = info.patches.length ? el('table', {}, info.patches.map((p) =>)NX2WEB"
+R"NX2WEB( {
     const state = p.on && p.off ? t('Some on') : p.on ? t('On') : t('Off');
     return el('tr', {},
       el('td', {}, el('strong', {}, p.name || '(exefs_patches/)'), p.group ? el('span', { class: 'pill' }, p.group) : null),
@@ -288,7 +462,7 @@ function patchesTab(body, id, info) {
       el('td', { class: 'num' }, el('button', {
         onclick: async () => {
           try { await api('game/patch', { id, folder: p.name, on: p.on ? 0 : 1 }, { method: 'POST' }); gamePage(id, 'patches'); }
-          catch (e) { toast(e.message, true); }
+          catch (e) { toast(t(e.message), true); }
         },
       }, p.on ? t('Off') : t('On'))));
   })) : el('div', { class: 'dim' }, t('No patches yet.'));
@@ -302,7 +476,7 @@ function patchesTab(body, id, info) {
         for (const f of file.files) await api('game/patchfile', { id, folder: name, name: f.name }, { method: 'PUT', body: f });
         toast(t('Saved') + '. ' + t('Changes count from the game\'s next start.'));
         gamePage(id, 'patches');
-      } catch (e) { toast(e.message, true); }
+      } catch (e) { toast(t(e.message), true); }
     },
   }, t('Send'));
   body.replaceChildren(el('div', { class: 'card' }, rows),
@@ -313,9 +487,8 @@ function logsTab(body, id, info) {
   const view = el('pre', { class: 'log', hidden: true });
   const debug = el('button', {
     onclick: async () => {
-      try { await api('game/debug', { id, on: info.deb)NX2WEB"
-R"NX2WEB(ug ? 0 : 1 }, { method: 'POST' }); gamePage(id, 'logs'); }
-      catch (e) { toast(e.message, true); }
+      try { await api('game/debug', { id, on: info.debug ? 0 : 1 }, { method: 'POST' }); gamePage(id, 'logs'); }
+      catch (e) { toast(t(e.message), true); }
     },
   }, info.debug ? t('Off') : t('On'));
   const rows = info.logs.length ? el('table', {}, info.logs.map((l) => el('tr', {},
@@ -380,7 +553,7 @@ function drawQueue() {
     return el('div', { class: 'item' },
       el('div', { class: 'row spread' }, el('strong', {}, j.file.name),
         el('span', { class: j.state === 'Failed' ? 'bad' : j.state === 'Done' ? 'ok' : 'dim' },
-          t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') + (j.why ? ': ' + j.why : '')),
+          t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') + (j.why ? ': ' + t(j.why) : '')),
         j.state === 'Sending' || j.state === 'Waiting' ? el('button', { class: 'ghost', onclick: () => { j.stop = true; if (j.abort) j.abort.abort(); j.state = 'Stopped'; drawQueue(); } }, t('Stop')) : null),
       bar);
   }));
@@ -438,7 +611,8 @@ async function filesPage(path = '/') {
   const crumbs = el('div', { class: 'crumbs' }, el('a', { href: '#files' }, 'sd:/'));
   let at = '';
   for (const part of list.path.split('/').filter(Boolean)) {
-    at += '/' + part;
+    )NX2WEB"
+R"NX2WEB(at += '/' + part;
     crumbs.append(el('a', { href: '#files' + encodeURI(at) }, part), ' / ');
   }
   const upload = el('input', { type: 'file', multiple: true, hidden: true });
@@ -448,7 +622,7 @@ async function filesPage(path = '/') {
       queue.push(job);
       home = home || (await api('home'));
       await sendOne(job);
-      if (job.state !== 'Done') toast(f.name + ': ' + (job.why || t(job.state)), true);
+      if (job.state !== 'Done') toast(f.name + ': ' + t(job.why || job.state), true);
     }
     filesPage(list.path);
   });
@@ -460,18 +634,17 @@ async function filesPage(path = '/') {
       el('button', { class: 'ghost', onclick: async () => {
         const to = prompt(t('New name'), i.name);
         if (!to || to === i.name || /[/\\:]/.test(to)) return;
-        try { await api('rename', { from: join(i.name), to: join(to) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(e.message, true); }
+        try { await api('rename', { from: join(i.name), to: join(to) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(t(e.message), true); }
       } }, t('Rename')), ' ',
       el('button', { class: 'ghost danger', onclick: async () => {
         if (!confirm(i.name + '\n' + t('Delete it? This can\'t be undone.')) || (i.folder && !confirm(t('Sure? It is deleted for good.')))) return;
-        try { await api('delete', { path: join(i.name) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(e.message, true); }
-      })NX2WEB"
-R"NX2WEB( }, t('Delete')))));
+        try { await api('delete', { path: join(i.name) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(t(e.message), true); }
+      } }, t('Delete')))));
   page(el('div', { class: 'row spread' }, el('h1', {}, t('Files')), el('div', { class: 'row' },
       el('button', { onclick: async () => {
         const name = prompt(t('New folder'));
         if (!name || /[/\\:]/.test(name)) return;
-        try { await api('mkdir', { path: join(name) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(e.message, true); }
+        try { await api('mkdir', { path: join(name) }, { method: 'POST' }); filesPage(list.path); } catch (e) { toast(t(e.message), true); }
       } }, t('New folder')),
       el('button', { onclick: () => upload.click() }, t('Upload files')), upload)),
     el('div', { class: 'card' }, crumbs, rows.length ? el('table', {}, el('tr', {}, el('th', {}, t('Name')), el('th', { class: 'num' }, t('Size')), el('th', { class: 'num' }, t('Changed')), el('th')), rows)
@@ -513,7 +686,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (hello.authed) route(); else showLogin();
 });
 )NX2WEB",
-     26522},
+     44486},
     {"/app.css", "text/css; charset=utf-8",
 R"NX2WEB(/* nx2-flow's web manager. No fonts or pictures from outside: the console's network has no internet. */
 :root {
