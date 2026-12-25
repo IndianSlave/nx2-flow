@@ -1543,8 +1543,8 @@ kaiHEN patch: {} = Parche de kaiHEN: {}
 Patch: {} = Parche: {}
 NOT FOR THIS VERSION: none of its files is named for this game's modules, so it changes nothing. = NO ES PARA ESTA VERSIÓN: ninguno de sus archivos lleva el nombre de los módulos de este juego, así que no cambia nada.
 One {} patch at a time: turning this on turns the others off. = Un parche de {} a la vez: activar este desactiva los demás.
-{#} patch file in {} (Off renames them to .ips.off). = {} archivo de parche en {} (No les cambia el nombre a .ips.off).
-{#} patch files in {} (Off renames them to .ips.off). = {} archivos de parche en {} (No les cambia el nombre a .ips.off).
+{#} patch file in {} (Off renames them to .ips.off). = {} archivo de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
+{#} patch files in {} (Off renames them to .ips.off). = {} archivos de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
 kaiHEN applies it to every title it starts that it is made for, not only through nx2-flow. = kaiHEN lo aplica a todo título para el que esté hecho cuando lo inicia, no solo a través de nx2-flow.
 Used by the game loader and, through LayeredFS, by kaiHEN (copied to {}). = Lo usa el cargador de juegos y, mediante LayeredFS, kaiHEN (copiado a {}).
 A types it; nothing: {} = Ⓐ lo escribe; nada: {}
@@ -1831,3 +1831,50 @@ Channels = Canales
 Games = Juegos
 Media = Multimedia
 OK = Aceptar
+
+# A game's note (source/library.cpp), shown under its name: put together from pieces
+{#} update = {} actualización
+{#} updates = {} actualizaciones
+Game card dump (.xci) = Volcado de cartucho (.xci)
+Game card dump (.xci), one of its {#} games = Volcado de cartucho (.xci), uno de sus {} juegos
+NSP + Update = NSP + actualización
+NSP + {#} DLC = NSP + {} DLC
+{} + Update = {} + actualización
+{} + {#} DLC = {} + {} DLC
+({#} parts) = ({} partes)
+{} ({#} parts) = {} ({} partes)
+Unpacked (romfs.bin in parts) = Descomprimido (romfs.bin en partes)
+Prepared (reads its {}) = Preparado (lee su {})
+{} - Duplicate archive ({}) = {} - archivo duplicado ({})
+{}, {#} DLC = {}, {} DLC
+{}, {#} DLCs = {}, {} DLC
+
+# Saved data slots (the slot's name in quotes)
+"{}" created (press A to use) = "{}" creado (pulsa Ⓐ para usarlo)
+"{}" deleted = "{}" borrado
+"{}" duplicated from "{}" (press A to use) = "{}" duplicado de "{}" (pulsa Ⓐ para usarlo)
+Active save slot: "{}" = Hueco de partidas activo: "{}"
+Create slot "{}"? = ¿Crear el hueco "{}"?
+Duplicate "{}" = Duplicar "{}"
+
+# The overlay's buttons, a game's advanced options, the Extraction screen
+A: its buttons. = Ⓐ: sus botones.
+X: take it away. = Ⓧ: quitarla.
+Left and right: how long the buttons are held before the menu opens (at once, or 1 to 10 seconds). = Izquierda y derecha: cuánto tiempo se mantienen los botones antes de que se abra el menú (al momento, o de 1 a 10 segundos).
+These open the overlay in every game started with the game loader; they take effect at the next start. = Abren el overlay en todos los juegos iniciados con el cargador de juegos; se aplican en el siguiente inicio.
+Automatic is right for nearly every game. "Ran short" means the last run exhausted real host RAM. = Automática sirve para casi todos los juegos. "Se quedó corto" significa que la última vez se agotó la RAM real del anfitrión.
+Loader memory reserve reset to Automatic = Reserva de memoria del cargador devuelta a Automática
+Reported RAM reset to Automatic = RAM indicada devuelta a Automática
+{}  -  not unpacked = {}  -  sin descomprimir
+{}  {} parts = {}  {} partes
+Receiving {} = Recibiendo {}
+One resolution patch at a time: turning this on turns the others off. {#} patch file in {} (Off renames them to .ips.off). = Un solo parche de resolución a la vez: activar este desactiva los demás. {} archivo de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
+One resolution patch at a time: turning this on turns the others off. {#} patch files in {} (Off renames them to .ips.off). = Un solo parche de resolución a la vez: activar este desactiva los demás. {} archivos de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
+One frame rate patch at a time: turning this on turns the others off. {#} patch file in {} (Off renames them to .ips.off). = Un solo parche de fotogramas a la vez: activar este desactiva los demás. {} archivo de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
+One frame rate patch at a time: turning this on turns the others off. {#} patch files in {} (Off renames them to .ips.off). = Un solo parche de fotogramas a la vez: activar este desactiva los demás. {} archivos de parche en {} (al desactivarlo se les cambia el nombre a .ips.off).
+
+# Troubleshooting: where the game's things are (a path, then what is there)
+{}   (crash recorded - attach to bug reports) = {}   (cierre registrado: adjúntalo a los informes de fallos)
+{}   (none yet) = {}   (todavía no hay)
+{}   (none) = {}   (ninguno)
+{}   (none yet: make this folder, or modsets/<name>) = {}   (todavía no hay: crea esta carpeta, o modsets/<nombre>)
