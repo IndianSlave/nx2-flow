@@ -49,6 +49,7 @@ constexpr int kSheetCoverNow = 161;   // (its cover: what there is)
 constexpr int kSheetCoverCode = 162;  // (GameTDB's code for it, in covers/ids.txt)
 constexpr int kSheetCoverGet = 163;   // (its cover downloaded, if it has none)
 constexpr int kSheetCoverForce = 164; // (its cover downloaded again)
+constexpr int kSheetDelete = 165;     // (the game's files deleted from the card: DeleteWholeGame)
 // The categories of a game's options, in their order: how it starts first.
 // Performance and Overlay are the game loader's: listed only for a game it starts.
 enum SheetCat { kCatStart, kCatPerf, kCatOverlay, kCatMods, kCatSaves, kCatTrouble, kCatLibrary, kCatCovers, kCatCount };
@@ -320,7 +321,7 @@ constexpr int kSheetGpu = 152;      // (graphics memory, main.npdm's word 0x10: 
 constexpr int kSheetIds[] = {kSheetLog, kSheetModsOn, kSheetMods, kSheetHooks, kSheetSaves, kSheetStart, kSheetDonor, kSheetSelf, kSheetWhole,
                              kSheetAdvanced, kSheetViewLog, kSheetPlace, kSheetGo, kSheetSdSaves, kSheetStandin, kSheetGpu, kSheetLanguage,
                              kSheetDlc, kSheetPerfReset, kSheetOverlay, kSheetCheck, kSheetNoPatches, kSheetName, kSheetCoverNow,
-                             kSheetCoverCode, kSheetCoverGet, kSheetCoverForce};
+                             kSheetCoverCode, kSheetCoverGet, kSheetCoverForce, kSheetDelete};
 constexpr bool SheetIdsApart() {
     for (int a : kSheetIds) {
         int same = 0;
@@ -4351,6 +4352,22 @@ void App::UpdateDups(const Input& in) {
     }
 }
 
+void App::DeleteSelectedGame() {
+    Game* g = Selected();
+    if (!g || !DeleteGameCheck(*g, games_folder).empty()) {
+        return;
+    }
+    const std::string title = g->own_title.empty() ? g->title : g->own_title;
+    const bool ok = DeleteWholeGame(*g);
+    std::remove(OnCard(std::string{kCache} + "/library.txt").c_str());
+    const int was = selected;
+    Rescan();
+    selected = std::clamp(was, 0, std::max(0, static_cast<int>(games.size()) - 1));
+    position = static_cast<float>(selected);
+    mode = Mode::Shelf;
+    Notice(ok ? "Deleted " + title : "Not all of " + title + " could be deleted", !ok);
+}
+
 void App::DeleteMarked() {
     int done = 0, failed = 0;
     for (const Dup& d : dup_list) {
@@ -4835,6 +4852,8 @@ Request App::UpdateAsk(const Input& in) {
             }
         } else if (what == Ask::DeleteMarkedSure) {
             DeleteMarked();
+        } else if (what == Ask::DeleteGameSure) {
+            DeleteSelectedGame();
         } else if (what == Ask::DeleteFileSure && files_cursor >= kFilesTop && files_cursor < kFilesTop + static_cast<int>(files_list.size())) {
             const Game& g = files_list[static_cast<std::size_t>(files_cursor - kFilesTop)].game;
             bool ok = RemoveGame(g);
@@ -4951,6 +4970,13 @@ Request App::UpdateAsk(const Input& in) {
         break;
     case Ask::Dump:
         BeginDump(false);
+        break;
+    case Ask::DeleteGame:
+        // (the second question: yes is X alone, so that two presses of A don't delete)
+        PutQuestion(Ask::DeleteGameSure, "Sure? This can't be undone",
+                    "The game's files are deleted for good: there is no bin to take them back from. Its saves and settings stay.", "",
+                    "No, keep it", true);
+        ask_x = "Yes, delete it";
         break;
     case Ask::DeleteFile:
         PutQuestion(Ask::DeleteFileSure, "Sure? This can't be undone",
@@ -5127,6 +5153,7 @@ Request App::UpdateAsk(const Input& in) {
     case Ask::Told:
     case Ask::BitsSure:
     case Ask::DeleteFileSure:
+    case Ask::DeleteGameSure:
     case Ask::DeleteMarkedSure:
     case Ask::CardOut:
     case Ask::Enlarge:
@@ -5702,6 +5729,16 @@ std::vector<App::Row> App::SheetRows() {
     for (Row& row : NameAndCoverRows(*game)) {
         rows.push_back(std::move(row));
     }
+    {  // (last, apart from the rest: the one row of its options that can't be undone)
+        const std::string why = DeleteGameCheck(*game, games_folder);
+        add(kCatLibrary, kSheetDelete,
+            {"Delete game", why.empty() ? "A" : "Not here",
+             why.empty() ? "Deletes the game's files from the SD card: " +
+                               std::string{game->form == Game::Form::Folder ? "its folder and any archive of it" : "its file, its update and its DLC"} +
+                               ". Its saved data, settings and mods stay in " + folder + ", for when it is put back. Asked twice."
+                         : why,
+             false});
+    }
     return rows;
 }
 
@@ -6092,6 +6129,40 @@ void App::ChangeSheet(int row, int dir, bool press) {
     case kSheetPlace:
         if (press) {
             OpenPlace();
+        }
+        break;
+    case kSheetDelete:
+        if (press) {
+            if (Game* g = Selected()) {
+                if (const std::string why = DeleteGameCheck(*g, games_folder); !why.empty()) {
+                    Notice(why, true);
+                    break;
+                }
+                // (said in whole sentences, each one a line of a language file: lang/README.md)
+                std::string what;
+                if (g->form == Game::Form::Folder) {
+                    std::uint64_t size = 0;
+                    std::size_t archives = 0;
+                    for (const std::vector<Game>* list : {&g->dups, &g->read_from}) {
+                        for (const Game& other : *list) {
+                            size += other.size;
+                            archives += 1 + !other.update.empty() + other.addon_files.size();
+                        }
+                    }
+                    what = "Deletes its folder " + g->path + ".";
+                    if (archives) {
+                        what += " Also " + Count(archives, "archive", "archives") + " of the same game (" + HumanSize(size) + ").";
+                    }
+                } else {
+                    what = "Deletes its file (" + HumanSize(g->size) + ").";
+                    if (const std::size_t more = !g->update.empty() + g->addon_files.size()) {
+                        what += " Also its update and DLC: " + Count(more, "file", "files") + ".";
+                    }
+                }
+                const std::string own = g->own_title.empty() ? g->title : g->own_title;
+                PutQuestion(Ask::DeleteGame, "Delete " + own + "?",
+                            what + " Its saved data, settings and mods stay in " + g->Folder() + ".", "Delete", "Back", true);
+            }
         }
         break;
     case kSheetName:

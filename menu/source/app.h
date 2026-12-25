@@ -136,7 +136,7 @@ private:
                      Enlarge, UseLoaderSaves, DeleteDups, DeleteMarked, DeleteMarkedSure, Bits, BitsSure, Services, Dump, Exit, ProgressOff, LeftGame,
                      DeleteFile, DeleteFileSure, Cut, Join, UsbSpeed, OverlaySure,
                      RestoreBackup, DeleteBackup, RestoreAside, NoCompat, StandInOn, StandInOff, DeleteNro, UngroupFolder,
-                     HostSure, OldSaves, UseLayeredSaves, StuckFix, StuckSure };
+                     HostSure, OldSaves, UseLayeredSaves, StuckFix, StuckSure, DeleteGame, DeleteGameSure };
 
     struct Row {
         std::string label;
@@ -247,6 +247,8 @@ private:
     void UpdateDups(const Input& in);
     void DrawDups(SwitchFrontend::Ui::Canvas& c);
     void DeleteMarked();
+    /// Its options' "Delete game", said yes to twice: the game's files gone (DeleteWholeGame), back to the shelf.
+    void DeleteSelectedGame();
     // The extraction screen (the settings, or a button's "extraction"): the NUP, NSP and game card files on the card, each
     // unpacked, cut in parts or joined, or deleted; and a work of cutting or joining (Mode::Cutting).
     struct FileRow {
