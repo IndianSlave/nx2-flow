@@ -243,7 +243,14 @@ std::string_view Catalog::Translate(std::string_view english) {
     }
     const std::string key{english};
     std::string out;
-    if (!Lookup(english, out)) {
+    // (spaces around a text, as one is put together from pieces (" (2 parts)"): its line is the text without them, as a language
+    // file's lines are read)
+    const std::size_t first = english.find_first_not_of(' '), last = english.find_last_not_of(' ');
+    std::string bare;
+    if (first != std::string_view::npos && (first > 0 || last + 1 < english.size()) &&
+        Lookup(english.substr(first, last - first + 1), bare)) {
+        out = std::string{english.substr(0, first)} + bare + std::string{english.substr(last + 1)};
+    } else if (!Lookup(english, out)) {
         // (not there whole: sentence by sentence. A message is often sentences put together as the case is, some there or
         // not ("..., a Switch 2 game most of all."): each has its own line, and only those it hasn't are missing)
         const std::vector<std::string_view> sentences = Sentences(english);
@@ -275,6 +282,19 @@ void Catalog::Own(std::string_view text) {
     std::lock_guard<std::mutex> hold(lock);
     if (own.find(text) == own.end() && own.size() < kSeenMost) {
         own.emplace(text);
+    }
+}
+
+void Catalog::KeepMissing(const Catalog& earlier) {
+    if (&earlier == this) {
+        return;
+    }
+    std::scoped_lock hold(lock, earlier.lock);
+    for (const std::string& m : earlier.missing) {
+        if (missing.size() >= 4000) {
+            break;
+        }
+        missing.insert(m);
     }
 }
 
@@ -354,6 +374,7 @@ std::string ChoiceName(const std::string& choice) {
 
 void Apply(const std::string& code, std::string_view extra) {
     SetCurrent(nullptr);
+    const bool same = active && active_code == code;
     active_code = code;
     if (code == "en") {
         active.reset();
@@ -369,6 +390,9 @@ void Apply(const std::string& code, std::string_view extra) {
     if (next->Empty()) {
         active.reset();
         return;
+    }
+    if (same) {
+        next->KeepMissing(*active);
     }
     // (the earlier catalog stays alive while a frame may still hold its text: replaced only here, between frames)
     active = std::move(next);

@@ -64,6 +64,9 @@ public:
 
     /// The texts drawn that it has no line for, one per line ("<the English> = "), for a translator: lang/missing-<code>.txt.
     std::string Missing() const;
+    /// The texts an earlier catalog of the same language found missing, kept in this one (the language is loaded again: a
+    /// change in the settings, a new App in the preview), so that missing-<code>.txt has all of them.
+    void KeepMissing(const Catalog& earlier);
 
 private:
     static constexpr std::size_t kSeenMost = 20000;  // (texts kept, each way: a few thousand in a long session)

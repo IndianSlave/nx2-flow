@@ -487,10 +487,14 @@ static std::string ComboName(std::uint32_t buttons) {
     std::string out;
     for (const ComboButton& b : kComboButtons) {
         if (buttons & b.bit) {
-            out += (out.empty() ? "" : " + ") + std::string{b.name};
+            out += (out.empty() ? "" : " + ") + std::string{I18n::Tr(b.name)}; // (each button in the menu's language)
         }
     }
-    return out.empty() ? std::string{"No buttons"} : out;
+    if (out.empty()) {
+        return "No buttons";
+    }
+    I18n::Known(out); // (the menu's language's already: drawn as it is)
+    return out;
 }
 
 static std::string ComboWait(int wait) {
@@ -11473,7 +11477,11 @@ std::string App::StyleWords(const std::string& text) const {
             const char* f = key == "weekday" ? "%a" : key == "day" ? "%d" : key == "month" ? "%m" : key == "monthname" ? "%b"
                             : key == "year" ? "%Y" : key == "time12" ? "%I:%M" : key == "ampm" ? "%p" : "%d/%m";
             std::strftime(buf, sizeof buf, f, tm);
-            out += key == "time12" && buf[0] == '0' ? buf + 1 : buf;
+            if (key == "weekday" || key == "monthname" || key == "ampm") {
+                out += I18n::Tr(buf); // (the C library's names are English: "Fri", "Dec", "AM", in the menu's language)
+            } else {
+                out += key == "time12" && buf[0] == '0' ? buf + 1 : buf;
+            }
         } else if (key == "battery") {
             const int pct = Platform::Battery();
             out += pct >= 0 ? std::to_string(pct) + "%" : std::string{};
@@ -13113,14 +13121,16 @@ void App::DrawRows(Canvas& c, int x, int y, int w, const std::vector<Row>& rows,
             DrawIcon(c, Icon::Check, lx + 9.0f, ry + kRowH / 2.0f, 20.0f, kColAccent);
             lx += 30;
         }
-        const int value_w = font.Measure(row.value, 19);
+        // (a row opened with A says so with the button itself: its letter in a ring, ui_canvas.h's ButtonLetter)
+        const std::string row_value = row.value == "A" ? std::string{"\u24B6"} : row.value;
+        const int value_w = font.Measure(row_value, 19);
         const int side = row.arrows ? 64 : 22;
         // The label has what the value leaves; a value that would leave too little is cut from its front.
         const int label_room = std::max(160, w - (lx - x) - 40 - side - std::min(value_w, w / 2));
         const std::string label = font.Truncate(row.label, 19, label_room);
         font.Draw(c, lx, CenterBaseline(ry, kRowH, 19), label, 19, kColText);
         const int room = w - (lx - x) - font.Measure(label, 19) - 40 - side;
-        const std::string value = font.TruncateFront(row.value, 19, std::max(60, room));
+        const std::string value = font.TruncateFront(row_value, 19, std::max(60, room));
         const int vw = font.Measure(value, 19);
         int vx = x + w - 22 - vw;
         if (row.arrows) {
@@ -13153,12 +13163,21 @@ int App::HelpHeight(const std::string& text, int w) {
 }
 
 // (a warning that starts \x02\x03 is drawn in red: one that may crash the game)
-void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text) {
+void App::DrawHelp(Canvas& c, int x, int y, int w, const std::string& text, int max_y) {
     const std::size_t at = text.find('\x02');
     const bool red = at != std::string::npos && at + 1 < text.size() && text[at + 1] == '\x03';
-    for (const std::string& line : WrapLines(font, text.substr(0, at), 16, w)) {
-        font.Draw(c, x, y, line, 16, kColTextDim);
+    const std::vector<std::string> wrapped = WrapLines(font, text.substr(0, at), 16, w);
+    for (std::size_t k = 0; k < wrapped.size(); ++k) {
+        if (y + 21 > max_y && k + 1 < wrapped.size()) {
+            // (no room for the next: this line is the last, cut to show there is more; the lines are the language's already)
+            font.DrawPlain(c, x, y, font.TruncateRaw(wrapped[k] + " …", 16, w), 16, kColTextDim);
+            return;
+        }
+        font.Draw(c, x, y, wrapped[k], 16, kColTextDim);
         y += 21;
+    }
+    if (at != std::string::npos && y + 21 > max_y) {
+        return; // (the warning box under it has no room)
     }
     if (at != std::string::npos) {
         const std::vector<std::string> lines = WrapLines(font, text.substr(at + (red ? 2 : 1)), 16, w - 56);
@@ -13198,15 +13217,18 @@ void App::DrawGameHead(Canvas& c, int x, int y, int w, const Game& game, const c
         tx = x + 24 + 64 + 18;
     }
     font.DrawRaw(c, tx, y + 44, font.TruncateRaw(game.title, 26, x + w - 28 - tx), 26, kColText);
-    std::string under = section ? section : game.publisher;
-    if (!section) {
-        for (const std::string& more : {game.version.empty() ? std::string{} : "v" + game.version, game.note}) {
-            if (!more.empty()) {
-                under += (under.empty() ? "" : "   ") + more;
-            }
+    if (section) {
+        font.Draw(c, tx, y + 72, font.Truncate(section, 17, x + w - 28 - tx), 17, kColAccent);
+        return;
+    }
+    // (the publisher and the version as they are, the note in the menu's language: "1 update", "Game card dump (.xci)")
+    std::string under = game.publisher;
+    for (const std::string& more : {game.version.empty() ? std::string{} : "v" + game.version, std::string{I18n::Tr(game.note)}}) {
+        if (!more.empty()) {
+            under += (under.empty() ? "" : "   ") + more;
         }
     }
-    font.Draw(c, tx, y + 72, font.Truncate(under, 17, x + w - 28 - tx), 17, section ? kColAccent : kColTextDim);
+    font.DrawRaw(c, tx, y + 72, font.TruncateRaw(under, 17, x + w - 28 - tx), 17, kColTextDim);
 }
 
 void App::DrawSheet(Canvas& c) {
@@ -13340,7 +13362,8 @@ void App::DrawSheet(Canvas& c) {
     const int shown = std::min(static_cast<int>(list.size()), visible);
     const int help_at = sheet_on_cats || sheet_cursor >= static_cast<int>(rows.size()) ? -1 : sheet_cursor;
     if (help_at >= 0) {
-        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 12, rw - 12, rows[help_at].help);
+        // (never over the Start button, nor the facts under the Troubleshooting page: a long help is cut short above them)
+        DrawHelp(c, rx + 6, top + shown * (kRowH + kRowGap) + 12, rw - 12, rows[help_at].help, bottom);
     }
     if (facts_shown) {
         // Where the game's things are on the card.
