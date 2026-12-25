@@ -179,6 +179,11 @@ void UsbClose() {}
 UsbSpeed UsbMeasured() {
     return g_pretend_drive ? UsbSpeed{38.0, 21.0, 1024} : UsbSpeed{};
 }
+bool UsbSpace(std::uint64_t& free, std::uint64_t& total, bool& counting) {
+    counting = false;
+    free = 1300ull << 30, total = 1863ull << 30; // (a drive of 2 TB)
+    return g_pretend_drive;
+}
 void UsbReadForm(unsigned& urb_size, unsigned& urbs) {
     urb_size = 0x1000, urbs = 4;
 }

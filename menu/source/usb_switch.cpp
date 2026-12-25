@@ -4,10 +4,12 @@
 // The drive is opened when the menu first lists it, and let go before a game starts (HEN opens it itself for the game's RomFS).
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <switch.h>
@@ -28,6 +30,10 @@ Result g_open_rc = 0;
 u32 g_urb = 0x1000, g_urbs = 4;
 // What the drive read at when it was opened (Platform::UsbMeasured).
 Platform::UsbSpeed g_speed;
+// The drive's room (UsbSpace): counted once on its thread, which UsbClose waits for. 0 not asked, 1 counting, 2 known, 3 failed.
+std::thread g_space_thread;
+std::atomic<int> g_space_state{0};
+u64 g_space_free = 0, g_space_total = 0;
 
 Result OpenUsbHs(Service* out) {
     return g_open_rc = smGetService(out, "usb:hs");
@@ -195,11 +201,37 @@ UsbSpeed UsbMeasured() {
     return g_mounted ? g_speed : UsbSpeed{};
 }
 
+bool UsbSpace(std::uint64_t& free, std::uint64_t& total, bool& counting) {
+    counting = false;
+    if (!g_mounted) {
+        return false;
+    }
+    if (g_space_state == 0) {
+        g_space_state = 1;
+        g_space_thread = std::thread{[] {
+            u64 f = 0, t = 0;
+            const bool ok = usbms_space(&f, &t) == 0;
+            g_space_free = f, g_space_total = t;
+            g_space_state = ok ? 2 : 3;
+        }};
+    }
+    if (g_space_state == 1) {
+        counting = true;
+        return true;
+    }
+    free = g_space_free, total = g_space_total;
+    return g_space_state == 2;
+}
+
 void UsbReadForm(unsigned& urb_size, unsigned& urbs) {
     urb_size = g_urb, urbs = g_urbs;
 }
 
 void UsbClose() {
+    if (g_space_thread.joinable()) {
+        g_space_thread.join(); // (before the drive is let go: it reads it)
+    }
+    g_space_state = 0;
     if (g_mounted || g_watching) {
         usbms_close();
         Log(g_mounted ? "let go" : "stopped watching");

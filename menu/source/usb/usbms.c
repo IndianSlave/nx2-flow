@@ -433,6 +433,27 @@ int usbms_changed(void) {
 }
 
 const UsbmsInfo* usbms_info(void) { return &g_info; }
+
+int usbms_space(u64* free_bytes, u64* total_bytes) {
+    int result = -1;
+    mutexLock(&g_lock);
+    if (g_mounted) {
+        DWORD free_clusters = 0;
+        FATFS* fs = NULL;
+        if (f_getfree_ro("", &free_clusters, &fs) == FR_OK && fs) {
+#if FF_MAX_SS != FF_MIN_SS
+            const u64 cluster = (u64)fs->csize * fs->ssize;
+#else
+            const u64 cluster = (u64)fs->csize * FF_MAX_SS;
+#endif
+            *free_bytes = (u64)free_clusters * cluster;
+            *total_bytes = (u64)(fs->n_fatent - 2) * cluster;
+            result = 0;
+        }
+    }
+    mutexUnlock(&g_lock);
+    return result;
+}
 const char* usbms_error(void) { return g_error; }
 
 int usbms_read_blocks(u32 lba, u32 count, void* out) {

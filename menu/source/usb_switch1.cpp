@@ -9,6 +9,7 @@
 
 #include <switch.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <dirent.h>
 
 #include <algorithm>
@@ -191,6 +192,17 @@ bool UsbOpen(std::string& why) {
 
 UsbSpeed UsbMeasured() {
     return {}; // (not measured on the Switch 1: the menu then leaves the speed out)
+}
+
+bool UsbSpace(std::uint64_t& free, std::uint64_t& total, bool& counting) {
+    counting = false;
+    struct statvfs st {};
+    if (g_mount.empty() || statvfs((g_mount + "/").c_str(), &st) != 0) {
+        return false; // (libusbhsfs answers it from the volume it mounted)
+    }
+    free = static_cast<std::uint64_t>(st.f_bavail) * st.f_frsize;
+    total = static_cast<std::uint64_t>(st.f_blocks) * st.f_frsize;
+    return true;
 }
 
 void UsbReadForm(unsigned& urb_size, unsigned& urbs) {

@@ -7253,3 +7253,106 @@ FRESULT f_setcp (
 }
 #endif	/* FF_CODE_PAGE == 0 */
 
+
+
+
+#if FF_FS_READONLY
+/*-----------------------------------------------------------------------*/
+/* nx2-flow: Get Number of Free Clusters on a volume mounted read only   */
+/*-----------------------------------------------------------------------*/
+/* f_getfree is left out of a read-only FatFs (it keeps the count it finds
+ * for writing). This one keeps nothing: FAT32's FSInfo sector when it holds
+ * a count (each OS that writes the drive keeps it), else the FAT or exFAT's
+ * allocation bitmap counted, as f_getfree does. Only reads. */
+
+FRESULT f_getfree_ro (
+	const TCHAR* path,	/* Logical drive number */
+	DWORD* nclst,		/* Pointer to a variable to return number of free clusters */
+	FATFS** fatfs		/* Pointer to a pointer to return corresponding filesystem object */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	DWORD nfree, clst, stat;
+	LBA_t sect;
+	UINT i;
+	FFOBJID obj;
+
+
+	res = mount_volume(&path, &fs, 0);
+	if (res != FR_OK) LEAVE_FF(fs, res);
+	*fatfs = fs;
+	if (fs->fs_type == FS_FAT32) {	/* FAT32: FSInfo, when it says */
+		res = move_window(fs, fs->volbase);
+		if (res == FR_OK) {
+			const WORD at = ld_16(fs->win + BPB_FSInfo32);
+			if (at != 0 && at != 0xFFFF && move_window(fs, fs->volbase + at) == FR_OK
+				&& ld_32(fs->win + FSI_LeadSig) == 0x41615252 && ld_32(fs->win + FSI_StrucSig) == 0x61417272
+				&& ld_16(fs->win + BS_55AA) == 0xAA55) {
+				nfree = ld_32(fs->win + FSI_Free_Count);
+				if (nfree <= fs->n_fatent - 2) {
+					*nclst = nfree;
+					LEAVE_FF(fs, FR_OK);
+				}
+			}
+		}
+	}
+	nfree = 0;
+	if (fs->fs_type == FS_FAT12) {	/* FAT12: Scan bit field FAT entries */
+		clst = 2; obj.fs = fs;
+		do {
+			stat = get_fat(&obj, clst);
+			if (stat == 0xFFFFFFFF) {
+				res = FR_DISK_ERR; break;
+			}
+			if (stat == 1) {
+				res = FR_INT_ERR; break;
+			}
+			if (stat == 0) nfree++;
+		} while (++clst < fs->n_fatent);
+	} else {
+#if FF_FS_EXFAT
+		if (fs->fs_type == FS_EXFAT) {	/* exFAT: Scan allocation bitmap */
+			BYTE bm;
+			UINT b;
+
+			clst = fs->n_fatent - 2;
+			sect = fs->bitbase;
+			i = 0;
+			do {
+				if (i == 0) {
+					res = move_window(fs, sect++);
+					if (res != FR_OK) break;
+				}
+				for (b = 8, bm = ~fs->win[i]; b && clst; b--, clst--) {
+					nfree += bm & 1;
+					bm >>= 1;
+				}
+				i = (i + 1) % SS(fs);
+			} while (clst);
+		} else
+#endif
+		{	/* FAT16/32: Scan WORD/DWORD FAT entries */
+			clst = fs->n_fatent;
+			sect = fs->fatbase;
+			i = 0;
+			do {
+				if (i == 0) {
+					res = move_window(fs, sect++);
+					if (res != FR_OK) break;
+				}
+				if (fs->fs_type == FS_FAT16) {
+					if (ld_16(fs->win + i) == 0) nfree++;
+					i += 2;
+				} else {
+					if ((ld_32(fs->win + i) & 0x0FFFFFFF) == 0) nfree++;
+					i += 4;
+				}
+				i %= SS(fs);
+			} while (--clst);
+		}
+	}
+	if (res == FR_OK) *nclst = nfree;
+	LEAVE_FF(fs, res);
+}
+#endif /* FF_FS_READONLY */
