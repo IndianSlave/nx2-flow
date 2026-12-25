@@ -24,7 +24,7 @@ folder the first time the game starts; the game's options > **Troubleshooting** 
 |---|---|
 | A folder `romfs/` (*RomFS mod*) | `modsets/<a name>/`. With or without the `romfs` folder itself. |
 | A file `.ips` or `.ips32` (*ExeFS patch*) | `exefs_patches/<a name>/`. Keep the file's name as it is. |
-| A file `.pchtxt` | The companion makes an `.ips` of it. nx2-flow doesn't read it as it is. |
+| A file `.pchtxt` | `exefs_patches/<a name>/`, as it is: the menu makes its `.ips` beside it (its `@enabled` parts) when the game's options open or the game starts, and again when the `.pchtxt` changes. The companion can make the `.ips` too. |
 | A file `.nxh` | `modsets/<a name>/Code/`. Game loader only. |
 | Files of a DLC's (*add-on content*) | `modsets/<a name>/aoc/<its number, 4 digits>/`: `aoc/0001/` for the first. Its number is the last 3 digits of the DLC's title id, in hexadecimal, written in decimal. Game loader only. |
 

@@ -29,6 +29,7 @@
 #include "media.h"
 #include "platform.h"
 #include "report.h"
+#include "pchtxt.h"
 #include "transfer.h"
 #include "ftp.h"
 
@@ -3442,6 +3443,10 @@ Request App::StartGame(Game& game) {
         Finish();
         return {Request::Kind::Homebrew, game.path, {}};
     }
+    if (game.IsGame() && !game.id.empty()) {
+        // (its .pchtxt patches, made into .ips once more: one copied in since its options were last open is not missed)
+        MakePchtxtPatches(game.Folder() + "/exefs_patches");
+    }
     if (game.form == Game::Form::Plugin) {
         // (a plugin's game: its program started, the game named in the arguments its plugin gives it)
         const Plugins::Plugin* p = Plugins::Find(plugins, game.plugin);
@@ -5372,6 +5377,8 @@ void App::LookAtPatches() {
         return;
     }
     build_ids = GameBuildIds(*game);
+    // (a .pchtxt copied in is made into the .ips the game loader and kaiHEN read, before the folders are counted: pchtxt.h)
+    MakePchtxtPatches(game->Folder() + "/exefs_patches");
     patch_folders = PatchFolders(game->Folder() + "/exefs_patches", build_ids, true);
     if (StartsLayered(*game)) {
         // (kaiHEN's own, which it applies to every title it starts: those for this game, when its modules are known; all of
@@ -5764,7 +5771,7 @@ std::vector<App::Row> App::SheetRows() {
         add(kCatMods, kSheetNoPatches,
             {"ExeFS patches", "None",
              "IPS patches for the game's code go in " + folder + "/exefs_patches/<name>/<build id>.ips (or .ips32), one folder for each "
-             "patch: each folder is then switched on or off here."});
+             "patch: each folder is then switched on or off here. A .pchtxt put there is made into its .ips by the menu."});
     }
 
     // ---- Saved data
