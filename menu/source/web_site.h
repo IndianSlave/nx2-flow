@@ -66,7 +66,7 @@ const ES = {
   'Drop NUP, NSP or XCI files here, or': 'Suelta aquí archivos NUP, NSP o XCI, o', 'choose them': 'elígelos',
   'They go to': 'Van a', 'On a FAT32 card a file of 4 GB or more is sent in parts (.001, .002...).': 'En una tarjeta FAT32, un archivo de 4 GB o más se envía en partes (.001, .002...).',
   'A send cut short goes on from where it was: send the same file again.': 'Un envío interrumpido sigue donde se quedó: vuelve a enviar el mismo archivo.',
-  'Waiting': 'En espera', 'Sending': 'Enviando', 'Done': 'Hecho', 'Failed': 'Falló', 'Stop': 'Parar', 'Stopped': 'Parado',
+  'Waiting': 'En espera', 'The network was lost': 'Se perdió la red', 'Sending': 'Enviando', 'Done': 'Hecho', 'Failed': 'Falló', 'Stop': 'Parar', 'Stopped': 'Parado',
   'Name': 'Nombre', 'Size': 'Tamaño', 'Changed': 'Modificado', 'New folder': 'Carpeta nueva', 'Upload files': 'Subir archivos',
   'Rename': 'Renombrar', 'Delete': 'Borrar', 'New name': 'Nombre nuevo',
   'Delete it? This can\'t be undone.': '¿Borrarlo? No se puede deshacer.', 'Sure? It is deleted for good.': '¿Seguro? Se borra para siempre.',
@@ -129,9 +129,9 @@ Object.assign(ES, {
   'game loader': 'el cargador de juegos',
   'Game\'s own': 'El del juego',
   'German': 'Alemán',
-  'Given': 'Se le da',
-  'Given to the game, or left out)NX2WEB"
-R"NX2WEB(.': 'Se le da al juego, o se deja fuera.',
+  'Given': ')NX2WEB"
+R"NX2WEB(Se le da',
+  'Given to the game, or left out.': 'Se le da al juego, o se deja fuera.',
   'GPU frame time': 'Tiempo de fotograma de la GPU',
   'Graphs': 'Gráficas',
   'Handheld': 'Portátil',
@@ -208,8 +208,8 @@ R"NX2WEB(.': 'Se le da al juego, o se deja fuera.',
   'the game\'s NUP file could not be read, or holds a game this loader can\'t run (the log\'s lines that begin "[game]" say which and why)': 'no se pudo leer el archivo NUP del juego, o tiene un juego que este cargador no puede ejecutar (las líneas del log que empiezan por "[game]" dicen cuál y por qué)',
   'The game\'s resolution, besides the frame rate.': 'La resolución del juego, además de los fotogramas.',
   'the game\'s SDK ended the program itself (an abort: the lines before "Break" at the log\'s end say what it had just asked for)': 'el SDK del juego terminó el programa por su cuenta (un abort: las líneas antes de "Break", al final del log, dicen qué acababa de pedir)',
-  'the game\'s SDK ended the program itself (an abort: the lines before "Break" at the log\'s end say what it had just asked for). The console still had memory the game wasn\'t told of: if the game ended for lack of memory, a larger figure may let it run (Advanced options, memory: 8992)': 'el SDK del juego terminó el programa por su cuenta (un abort: las líneas antes de "Break", al final del log, d)NX2WEB"
-R"NX2WEB(icen qué acababa de pedir). A la consola aún le quedaba memoria de la que no se le dijo al juego: si terminó por falta de memoria, una cifra mayor puede dejarlo funcionar (Opciones avanzadas, memoria: 8992)',
+  'the game\'s SDK ended the program itself (an abort: the lines before "Break" at the log\'s end say what it had just asked for). The console still had memory the game wasn\'t told of: if the game ended for lack of memory, a larger figure may let it run (Advanced options, memory: 8992)': 'el SDK del juego terminó el programa por su cuenta (un abort: las )NX2WEB"
+R"NX2WEB(líneas antes de "Break", al final del log, dicen qué acababa de pedir). A la consola aún le quedaba memoria de la que no se le dijo al juego: si terminó por falta de memoria, una cifra mayor puede dejarlo funcionar (Opciones avanzadas, memoria: 8992)',
   'the game\'s SDK ended the program: it read the game\'s files and found them damaged (a file system result of the "data is corrupted" kind). Install the port again, the game\'s files with it, and see that the card has room for them': 'el SDK del juego terminó el programa: leyó los archivos del juego y los encontró dañados (un resultado del sistema de archivos del tipo "data is corrupted"). Vuelve a instalar el port, con los archivos del juego, y comprueba que la tarjeta tiene sitio para ellos',
   'The GPU\'s load, besides the frame rate.': 'La carga de la GPU, además de los fotogramas.',
   'The language the game is told the console is in.': 'El idioma en el que se le dice al juego que está la consola.',
@@ -310,8 +310,8 @@ function page(...kids) { main().replaceChildren(...kids); }
 
 function showLogin() {
   $('#top').hidden = true;
-  const input = el('input', { type: 'password', autocomplete: 'current-password', placeholder: t('Password'), autofoc)NX2WEB"
-R"NX2WEB(us: true });
+  const input = el('input', { type: 'password', autocomplete: 'current-pa)NX2WEB"
+R"NX2WEB(ssword', placeholder: t('Password'), autofocus: true });
   const said = el('div', { class: 'bad' });
   const go = async (e) => {
     e.preventDefault();
@@ -453,8 +453,8 @@ function settingsTab(body, id, info) {
 }
 
 function patchesTab(body, id, info) {
-  const rows = info.patches.length ? el('table', {}, info.patches.map((p) =>)NX2WEB"
-R"NX2WEB( {
+  const rows = info.patches.leng)NX2WEB"
+R"NX2WEB(th ? el('table', {}, info.patches.map((p) => {
     const state = p.on && p.off ? t('Some on') : p.on ? t('On') : t('Off');
     return el('tr', {},
       el('td', {}, el('strong', {}, p.name || '(exefs_patches/)'), p.group ? el('span', { class: 'pill' }, p.group) : null),
@@ -549,14 +549,43 @@ function drawQueue() {
   box.hidden = !queue.length;
   box.replaceChildren(...queue.map((j) => {
     const bar = el('div', { class: 'bar' }, el('div'));
-    bar.firstChild.style.width = ((j.done / j.file.size) * 100 || 0).toFixed(1) + '%';
+    j.bar = bar.firstChild;
+    j.line = el('span', { class: j.state === 'Failed' ? 'bad' : j.state === 'Done' ? 'ok' : 'dim' });
+    tick(j);
     return el('div', { class: 'item' },
-      el('div', { class: 'row spread' }, el('strong', {}, j.file.name),
-        el('span', { class: j.state === 'Failed' ? 'bad' : j.state === 'Done' ? 'ok' : 'dim' },
-          t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') + (j.why ? ': ' + t(j.why) : '')),
+      el('div', { class: 'row spread' }, el('strong', {}, j.file.name), j.line,
         j.state === 'Sending' || j.state === 'Waiting' ? el('button', { class: 'ghost', onclick: () => { j.stop = true; if (j.abort) j.abort.abort(); j.state = 'Stopped'; drawQueue(); } }, t('Stop')) : null),
       bar);
   }));
+}
+
+// A job's bar and line brought up to date in place (drawQueue makes them): many times a second while a piece is on its way.
+function tick(j) {
+  if (!j.bar) return;
+  j.bar.style.width = ((j.done / j.file.size) * 100 || 0).toFixed(1) + '%';
+  j.line.textContent = t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') +
+    (j.why ? ': ' + t(j.why) : '');
+}
+
+// A piece sent with how much of it is out so far (fetch tells nothing until its answer): as api() with any, for a PUT.
+function putPiece(call, args, body, signal, progress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/' + call + '?' + q(args));
+    x.setRequestHeader('X-Nx2', '1');
+    x.responseType = 'text';
+    x.upload.onprogress = (e) => progress(e.loaded);
+    x.onload = () => {
+      if (x.status === 401) { showLogin(); reject(new Error(t('Log in'))); return; }
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch { /* (no JSON: the status says it) */ }
+      resolve({ status: x.status, data });
+    };
+    x.onerror = () => reject(new Error(t('The network was lost')));
+    x.onabort = () => reject(new DOMException('stopped', 'AbortError'));
+    signal.addEventListener('abort', () => x.abort());
+    x.send(body);
+  });
 }
 
 async function run() {
@@ -575,8 +604,17 @@ async function sendOne(j) {
   // part is the whole file, however large: on 26-12-2026 an 8.2 GB file sent to an exFAT card stopped at PART, as "Done")
   const parts = home.fs === 'fat32' && f.size > PART ? Math.ceil(f.size / PART) : 1;
   const step = parts > 1 ? PART : f.size;
-  const started = Date.now();
-  let sentNow = 0;
+  // (the speed from the last few seconds sent, not from the start: it follows the network as it is now)
+  const )NX2WEB"
+R"NX2WEB(samples = [];
+  const measure = (at) => {
+    const now = Date.now();
+    samples.push([now, at]);
+    while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
+    const [t0, a0] = samples[0];
+    if (now - t0 >= 500) j.speed = (at - a0) / ((now - t0) / 1000);
+  };
+  let shown = 0;
   try {
     for (let p = 0; p < parts; p++) {
       const name = parts > 1 ? f.name + '.' + String(p + 1).padStart(3, '0') : f.name;
@@ -589,14 +627,18 @@ async function sendOne(j) {
         if (j.stop) return;
         j.abort = new AbortController();
         const piece = f.slice(from + have, from + Math.min(total, have + PIECE));
-        const r = await api('upload', { path, offset: have, total }, { method: 'PUT', body: piece, any: true, signal: j.abort.signal });
-        if (r.status === 409 && r.data.have !== undefined) { have = r.data.have; continue; }
+        const at = from + have;
+        const r = await putPiece('upload', { path, offset: have, total }, piece, j.abort.signal, (out) => {
+          j.done = at + out;
+          measure(j.done);
+          if (Date.now() - shown > 150) { shown = Date.now(); tick(j); }
+        });
+        if (r.status === 409 && r.data.have !== undefined) { have = r.data.have; j.done = from + have; samples.length = 0; continue; }
         if (r.status !== 200) throw new Error(r.data.error || r.status);
-        sentNow += r.data.have - have;
         have = r.data.have;
         j.done = from + have;
-        j.speed = sentNow / Math.max(0.5, (Date.now() - started) / 1000);
-        drawQueue();
+        measure(j.done);
+        tick(j);
       }
     }
     j.state = 'Done';
@@ -609,8 +651,7 @@ async function sendOne(j) {
 // ---- the card's files
 
 async function filesPage(path = '/') {
- )NX2WEB"
-R"NX2WEB( const list = await api('files', { path });
+  const list = await api('files', { path });
   const join = (name) => (list.path === '/' ? '' : list.path) + '/' + name;
   const crumbs = el('div', { class: 'crumbs' }, el('a', { href: '#files' }, 'sd:/'));
   let at = '';
@@ -689,7 +730,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (hello.authed) route(); else showLogin();
 });
 )NX2WEB",
-     44772},
+     46428},
     {"/app.css", "text/css; charset=utf-8",
 R"NX2WEB(/* nx2-flow's web manager. No fonts or pictures from outside: the console's network has no internet. */
 :root {

@@ -21,7 +21,7 @@ const ES = {
   'Drop NUP, NSP or XCI files here, or': 'Suelta aquí archivos NUP, NSP o XCI, o', 'choose them': 'elígelos',
   'They go to': 'Van a', 'On a FAT32 card a file of 4 GB or more is sent in parts (.001, .002...).': 'En una tarjeta FAT32, un archivo de 4 GB o más se envía en partes (.001, .002...).',
   'A send cut short goes on from where it was: send the same file again.': 'Un envío interrumpido sigue donde se quedó: vuelve a enviar el mismo archivo.',
-  'Waiting': 'En espera', 'Sending': 'Enviando', 'Done': 'Hecho', 'Failed': 'Falló', 'Stop': 'Parar', 'Stopped': 'Parado',
+  'Waiting': 'En espera', 'The network was lost': 'Se perdió la red', 'Sending': 'Enviando', 'Done': 'Hecho', 'Failed': 'Falló', 'Stop': 'Parar', 'Stopped': 'Parado',
   'Name': 'Nombre', 'Size': 'Tamaño', 'Changed': 'Modificado', 'New folder': 'Carpeta nueva', 'Upload files': 'Subir archivos',
   'Rename': 'Renombrar', 'Delete': 'Borrar', 'New name': 'Nombre nuevo',
   'Delete it? This can\'t be undone.': '¿Borrarlo? No se puede deshacer.', 'Sure? It is deleted for good.': '¿Seguro? Se borra para siempre.',
@@ -500,14 +500,43 @@ function drawQueue() {
   box.hidden = !queue.length;
   box.replaceChildren(...queue.map((j) => {
     const bar = el('div', { class: 'bar' }, el('div'));
-    bar.firstChild.style.width = ((j.done / j.file.size) * 100 || 0).toFixed(1) + '%';
+    j.bar = bar.firstChild;
+    j.line = el('span', { class: j.state === 'Failed' ? 'bad' : j.state === 'Done' ? 'ok' : 'dim' });
+    tick(j);
     return el('div', { class: 'item' },
-      el('div', { class: 'row spread' }, el('strong', {}, j.file.name),
-        el('span', { class: j.state === 'Failed' ? 'bad' : j.state === 'Done' ? 'ok' : 'dim' },
-          t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') + (j.why ? ': ' + t(j.why) : '')),
+      el('div', { class: 'row spread' }, el('strong', {}, j.file.name), j.line,
         j.state === 'Sending' || j.state === 'Waiting' ? el('button', { class: 'ghost', onclick: () => { j.stop = true; if (j.abort) j.abort.abort(); j.state = 'Stopped'; drawQueue(); } }, t('Stop')) : null),
       bar);
   }));
+}
+
+// A job's bar and line brought up to date in place (drawQueue makes them): many times a second while a piece is on its way.
+function tick(j) {
+  if (!j.bar) return;
+  j.bar.style.width = ((j.done / j.file.size) * 100 || 0).toFixed(1) + '%';
+  j.line.textContent = t(j.state) + (j.state === 'Sending' ? ' · ' + size(j.done) + ' / ' + size(j.file.size) + (j.speed ? ' · ' + size(j.speed) + '/s' : '') : '') +
+    (j.why ? ': ' + t(j.why) : '');
+}
+
+// A piece sent with how much of it is out so far (fetch tells nothing until its answer): as api() with any, for a PUT.
+function putPiece(call, args, body, signal, progress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/' + call + '?' + q(args));
+    x.setRequestHeader('X-Nx2', '1');
+    x.responseType = 'text';
+    x.upload.onprogress = (e) => progress(e.loaded);
+    x.onload = () => {
+      if (x.status === 401) { showLogin(); reject(new Error(t('Log in'))); return; }
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch { /* (no JSON: the status says it) */ }
+      resolve({ status: x.status, data });
+    };
+    x.onerror = () => reject(new Error(t('The network was lost')));
+    x.onabort = () => reject(new DOMException('stopped', 'AbortError'));
+    signal.addEventListener('abort', () => x.abort());
+    x.send(body);
+  });
 }
 
 async function run() {
@@ -526,8 +555,16 @@ async function sendOne(j) {
   // part is the whole file, however large: on 26-12-2026 an 8.2 GB file sent to an exFAT card stopped at PART, as "Done")
   const parts = home.fs === 'fat32' && f.size > PART ? Math.ceil(f.size / PART) : 1;
   const step = parts > 1 ? PART : f.size;
-  const started = Date.now();
-  let sentNow = 0;
+  // (the speed from the last few seconds sent, not from the start: it follows the network as it is now)
+  const samples = [];
+  const measure = (at) => {
+    const now = Date.now();
+    samples.push([now, at]);
+    while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
+    const [t0, a0] = samples[0];
+    if (now - t0 >= 500) j.speed = (at - a0) / ((now - t0) / 1000);
+  };
+  let shown = 0;
   try {
     for (let p = 0; p < parts; p++) {
       const name = parts > 1 ? f.name + '.' + String(p + 1).padStart(3, '0') : f.name;
@@ -540,14 +577,18 @@ async function sendOne(j) {
         if (j.stop) return;
         j.abort = new AbortController();
         const piece = f.slice(from + have, from + Math.min(total, have + PIECE));
-        const r = await api('upload', { path, offset: have, total }, { method: 'PUT', body: piece, any: true, signal: j.abort.signal });
-        if (r.status === 409 && r.data.have !== undefined) { have = r.data.have; continue; }
+        const at = from + have;
+        const r = await putPiece('upload', { path, offset: have, total }, piece, j.abort.signal, (out) => {
+          j.done = at + out;
+          measure(j.done);
+          if (Date.now() - shown > 150) { shown = Date.now(); tick(j); }
+        });
+        if (r.status === 409 && r.data.have !== undefined) { have = r.data.have; j.done = from + have; samples.length = 0; continue; }
         if (r.status !== 200) throw new Error(r.data.error || r.status);
-        sentNow += r.data.have - have;
         have = r.data.have;
         j.done = from + have;
-        j.speed = sentNow / Math.max(0.5, (Date.now() - started) / 1000);
-        drawQueue();
+        measure(j.done);
+        tick(j);
       }
     }
     j.state = 'Done';
