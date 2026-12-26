@@ -107,6 +107,12 @@ constexpr CfgOption kCfgOptions[] = {
     {kCatPerf, "refresh", "Screen refresh rate", 3, {"", "60", "120"}, {"Automatic", "60 Hz", "120 Hz"},
      "How often the screen refreshes: it isn't the game's fps. Automatic: 120 Hz with a limit of 40 or 120 fps, else as the console has it. "
      "A screen that can't do 120 Hz stays at 60. Experimental.", true},
+    {kCatPerf, "over60", "Over 60 fps (EXPERIMENTAL)", 2, {"", "on"}, {"Off", "On"},
+     "Off: a Switch game is shown at most 60 times a second, as always, whatever the frame rate limit. On: with a limit of Unlocked or "
+     "120 fps (or Force frame rate at 90 or 120) and a 120 Hz screen, it may be shown at up to 120."
+     "\x02\x03" "COMPLETELY EXPERIMENTAL: most Switch games count their time in frames and run TOO FAST above 60 (twice as fast at 120), "
+     "or only parts of them do (characters, camera, effects ahead of the music). Only for a game known to keep its speed, or with a mod "
+     "made for it.", true},
     {kCatPerf, "resolution", "3D resolution (EXPERIMENTAL)", 9, {"", "360", "480", "540", "720", "900", "1080", "1440", "2160"},
      {"Game's own", "360p", "480p", "540p", "720p", "900p", "1080p", "1440p", "2160p (4K)"},
      "The size the game's 3D is drawn at; the picture the TV gets keeps its size. More: sharper and slower. Less: faster. "
@@ -192,7 +198,7 @@ std::string Help32Bit(const CfgOption& o) {
 
 bool OnThisConsole(const CfgOption& o) {
 #ifdef NX2FLOW_SWITCH1
-    for (const char* key : {"refresh", "handheldboost", "fsr", "compat_memory", "vrr"}) {
+    for (const char* key : {"refresh", "over60", "handheldboost", "fsr", "compat_memory", "vrr"}) {
         if (std::strcmp(o.key, key) == 0) {
             return false;
         }

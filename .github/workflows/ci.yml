@@ -45,6 +45,11 @@ jobs:
           gcc -O2 -I../runtime -I. -o /tmp/nsp_sparse_test nsp_sparse_test.c
           /tmp/nsp_sparse_test
 
+      - name: Test the ways a mod's static hooks leave the game's code
+        run: |
+          gcc -O2 -Wall -Wextra -o /tmp/xmod_test loader/tests/xmod_test.c
+          /tmp/xmod_test
+
   host-tests-sanitized:
     name: Host tests (address + undefined sanitizers)
     runs-on: ubuntu-latest
@@ -94,3 +99,10 @@ jobs:
         run: |
           gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I../runtime -I. -o /tmp/nsp_sparse_test nsp_sparse_test.c
           /tmp/nsp_sparse_test
+
+      - name: Test the ways a mod's static hooks leave the game's code (sanitized)
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -o /tmp/xmod_test loader/tests/xmod_test.c
+          /tmp/xmod_test

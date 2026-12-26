@@ -590,13 +590,47 @@ static u64 *slot(const Nx2Module *m, u64 off) {
     return (u64 *)nx2_host(m, off);
 }
 
+// (game.c: how many modules were taken from a mod's exefs folder. Only with one are a mod's pointers and branches into other
+// modules looked for, here and in whole.c: a game without such a mod is mapped and relocated as it always was.)
+int nx2_mod_modules;
 static void apply_rela(const Nx2Module *m, const Rela *r, u64 count) {
     for (u64 i = 0; i < count; i++, r++) {
         u64 *p = slot(m, r->offset);
         if (!p) continue;
         const u32 type = (u32)r->info, symi = (u32)(r->info >> 32);
         if (type == R_RELATIVE) {
-            *p = (u64)nx2_host(m, (u64)r->addend);
+            if (nx2_mod_modules && r->addend < 0 && m != &nx2_modules[0] && strncmp(m->name, "compat", 6) != 0) {
+                // (a mod's module that points into another: exlaunch's exl_static_main_ptr, its own start less its distance from
+                // main's, the modules one after the other as the console's loader puts them. Sent to where that module is here)
+                const u64 page = 0x1000;
+                u64 dist = 0, resolved = 0;
+                int found = 0;
+                for (unsigned j = 0; j < nx2_module_count && &nx2_modules[j] != m; j++) {
+                    if (!strncmp(nx2_modules[j].name, "compat", 6)) continue;
+                    dist += (nx2_modules[j].end + page - 1) & ~(page - 1);
+                }
+                const u64 neg = (u64)(-(s64)r->addend);
+                if (neg <= dist) {
+                    const u64 console_pos = dist - neg;
+                    u64 cur = 0;
+                    for (unsigned j = 0; j < nx2_module_count && &nx2_modules[j] != m; j++) {
+                        if (!strncmp(nx2_modules[j].name, "compat", 6)) continue;
+                        const u64 sz = (nx2_modules[j].end + page - 1) & ~(page - 1);
+                        if (console_pos >= cur && console_pos < cur + sz) {
+                            const u64 toff = console_pos - cur;
+                            resolved = (u64)nx2_host(&nx2_modules[j], toff);
+                            found = 1;
+                            nx2_log("[load] %s: resolved cross-module R_RELATIVE at %x (addend -%x) -> %s+%x (%p)\n",
+                                    m->name, r->offset, neg, nx2_modules[j].name, toff, resolved);
+                            break;
+                        }
+                        cur += sz;
+                    }
+                }
+                *p = found ? resolved : (u64)nx2_host(m, (u64)r->addend);
+            } else {
+                *p = (u64)nx2_host(m, (u64)r->addend);
+            }
         } else if (type == R_ABS64 || type == R_GLOB_DAT || type == R_JUMP_SLOT) {
             const Sym *s = sym_at(m, symi);
             const char *name = name_of(m, s);
@@ -614,8 +648,10 @@ static void apply_rela(const Nx2Module *m, const Rela *r, u64 count) {
             if (!s->shndx) {  // an import the port answers itself (gl2.c; a Switch 1's loader: override1.c)
                 void *mine = nx2_override(name);
                 if (mine) v = mine, overridden++;
-            } else if (!strncmp(name, "_ZN5movie", 9) || !strncmp(name, "_ZN2nn4diag6detail21GetProcessName", 34)) {
-                // (and a few a module calls of its own: the video player's start, the process's name)
+            } else if (!strncmp(name, "_ZN5movie", 9) || !strncmp(name, "_ZN2nn4diag6detail21GetProcessName", 34) ||
+                       !strcmp(name, "_ZN2nn2vi6detail13InternalLayer34SetNextSwapIntervalForNativeWindowEi")) {
+                // (and a few a module calls of its own: the video player's start, the process's name, and the present interval
+                // the Switch 2's code for Switch games gives the system, nvnwatch.c)
                 void *mine = nx2_override(name);
                 if (mine) v = mine, overridden++;
             }
@@ -695,7 +731,12 @@ static void relocate(unsigned k) {
     // them all on the console: nnCompat reads its own record to know the layout and then reads every other one so. An older game
     // with the compat modules' records in the newer layout: nnCompat read the game's records as newer ones and ended in a data
     // abort, 2026-12-12.)
-    const int newer = *(const u32 *)nx2_host(m, 0) == 1 && (!nx2_compat || *(const u32 *)nx2_host(&nx2_modules[0], 0) == 1);
+    // (A module that isn't of an SDK's make, a mod's own (mods/exefs: exlaunch's first word is a branch, not 0 or 1): on the
+    // console the game's rtld writes its record too, in the game's own layout, and what walks the list reads it so. Given the
+    // older record in a game of the newer kind, its base was read where its dynamic section's address is and its size as 0.)
+    const u32 own_first = *(const u32 *)nx2_host(m, 0), game_first = *(const u32 *)nx2_host(&nx2_modules[0], 0);
+    const int newer = (own_first == 1 || (nx2_mod_modules && own_first > 1 && game_first == 1)) && (!nx2_compat || game_first == 1);
+    if (nx2_mod_modules && own_first > 1 && own_first != 0x14000002u && own_first != 0xEA000000u) nx2_log("[load] %s: not of an SDK's make (its first word is %x): its record is in the game's layout (%s)\n", m->name, (u64)own_first, newer ? "the newer" : "the older");
 #else
     const int newer = *(const u32 *)nx2_host(m, 0) == 1;
 #endif
@@ -1217,7 +1258,7 @@ void nx2_start(u32 main_thread) {
     step("__nnDetailInitLibc0");
     void (*os_init)(u32, void *) = (void (*)(u32, void *))nx2_symbol("nnosInitialize");
     nx2_log("[start] nnosInitialize%s\n", os_init ? "" : ": not in this game");
-    // (An SDK older than nn::init::Start (2017: Breath of the Wild 1.0.0's), started as rtld started it: nnosInitialize is handed
+    // (An SDK older than nn::init::Start (2017), started as rtld started it: nnosInitialize is handed
     // what nn::init::Start would have been, the program's arguments with, at +8, the settings of the Switch 2's code for Switch
     // games. nnCompatThin's nnosInitialize keeps that pointer and nnCompat reads its settings through it: handed NULL, the game
     // was closed by a data abort in nndiagStartup. svc.c is told too: that SDK's messages to services carry 36-bit addresses.)

@@ -724,20 +724,25 @@ static int family_given(u8 *m, const u8 *asked, u32 sm, const char *name) {
 
 // (An SDK of 2017 writes the buffers of a message to a service with 36 bits of their address: the bits a 39-bit address space added
 // (36 to 38: bits 2-4 of a buffer's last word, 6-8 of a pointer's first) it leaves 0. Its process had 36 bits; the one here, the
-// host's, has 39, and the game's stacks and heap may be above 64 GB: Breath of the Wild 1.0.0's first read of its files named a
+// host's, has 39, and the game's stacks and heap may be above 64 GB: such a game's first read of its files named a
 // buffer that wasn't there, and the game was closed by a data abort. For such an SDK, a buffer whose address isn't mapped is given
 // the high bits that make it so, first those of the calling thread's stack, then the others in turn. nx2_sdk_legacy: loader.c's
 // start for an SDK without nn::init::Start.)
 int nx2_sdk_legacy;
 static int mapped_at(u64 at, u64 size, int write) {
-    MemoryInfo mi;
-    u32 pi;
-    if (R_FAILED(svcQueryMemory(&mi, &pi, at)) || (mi.type & 0xFF) == MemType_Unmapped || !(mi.perm & Perm_R)) return 0;
-    if (write && !(mi.perm & Perm_W)) return 0;
-    return at + size <= mi.addr + mi.size;
+    for (u64 p = at;;) {  // (block by block: a buffer may lie over two that the kernel keeps apart)
+        MemoryInfo mi;
+        u32 pi;
+        if (R_FAILED(svcQueryMemory(&mi, &pi, p)) || (mi.type & 0xFF) == MemType_Unmapped || !(mi.perm & Perm_R)) return 0;
+        if (write && !(mi.perm & Perm_W)) return 0;
+        if (at + size <= mi.addr + mi.size) return 1;
+        if (mi.addr + mi.size <= p) return 0;
+        p = mi.addr + mi.size;
+    }
 }
 static u64 high_bits_found(u64 low36, u64 size, int write, u64 near) {
-    if (mapped_at(low36, size, write)) return low36;
+    // (an address with any of the high bits was written whole, and one that is mapped as it stands is what the SDK meant)
+    if (low36 >> 36 || mapped_at(low36, 1, write)) return low36;
     const u32 first = (u32)(near >> 36) & 7;
     for (u32 t = 0; t < 8; t++) {
         const u32 k = t ? (t <= first ? t - 1 : t) : first;

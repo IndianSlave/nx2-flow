@@ -223,6 +223,7 @@ extern u64 nx2_hid_shmem;  // (svc.c: the game's controllers' shared memory, as 
 // The frame rate limit and the screen's refresh rate (the menu, or game.cfg framerate= and refresh=): pace.h says what each does.
 #include "pace.h"
 int nx2_limit, nx2_refresh, nx2_fps_force;
+int nx2_over60;  // (game.cfg over60=on: a Switch game may be shown above 60 fps, swap_interval_watched; off unless asked)
 static inline const char *limit_said(int limit) { return limit == 90 ? "90" : pace_limit_said(limit); }
 static inline int limit_now(void) { return nx2_fps_force ? nx2_fps_force : nx2_limit; }  // (the frame rate in force: the one forced, or the limit)
 static int game_interval = 1;
@@ -2655,6 +2656,29 @@ static u64 hdr_watched(u64 layer, u64 encoding, u64 c, u64 d) {
     ov_hdr = (int)(u32)encoding;
     return real_hdr(layer, encoding, c, d);
 }
+// A Switch game over 60 fps on the Switch 2. The Switch 2's code for Switch games (compat2) gives the game's present interval to
+// the system with nn::vi::detail::InternalLayer::SetNextSwapIntervalForNativeWindow(layer, interval), a function of its own (hence
+// its name in apply_rela's list, loader.c). With any interval, 0 or 1, the system shows a Switch game at most 60 times a second,
+// even on a screen at 120 Hz. The Switch 2 has SetNextExtendedSwapInterval(layer, interval, hz) as well, which a Switch game's SDK
+// never calls: (1, 120) shows a new picture at every refresh of a 120 Hz screen (measured on the console: 118 to 120 fps;
+// (1, 2) gave 2 fps, so the second number is a rate, not a divisor). It is asked for when the frame rate in force goes past 60
+// (Unlocked, 120, or a forced 90 or 120), the screen is asked for 120 Hz, and game.cfg has over60=on (Over 60 fps, off unless
+// asked: many Switch games count their time in frames and would run too fast); else the game's own interval goes through
+// unchanged, and such a game stays at 60 at most, as it always did.
+// The pace itself stays pace_wait's. Whether the game then runs at the right speed is the game's: see the wiki, Using the menu,
+// "Over 60 fps: games that run too fast".
+static u64 (*real_swap_interval)(void *, int);  // (what they give back, a result, is handed on)
+static u64 (*ext_swap_interval)(void *, int, int);
+static u64 swap_interval_watched(void *layer, int interval) {
+    static int said;
+    const int limit = limit_now(), hz = pace_hz_wanted(limit, nx2_compat ? nx2_refresh : 0);
+    const int wanted = ext_swap_interval && (limit == 1 || limit > 60) && hz > 60, extended = wanted && nx2_over60;
+    if (said < 4) said++, nx2_log("[vsync] the game's present interval: %d%s\n", (s64)interval,
+                                   extended ? "; the extended one, a picture each refresh, is asked for instead"
+                                   : wanted ? "; over 60 fps is off (game.cfg over60=on, Over 60 fps), so it stays at 60 at most" : "");
+    return extended ? ext_swap_interval(layer, 1, hz) : real_swap_interval(layer, interval);
+}
+
 // (gl2.c asks, for a game whose graphics are its own SDK's)
 void *nx2_nvn_watch(const char *name) {
 #define WATCH(sym, real, mine)                         \
@@ -2670,6 +2694,12 @@ void *nx2_nvn_watch(const char *name) {
             *(void **)&real_hdr = nx2_symbol(name);
             return real_hdr ? (void *)hdr_watched : NULL;
         }
+    }
+    if (nx2_overlay && nx2_compat && !strcmp(name, "_ZN2nn2vi6detail13InternalLayer34SetNextSwapIntervalForNativeWindowEi")) {
+        *(void **)&real_swap_interval = nx2_symbol(name);
+        *(void **)&ext_swap_interval = nx2_symbol("_ZN2nn2vi6detail13InternalLayer27SetNextExtendedSwapIntervalEii");
+        if (real_swap_interval && !ext_swap_interval) nx2_log("[vsync] the extended swap interval isn't there: over 60 fps can't be shown\n");
+        return real_swap_interval ? (void *)swap_interval_watched : NULL;
     }
     WATCH("_ZN2nn2oe16GetOperationModeEv", real_op_mode, op_mode_watched)
     WATCH("_ZN2nn2oe18GetPerformanceModeEv", real_perf_mode, perf_mode_watched)
