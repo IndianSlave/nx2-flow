@@ -571,14 +571,17 @@ async function sendOne(j) {
   j.state = 'Sending';
   drawQueue();
   const f = j.file;
-  const parts = home.fs === 'fat32' && f.size >= 2 ** 32 ? Math.ceil(f.size / PART) : 1;
+  // (cut in parts only on a FAT32 card, and only past what one part holds: the server takes up to PART there. Elsewhere one
+  // part is the whole file, however large: on 26-12-2026 an 8.2 GB file sent to an exFAT card stopped at PART, as "Done")
+  const parts = home.fs === 'fat32' && f.size > PART ? Math.ceil(f.size / PART) : 1;
+  const step = parts > 1 ? PART : f.size;
   const started = Date.now();
   let sentNow = 0;
   try {
     for (let p = 0; p < parts; p++) {
       const name = parts > 1 ? f.name + '.' + String(p + 1).padStart(3, '0') : f.name;
       const path = j.dir.replace(/\/$/, '') + '/' + name;
-      const from = p * PART, total = Math.min(f.size, from + PART) - from;
+      const from = p * step, total = Math.min(f.size, from + step) - from;
       const st = await api('upload', { path });
       let have = st.done ? total : st.have;
       j.done = from + have;
@@ -606,13 +609,13 @@ async function sendOne(j) {
 // ---- the card's files
 
 async function filesPage(path = '/') {
-  const list = await api('files', { path });
+ )NX2WEB"
+R"NX2WEB( const list = await api('files', { path });
   const join = (name) => (list.path === '/' ? '' : list.path) + '/' + name;
   const crumbs = el('div', { class: 'crumbs' }, el('a', { href: '#files' }, 'sd:/'));
   let at = '';
   for (const part of list.path.split('/').filter(Boolean)) {
-    )NX2WEB"
-R"NX2WEB(at += '/' + part;
+    at += '/' + part;
     crumbs.append(el('a', { href: '#files' + encodeURI(at) }, part), ' / ');
   }
   const upload = el('input', { type: 'file', multiple: true, hidden: true });
@@ -686,7 +689,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (hello.authed) route(); else showLogin();
 });
 )NX2WEB",
-     44486},
+     44772},
     {"/app.css", "text/css; charset=utf-8",
 R"NX2WEB(/* nx2-flow's web manager. No fonts or pictures from outside: the console's network has no internet. */
 :root {

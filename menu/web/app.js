@@ -522,14 +522,17 @@ async function sendOne(j) {
   j.state = 'Sending';
   drawQueue();
   const f = j.file;
-  const parts = home.fs === 'fat32' && f.size >= 2 ** 32 ? Math.ceil(f.size / PART) : 1;
+  // (cut in parts only on a FAT32 card, and only past what one part holds: the server takes up to PART there. Elsewhere one
+  // part is the whole file, however large: on 26-12-2026 an 8.2 GB file sent to an exFAT card stopped at PART, as "Done")
+  const parts = home.fs === 'fat32' && f.size > PART ? Math.ceil(f.size / PART) : 1;
+  const step = parts > 1 ? PART : f.size;
   const started = Date.now();
   let sentNow = 0;
   try {
     for (let p = 0; p < parts; p++) {
       const name = parts > 1 ? f.name + '.' + String(p + 1).padStart(3, '0') : f.name;
       const path = j.dir.replace(/\/$/, '') + '/' + name;
-      const from = p * PART, total = Math.min(f.size, from + PART) - from;
+      const from = p * step, total = Math.min(f.size, from + step) - from;
       const st = await api('upload', { path });
       let have = st.done ? total : st.have;
       j.done = from + have;
